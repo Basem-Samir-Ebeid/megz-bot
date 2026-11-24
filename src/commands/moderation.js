@@ -2,6 +2,7 @@ const { SlashCommandBuilder: B, PermissionFlagsBits: P, InteractionContextType }
 const db = require('../db');
 const { ok, err, embed, EPH, parseDuration, fmtMs } = require('../utils');
 const { log } = require('../log');
+const cfg = require('../config');
 
 const category = '🛡️ الإدارة';
 const base = (name, desc, perm) =>
@@ -24,7 +25,7 @@ async function target(i) {
   return { user, member };
 }
 const modLog = (i, action, user, reason) =>
-  log(i.guild, embed(`**العضو:** ${user.tag} (${user.id})\n**بواسطة:** ${i.user}\n**السبب:** ${reason}`, action));
+  log(i.guild, embed(`**العضو:** ${user.tag} (${user.id})\n**بواسطة:** ${i.user}\n**السبب:** ${reason}`, action), 'moderation');
 
 module.exports = [
   {
@@ -96,7 +97,7 @@ module.exports = [
   },
   {
     category,
-    data: base('warn', 'تحذير عضو (3 تحذيرات = تايم أوت ساعة)', P.ModerateMembers)
+    data: base('warn', 'تحذير عضو (الإجراء التلقائي من الداشبورد)', P.ModerateMembers)
       .addUserOption(userOpt)
       .addStringOption((o) => o.setName('reason').setDescription('السبب').setRequired(true)),
     async execute(i) {
@@ -108,9 +109,19 @@ module.exports = [
       const { rows } = await db.q('SELECT COUNT(*)::int AS c FROM warnings WHERE guild_id=$1 AND user_id=$2',
         [i.guild.id, t.user.id]);
       let extra = '';
-      if (rows[0].c >= 3 && t.member?.moderatable) {
-        await t.member.timeout(36e5, 'وصل لـ 3 تحذيرات').catch(() => {});
-        extra = '\n⏳ تم عمل تايم أوت ساعة لوصول التحذيرات لـ 3.';
+      const mc = await cfg.get(i.guild.id, 'moderation');
+      if (mc.warn_action !== 'none' && rows[0].c >= mc.warn_threshold && t.member) {
+        const why = `وصل لـ ${mc.warn_threshold} تحذيرات`;
+        if (mc.warn_action === 'timeout' && t.member.moderatable) {
+          await t.member.timeout(mc.timeout_minutes * 60000, why).catch(() => {});
+          extra = `\n⏳ تايم أوت ${mc.timeout_minutes} دقيقة (${why}).`;
+        } else if (mc.warn_action === 'kick' && t.member.kickable) {
+          await t.member.kick(why).catch(() => {});
+          extra = `\n👢 تم الطرد (${why}).`;
+        } else if (mc.warn_action === 'ban' && t.member.bannable) {
+          await t.member.ban({ reason: why }).catch(() => {});
+          extra = `\n🔨 تم الحظر (${why}).`;
+        }
       }
       t.user.send(`⚠️ اتحذرت في **${i.guild.name}**\nالسبب: ${reason}`).catch(() => {});
       await i.reply({ embeds: [ok(`تم تحذير **${t.user.tag}** (التحذير رقم ${rows[0].c})\nالسبب: ${reason}${extra}`)] });

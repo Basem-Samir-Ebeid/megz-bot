@@ -1,7 +1,8 @@
 const { Events } = require('discord.js');
-const buttons = require('../buttons');
+const { buttons, modals } = require('../buttons');
 const { err, EPH } = require('../utils');
 const sv = require('../services');
+const access = require('../access');
 
 const cooldowns = new Map();
 
@@ -9,9 +10,21 @@ module.exports = {
   name: Events.InteractionCreate,
   async execute(i) {
     try {
-      if (i.isChatInputCommand()) {
+      if (i.isChatInputCommand() || i.isContextMenuCommand()) {
         const cmd = i.client.commands.get(i.commandName);
         if (!cmd) return;
+        // الاشتراك + توقف الخدمة + الأوامر المعطّلة (من الداشبورد)
+        const feature = access.CATEGORY_FEATURE[cmd.category];
+        if (feature && i.guild && !sv.ALWAYS_ALLOWED.has(cmd.data.name)) {
+          const label = access.LABELS[feature];
+          if (!(await access.hasAccess(i.guild.id, feature))) {
+            const url = access.dashboardUrl(i.guild.id);
+            return i.reply({ embeds: [err(`👑 خدمة **${label}** متاحة للمشتركين فقط.${url ? `\nللاشتراك: ${url}` : ''}`)], flags: EPH });
+          }
+          const st = (await access.state(i.guild.id))[feature];
+          if (st?.enabled === false) return i.reply({ embeds: [err(`خدمة **${label}** متوقفة حاليًا من لوحة التحكم.`)], flags: EPH });
+          if (st?.disabled_commands?.includes(cmd.data.name)) return i.reply({ embeds: [err('الأمر ده معطّل من لوحة التحكم.')], flags: EPH });
+        }
         // الخدمة لازم تكون مفعّلة في الروم ده
         const service = sv.CATEGORY_SERVICE[cmd.category];
         if (service && i.guild && !sv.ALWAYS_ALLOWED.has(cmd.data.name)) {
@@ -31,8 +44,11 @@ module.exports = {
         cooldowns.set(key, now + (cmd.cooldown ?? 2) * 1000);
         setTimeout(() => cooldowns.delete(key), 10000).unref();
         await cmd.execute(i);
-      } else if (i.isButton()) {
+      } else if (i.isButton() || i.isStringSelectMenu() || i.isUserSelectMenu()) {
         const handler = buttons[i.customId.split(':')[0]];
+        if (handler) await handler(i);
+      } else if (i.isModalSubmit()) {
+        const handler = modals[i.customId.split(':')[0]];
         if (handler) await handler(i);
       }
     } catch (e) {

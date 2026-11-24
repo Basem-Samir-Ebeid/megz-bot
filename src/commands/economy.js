@@ -1,5 +1,6 @@
 const { SlashCommandBuilder: B, InteractionContextType } = require('discord.js');
 const db = require('../db');
+const cfg = require('../config');
 const { embed, ok, err, EPH, fmtMs } = require('../utils');
 
 const eco = '💰 الاقتصاد';
@@ -26,7 +27,8 @@ module.exports = [
       const u = await db.getUser(i.guild.id, i.user.id);
       const wait = 864e5 - (Date.now() - (u.last_daily ? new Date(u.last_daily).getTime() : 0));
       if (wait > 0) return i.reply({ embeds: [err(`ارجع بعد ${fmtMs(wait)}`)], flags: EPH });
-      const amt = rand(200, 300);
+      const ec = await cfg.get(i.guild.id, 'economy');
+      const amt = rand(ec.daily_min, Math.max(ec.daily_min, ec.daily_max));
       await db.q('UPDATE users SET balance=balance+$3, last_daily=NOW() WHERE guild_id=$1 AND user_id=$2', [i.guild.id, i.user.id, amt]);
       return i.reply({ embeds: [ok(`استلمت **${amt}** عملة 🎁`)] });
     },
@@ -39,7 +41,8 @@ module.exports = [
       const wait = 36e5 - (Date.now() - (u.last_work ? new Date(u.last_work).getTime() : 0));
       if (wait > 0) return i.reply({ embeds: [err(`تعبان! ارجع بعد ${fmtMs(wait)}`)], flags: EPH });
       const jobs = ['اشتغلت مبرمج', 'وصّلت أوردرات', 'صلّحت كام جهاز', 'صممت لوجو', 'اشتغلت في كافيه'];
-      const amt = rand(50, 150);
+      const ec = await cfg.get(i.guild.id, 'economy');
+      const amt = rand(ec.work_min, Math.max(ec.work_min, ec.work_max));
       await db.q('UPDATE users SET balance=balance+$3, last_work=NOW() WHERE guild_id=$1 AND user_id=$2', [i.guild.id, i.user.id, amt]);
       return i.reply({ embeds: [ok(`${jobs[rand(0, jobs.length - 1)]} وكسبت **${amt}** عملة 💼`)] });
     },
@@ -86,29 +89,34 @@ module.exports = [
       const u = i.options.getUser('user') || i.user;
       const row = await db.getUser(i.guild.id, u.id);
       const need = needXp(row.level);
-      const filled = Math.min(10, Math.floor((row.xp / need) * 10));
       const { rows } = await db.q(
         'SELECT COUNT(*)::int+1 AS r FROM users WHERE guild_id=$1 AND (level>$2 OR (level=$2 AND xp>$3))',
         [i.guild.id, row.level, row.xp]);
-      return i.reply({
-        embeds: [embed(`المستوى: **${row.level}**\nXP: **${row.xp}/${need}**\n${'🟪'.repeat(filled)}${'⬜'.repeat(10 - filled)}\nالترتيب: **#${rows[0].r}**`, `⭐ ${u.username}`)
-          .setThumbnail(u.displayAvatarURL())],
-      });
+      const lv = await cfg.get(i.guild.id, 'levels');
+      try {
+        await i.deferReply();
+        const buf = await require('../rankCard').rankCard({ username: u.username, avatarUrl: u.displayAvatarURL({ extension: 'png', size: 256 }), level: row.level, xp: row.xp, need, rank: rows[0].r, vlevel: row.vlevel, bg: lv.card_bg, color: lv.card_color });
+        return i.editReply({ files: [{ attachment: buf, name: 'rank.png' }] });
+      } catch (e) {
+        const filled = Math.min(10, Math.floor((row.xp / need) * 10));
+        const payload = { embeds: [embed(`المستوى: **${row.level}**\nXP: **${row.xp}/${need}**\n${'🟪'.repeat(filled)}${'⬜'.repeat(10 - filled)}\nالترتيب: **#${rows[0].r}**\n🎙️ المستوى الصوتي: **${row.vlevel || 0}**`, `⭐ ${u.username}`).setThumbnail(u.displayAvatarURL())] };
+        return i.deferred ? i.editReply(payload) : i.reply(payload);
+      }
     },
   },
   {
     category: lvl,
     data: guildOnly(new B().setName('top').setDescription('لوحة المتصدرين')
       .addStringOption((o) => o.setName('type').setDescription('النوع').setRequired(true)
-        .addChoices({ name: 'المستويات', value: 'levels' }, { name: 'العملات', value: 'coins' }))),
+        .addChoices({ name: 'المستويات', value: 'levels' }, { name: 'العملات', value: 'coins' }, { name: 'الصوت', value: 'voice' }))),
     async execute(i) {
       const type = i.options.getString('type');
-      const order = type === 'levels' ? 'level DESC, xp DESC' : 'balance DESC';
+      const order = type === 'levels' ? 'level DESC, xp DESC' : type === 'voice' ? 'vlevel DESC, vxp DESC' : 'balance DESC';
       const { rows } = await db.q(`SELECT * FROM users WHERE guild_id=$1 ORDER BY ${order} LIMIT 10`, [i.guild.id]);
       if (!rows.length) return i.reply({ embeds: [embed('لسه مفيش بيانات.')], flags: EPH });
       const medals = ['🥇', '🥈', '🥉'];
-      const lines = rows.map((r, n) => `${medals[n] || `**${n + 1}.**`} <@${r.user_id}> — ${type === 'levels' ? `لفل ${r.level}` : `${Number(r.balance).toLocaleString()} 💰`}`);
-      return i.reply({ embeds: [embed(lines.join('\n'), type === 'levels' ? '🏆 أعلى المستويات' : '🏆 أغنى الأعضاء')], allowedMentions: { parse: [] } });
+      const lines = rows.map((r, n) => `${medals[n] || `**${n + 1}.**`} <@${r.user_id}> — ${type === 'levels' ? `لفل ${r.level}` : type === 'voice' ? `لفل صوتي ${r.vlevel || 0}` : `${Number(r.balance).toLocaleString()} 💰`}`);
+      return i.reply({ embeds: [embed(lines.join('\n'), type === 'levels' ? '🏆 أعلى المستويات' : type === 'voice' ? '🏆 أعلى مستويات الصوت' : '🏆 أغنى الأعضاء')], allowedMentions: { parse: [] } });
     },
   },
 ];

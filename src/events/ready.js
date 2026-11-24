@@ -2,6 +2,7 @@ const { Events, ActivityType, REST, Routes } = require('discord.js');
 const db = require('../db');
 const { endGiveaway } = require('../giveaway');
 const { startHeartbeat } = require('../heartbeat');
+const { startJobs } = require('../jobs');
 
 module.exports = {
   name: Events.ClientReady,
@@ -10,7 +11,9 @@ module.exports = {
     await db.init();
     console.log(`✅ MeGz شغال كـ ${client.user.tag} | ${client.guilds.cache.size} سيرفر`);
 
+    require('../invites').init(client);
     startHeartbeat(client);
+    startJobs(client);
 
     client.user.setPresence({ activities: [{ name: '/help | MeGz', type: ActivityType.Playing }], status: 'online' });
 

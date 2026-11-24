@@ -3,6 +3,8 @@ const { SlashCommandBuilder: B, PermissionFlagsBits: P, InteractionContextType,
 const db = require('../db');
 const { embed, ok, err, EPH, parseDuration } = require('../utils');
 const { endGiveaway, reroll } = require('../giveaway');
+const cfg = require('../config');
+const msgs = require('../message');
 
 const idOpt = (o) => o.setName('id').setDescription('رقم السحب').setRequired(true);
 
@@ -30,9 +32,13 @@ module.exports = [
         const id = rows[0].id;
         const row = new ActionRowBuilder().addComponents(
           new ButtonBuilder().setCustomId(`gw_join:${id}`).setLabel('دخول / انسحاب').setEmoji('🎉').setStyle(ButtonStyle.Success));
+        const gc = await cfg.get(i.guild.id, 'giveaways');
+        const custom = msgs.build(gc.start_msg, { prize, starEmoji: '🎉', hoster: `<@${i.user.id}>`, endsAt: `<t:${Math.floor(ends / 1000)}:R>`, winners });
         const msg = await i.channel.send({
-          embeds: [embed(`🎁 **${prize}**\n⏰ ينتهي: <t:${Math.floor(ends / 1000)}:R>\n🏆 الفائزين: ${winners}\n\nاضغط الزر عشان تشارك!`, '🎉 سحب جديد')
-            .setFooter({ text: `ID: ${id}` })],
+          ...(custom || {
+            embeds: [embed(`🎁 **${prize}**\n⏰ ينتهي: <t:${Math.floor(ends / 1000)}:R>\n🏆 الفائزين: ${winners}\n\nاضغط الزر عشان تشارك!`, '🎉 سحب جديد')
+              .setFooter({ text: `ID: ${id}` })],
+          }),
           components: [row],
         });
         await db.q('UPDATE giveaways SET message_id=$2 WHERE id=$1', [id, msg.id]);

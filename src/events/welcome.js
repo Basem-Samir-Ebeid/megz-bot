@@ -1,29 +1,67 @@
-const { Events } = require('discord.js');
+const { Events, AttachmentBuilder } = require('discord.js');
 const db = require('../db');
-const { embed } = require('../utils');
+const cfg = require('../config');
+const access = require('../access');
+const msgs = require('../message');
+const stats = require('../stats');
+const invites = require('../invites');
+const { renderWelcome } = require('../welcomeImage');
 
-const fill = (t, m) => t
-  .replaceAll('{user}', `<@${m.id}>`).replaceAll('{server}', m.guild.name).replaceAll('{count}', m.guild.memberCount);
+const DEFAULT_WELCOME = { embeds: [{ title: '👋 عضو جديد', description: 'أهلاً [user] في **[serverName]**! 🎉\nأنت العضو رقم **[memberCount]**', color: '#7c5cff' }] };
+const DEFAULT_LEAVE = { embeds: [{ title: '👋 مغادرة', description: '**[userName]** غادر السيرفر 😢', color: '#ff5c7a' }] };
 
 module.exports = [
   {
     name: Events.GuildMemberAdd,
     async execute(m) {
+      stats.join(m.guild.id);
+      if (!(await access.ok(m.guild.id, 'welcome'))) return;
       const s = await db.getSettings(m.guild.id);
+      const w = await cfg.get(m.guild.id, 'welcome');
+      if (m.user.bot) { if (w.autorole_bots) m.roles.add(w.autorole_bots).catch(() => {}); return; }
       if (s.autorole) m.roles.add(s.autorole).catch(() => {});
+      const vars = { ...msgs.memberVars(m), ...(await invites.vars(m, await invites.track(m))) };
+
+      // رسالة خاصة
+      if (w.dm_enabled) {
+        const dm = msgs.build(w.dm_msg, vars) || (w.dm_message ? { content: msgs.fill(w.dm_message, vars) } : null);
+        if (dm) m.send(dm).catch(() => {});
+      }
+
+      // رسالة الترحيب في الروم
       if (!s.welcome_channel) return;
       const ch = m.guild.channels.cache.get(s.welcome_channel);
-      const text = fill(s.welcome_message || 'أهلاً {user} في **{server}**! 🎉\nأنت العضو رقم **{count}**', m);
-      ch?.send({ embeds: [embed(text, '👋 عضو جديد').setThumbnail(m.displayAvatarURL())] }).catch(() => {});
+      if (!ch) return;
+      let template = w.welcome_msg;
+      if (msgs.isEmpty(template)) template = s.welcome_message ? { content: s.welcome_message } : DEFAULT_WELCOME;
+      const payload = msgs.build(template, vars);
+      if (!payload) return;
+
+      if (w.image_enabled) {
+        try {
+          const buf = await renderWelcome(
+            { bg_url: w.image_bg, title: w.image_title, subtitle: w.image_subtitle, text_color: w.image_text_color, accent_color: w.image_accent, show_avatar: w.image_avatar, avatar_shape: w.image_shape },
+            { username: m.displayName, avatarUrl: m.displayAvatarURL({ extension: 'png', size: 256 }), serverName: m.guild.name, memberCount: m.guild.memberCount });
+          payload.files = [new AttachmentBuilder(buf, { name: 'welcome.png' })];
+          if (payload.embeds[0]) payload.embeds[0].setImage('attachment://welcome.png');
+        } catch (e) { console.error('[welcome-image]', e.message); }
+      }
+      ch.send(payload).catch(() => {});
     },
   },
   {
     name: Events.GuildMemberRemove,
     async execute(m) {
+      stats.leave(m.guild.id);
+      invites.onLeave(m);
+      if (!(await access.ok(m.guild.id, 'welcome'))) return;
       const s = await db.getSettings(m.guild.id);
       if (!s.leave_channel) return;
       const ch = m.guild.channels.cache.get(s.leave_channel);
-      ch?.send({ embeds: [embed(`**${m.user.tag}** غادر السيرفر 😢`, '👋 مغادرة')] }).catch(() => {});
+      if (!ch || m.user.bot) return;
+      const w = await cfg.get(m.guild.id, 'welcome');
+      const payload = msgs.build(msgs.isEmpty(w.leave_msg) ? DEFAULT_LEAVE : w.leave_msg, msgs.memberVars(m));
+      if (payload) ch.send(payload).catch(() => {});
     },
   },
 ];

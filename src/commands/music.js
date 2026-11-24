@@ -27,15 +27,16 @@ module.exports = [
       const perms = vc.permissionsFor(i.guild.members.me);
       if (!perms.has(['Connect', 'Speak'])) return deny(i, 'معنديش صلاحية دخول أو تكلم في الروم ده.');
       await i.deferReply();
+      const mc = await require('../config').get(i.guild.id, 'music');
       try {
         const res = await useMainPlayer().play(vc, i.options.getString('query'), {
           requestedBy: i.user,
           nodeOptions: {
             metadata: { channel: i.channel },
-            volume: 50,
+            volume: Number(mc.default_volume) || 50,
             selfDeaf: true,
-            leaveOnEmpty: true, leaveOnEmptyCooldown: 60000,
-            leaveOnEnd: true, leaveOnEndCooldown: 60000,
+            leaveOnEmpty: !mc.stay247, leaveOnEmptyCooldown: 60000,
+            leaveOnEnd: !mc.stay247, leaveOnEndCooldown: 60000,
           },
         });
         const pl = res.searchResult?.playlist;

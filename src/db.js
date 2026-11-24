@@ -43,6 +43,66 @@ async function init() {
     guild_id TEXT, channel_id TEXT, services TEXT[] DEFAULT '{}',
     PRIMARY KEY (guild_id, channel_id)
   )`);
+  await q(`CREATE TABLE IF NOT EXISTS service_config (
+    guild_id TEXT, service TEXT, config JSONB DEFAULT '{}', PRIMARY KEY (guild_id, service)
+  )`);
+  await q(`CREATE TABLE IF NOT EXISTS temp_voice (channel_id TEXT PRIMARY KEY, guild_id TEXT, owner_id TEXT)`);
+  await q(`CREATE TABLE IF NOT EXISTS backups (
+    id SERIAL PRIMARY KEY, guild_id TEXT, created_at TIMESTAMPTZ DEFAULT NOW(), kind TEXT, data JSONB
+  )`);
+  await q(`CREATE TABLE IF NOT EXISTS plans (
+    id SERIAL PRIMARY KEY, name TEXT, description TEXT DEFAULT '', price TEXT DEFAULT '',
+    duration_days INTEGER DEFAULT 30, features TEXT[] DEFAULT '{}', sort INTEGER DEFAULT 0, active BOOLEAN DEFAULT TRUE
+  )`);
+  await q(`CREATE TABLE IF NOT EXISTS subscriptions (
+    guild_id TEXT PRIMARY KEY, plan_id INTEGER, expires_at TIMESTAMPTZ, granted_by TEXT, created_at TIMESTAMPTZ DEFAULT NOW()
+  )`);
+  await q(`CREATE TABLE IF NOT EXISTS platform_settings (key TEXT PRIMARY KEY, value JSONB)`);
+  await q(`CREATE TABLE IF NOT EXISTS service_state (
+    guild_id TEXT, service TEXT, enabled BOOLEAN DEFAULT TRUE, disabled_commands TEXT[] DEFAULT '{}',
+    PRIMARY KEY (guild_id, service)
+  )`);
+  await q(`CREATE TABLE IF NOT EXISTS codes (
+    code TEXT PRIMARY KEY, plan_id INTEGER, days INTEGER, used_by_guild TEXT, used_at TIMESTAMPTZ,
+    created_at TIMESTAMPTZ DEFAULT NOW()
+  )`);
+  await q(`CREATE TABLE IF NOT EXISTS audit_log (
+    id SERIAL PRIMARY KEY, guild_id TEXT, user_id TEXT, user_name TEXT, service TEXT, action TEXT,
+    created_at TIMESTAMPTZ DEFAULT NOW()
+  )`);
+  await q(`INSERT INTO plans(name,description,duration_days,features)
+           SELECT 'Premium','كل الخدمات المدفوعة',30,ARRAY['*'] WHERE NOT EXISTS (SELECT 1 FROM plans)`);
+  await q(`ALTER TABLE users ADD COLUMN IF NOT EXISTS vxp INTEGER DEFAULT 0`);
+  await q(`ALTER TABLE users ADD COLUMN IF NOT EXISTS vlevel INTEGER DEFAULT 0`);
+  await q(`CREATE TABLE IF NOT EXISTS reports (
+    id SERIAL PRIMARY KEY, guild_id TEXT, reporter_id TEXT, target_id TEXT, answers JSONB,
+    status TEXT DEFAULT 'pending', message_id TEXT, created_at TIMESTAMPTZ DEFAULT NOW()
+  )`);
+  await q(`CREATE TABLE IF NOT EXISTS daily_stats (
+    guild_id TEXT, day DATE, messages INTEGER DEFAULT 0, joins INTEGER DEFAULT 0, leaves INTEGER DEFAULT 0,
+    voice_minutes INTEGER DEFAULT 0, PRIMARY KEY (guild_id, day)
+  )`);
+  await q(`CREATE TABLE IF NOT EXISTS channel_stats (
+    guild_id TEXT, channel_id TEXT, day DATE, messages INTEGER DEFAULT 0, PRIMARY KEY (guild_id, channel_id, day)
+  )`);
+  await q(`CREATE TABLE IF NOT EXISTS tickets (
+    id SERIAL PRIMARY KEY, guild_id TEXT, panel_id TEXT, channel_id TEXT, owner_id TEXT, number INTEGER,
+    claimed_by TEXT, status TEXT DEFAULT 'open', reason TEXT, created_at TIMESTAMPTZ DEFAULT NOW(), closed_at TIMESTAMPTZ
+  )`);
+  await q(`ALTER TABLE temp_voice ADD COLUMN IF NOT EXISTS delay INTEGER DEFAULT 0`);
+  await q(`CREATE TABLE IF NOT EXISTS applications (
+    id SERIAL PRIMARY KEY, guild_id TEXT, app_id TEXT, user_id TEXT, answers JSONB, status TEXT DEFAULT 'pending',
+    message_id TEXT, created_at TIMESTAMPTZ DEFAULT NOW()
+  )`);
+  await q(`CREATE TABLE IF NOT EXISTS app_points (guild_id TEXT, user_id TEXT, points INTEGER DEFAULT 0, PRIMARY KEY (guild_id, user_id))`);
+  await q(`CREATE TABLE IF NOT EXISTS protection_removed (id SERIAL PRIMARY KEY, guild_id TEXT, user_id TEXT, roles TEXT[], created_at TIMESTAMPTZ DEFAULT NOW())`);
+  await q(`CREATE TABLE IF NOT EXISTS invite_stats (guild_id TEXT, inviter_id TEXT, joins INTEGER DEFAULT 0, leaves INTEGER DEFAULT 0, PRIMARY KEY (guild_id, inviter_id))`);
+  await q(`CREATE TABLE IF NOT EXISTS playlists (id SERIAL PRIMARY KEY, guild_id TEXT, user_id TEXT, name TEXT, tracks JSONB DEFAULT '[]')`);
+  await q(`CREATE TABLE IF NOT EXISTS game_points (guild_id TEXT, user_id TEXT, points INTEGER DEFAULT 0, PRIMARY KEY (guild_id, user_id))`);
+  await q(`CREATE TABLE IF NOT EXISTS event_log (
+    id SERIAL PRIMARY KEY, guild_id TEXT, kind TEXT, actor_id TEXT, target_id TEXT, summary TEXT, created_at TIMESTAMPTZ DEFAULT NOW()
+  )`);
+  await q(`CREATE INDEX IF NOT EXISTS event_log_guild_idx ON event_log (guild_id, id DESC)`);
   await q(`CREATE TABLE IF NOT EXISTS bot_status (
     id INTEGER PRIMARY KEY, last_heartbeat TIMESTAMPTZ, guild_count INTEGER,
     ping INTEGER, started_at TIMESTAMPTZ, tag TEXT

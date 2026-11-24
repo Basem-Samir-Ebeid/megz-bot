@@ -1,9 +1,13 @@
-const { ChannelType, PermissionFlagsBits: P, ActionRowBuilder, ButtonBuilder, ButtonStyle } = require('discord.js');
+const { ChannelType, PermissionFlagsBits: P, ActionRowBuilder, ButtonBuilder, ButtonStyle,
+  ModalBuilder, TextInputBuilder, TextInputStyle } = require('discord.js');
+const cfg = require('./config');
+const access = require('./access');
 const db = require('./db');
 const { embed, ok, err, EPH } = require('./utils');
 
 const buttons = {
   async ticket_open(i) {
+    if (!(await access.ok(i.guild.id, 'tickets'))) return i.reply({ embeds: [err('خدمة التذاكر غير متاحة حاليًا (متوقفة أو للمشتركين فقط).')], flags: EPH });
     const s = await db.getSettings(i.guild.id);
     const existing = i.guild.channels.cache.find((c) => c.topic === `ticket:${i.user.id}`);
     if (existing) return i.reply({ embeds: [err(`عندك تذكرة مفتوحة بالفعل: ${existing}`)], flags: EPH });
@@ -50,6 +54,8 @@ const buttons = {
     const id = Number(i.customId.split(':')[1]);
     const { rows } = await db.q('SELECT * FROM giveaways WHERE id=$1', [id]);
     if (!rows[0] || rows[0].ended) return i.reply({ embeds: [err('السحب ده انتهى.')], flags: EPH });
+    const gc = await cfg.get(i.guild.id, 'giveaways');
+    if ((gc.required_roles || []).length && !gc.required_roles.some((r) => i.member.roles.cache.has(r))) return i.reply({ embeds: [err('مش عندك الرتبة المطلوبة للمشاركة.')], flags: EPH });
     const del = await db.q('DELETE FROM giveaway_entries WHERE giveaway_id=$1 AND user_id=$2', [id, i.user.id]);
     if (del.rowCount) return i.reply({ embeds: [ok('اتشال اشتراكك من السحب.')], flags: EPH });
     await db.q('INSERT INTO giveaway_entries(giveaway_id,user_id) VALUES($1,$2)', [id, i.user.id]);
@@ -57,4 +63,129 @@ const buttons = {
   },
 };
 
-module.exports = buttons;
+// ===== ريأكشن رولز / الألوان =====
+async function findPanel(gid, id) {
+  for (const svc of ['reactionroles', 'colors']) {
+    const c = await cfg.get(gid, svc);
+    const p = (c.panels || []).find((x) => x.id === id);
+    if (p) return { ...p, exclusive: svc === 'colors' ? true : !!p.exclusive };
+  }
+  return null;
+}
+
+// ===== التقديمات =====
+const staff = (i) => i.member.permissions.has(P.ManageRoles) || i.member.permissions.has(P.ManageGuild);
+const decide = (accept) => async (i) => {
+  if (!staff(i)) return i.reply({ embeds: [err('للإدارة بس.')], flags: EPH });
+  const uid = i.customId.split(':')[1];
+  const a = await cfg.get(i.guild.id, 'applications');
+  const member = await i.guild.members.fetch(uid).catch(() => null);
+  let note = '';
+  if (accept && member && a.accept_role) {
+    await member.roles.add(a.accept_role).then(() => {}, () => { note = '\n⚠️ معرفتش أدّي الرتبة (رتبتي لازم تكون أعلى).'; });
+  }
+  member?.send(accept ? `🎉 تم قبول تقديمك في **${i.guild.name}**!` : `للأسف تم رفض تقديمك في **${i.guild.name}**.`).catch(() => {});
+  return i.update({ content: `${accept ? '✅ تم القبول' : '❌ تم الرفض'} بواسطة ${i.user}${note}`, components: [] });
+};
+
+Object.assign(buttons, {
+  async rr(i) {
+    const [, panelId, roleId] = i.customId.split(':');
+    const panel = await findPanel(i.guild.id, panelId);
+    if (!panel || !panel.roles.includes(roleId) || !(await access.ok(i.guild.id, panel.exclusive ? 'colors' : 'reactionroles'))) return i.reply({ embeds: [err('اللوحة دي اتغيّرت أو اتحذفت.')], flags: EPH });
+    try {
+      if (i.member.roles.cache.has(roleId)) {
+        await i.member.roles.remove(roleId);
+        return i.reply({ embeds: [ok(`تم إزالة <@&${roleId}>`)], flags: EPH });
+      }
+      if (panel.exclusive) {
+        const others = panel.roles.filter((r) => r !== roleId && i.member.roles.cache.has(r));
+        if (others.length) await i.member.roles.remove(others);
+      }
+      await i.member.roles.add(roleId);
+      return i.reply({ embeds: [ok(`تم إعطاؤك <@&${roleId}>`)], flags: EPH });
+    } catch {
+      return i.reply({ embeds: [err('معرفتش أعدّل الرتب — رتبتي لازم تكون أعلى من الرتبة دي.')], flags: EPH });
+    }
+  },
+
+  async app_open(i) {
+    const a = await cfg.get(i.guild.id, 'applications');
+    const qs = (a.questions || []).filter((x) => x.q).slice(0, 5);
+    if (!(await access.ok(i.guild.id, 'applications'))) return i.reply({ embeds: [err('خدمة التقديمات غير متاحة حاليًا.')], flags: EPH });
+    if (!a.review_channel || !qs.length) return i.reply({ embeds: [err('التقديم مش مفعّل لسه.')], flags: EPH });
+    const modal = new ModalBuilder().setCustomId('app_submit').setTitle(String(a.title || 'طلب تقديم').slice(0, 45));
+    qs.forEach((x, n) => modal.addComponents(new ActionRowBuilder().addComponents(
+      new TextInputBuilder().setCustomId(`q${n}`).setLabel(String(x.q).slice(0, 45))
+        .setStyle(TextInputStyle.Paragraph).setRequired(true).setMaxLength(1000))));
+    return i.showModal(modal);
+  },
+  app_ok: decide(true),
+  app_no: decide(false),
+});
+
+const modals = {
+  async app_submit(i) {
+    const a = await cfg.get(i.guild.id, 'applications');
+    const ch = i.guild.channels.cache.get(a.review_channel);
+    if (!ch) return i.reply({ embeds: [err('روم المراجعة مش متضبط.')], flags: EPH });
+    const qs = (a.questions || []).filter((x) => x.q).slice(0, 5);
+    const e = embed('', `📝 ${a.title || 'طلب تقديم'}`)
+      .setAuthor({ name: i.user.tag, iconURL: i.user.displayAvatarURL() })
+      .addFields(qs.map((x, n) => ({ name: String(x.q).slice(0, 256), value: (i.fields.getTextInputValue(`q${n}`) || '-').slice(0, 1000) })));
+    const row = new ActionRowBuilder().addComponents(
+      new ButtonBuilder().setCustomId(`app_ok:${i.user.id}`).setLabel('قبول').setStyle(ButtonStyle.Success),
+      new ButtonBuilder().setCustomId(`app_no:${i.user.id}`).setLabel('رفض').setStyle(ButtonStyle.Danger));
+    await ch.send({ content: `تقديم جديد من ${i.user}`, embeds: [e], components: [row] });
+    return i.reply({ embeds: [ok('تم إرسال تقديمك، هيتراجع قريب.')], flags: EPH });
+  },
+};
+
+const tk = require('./tickets');
+const tvc = require('./tempvoice');
+const aps = require('./applications');
+const { ModalBuilder: _MB } = require('discord.js');
+const { UserSelectMenuBuilder: _U } = require('discord.js');
+
+Object.assign(buttons, {
+  tko: (i) => tk.open(i, i.customId.split(':')[1], Number(i.customId.split(':')[2]) || 0),
+  tkm: (i) => tk.open(i, i.customId.split(':')[1], Number(i.values?.[0]) || 0),
+  tkc: tk.close, tkr: tk.reopen, tkd: tk.del, tkcl: (i) => tk.claim(i),
+  tka: (i) => i.showModal(tk.addModal()),
+  tc: tvc.onButton,
+  mp: require('./musicPanel').onButton,
+  async mps(i) {
+    const { useMainPlayer } = require('discord-player');
+    const vc = i.member.voice.channel;
+    if (!vc) return i.reply({ embeds: [err('ادخل روم صوتي الأول.')], flags: EPH });
+    await i.deferUpdate();
+    try { await useMainPlayer().play(vc, i.values[0], { requestedBy: i.user, nodeOptions: { metadata: { channel: i.channel }, selfDeaf: true } }); i.editReply({ content: '▶️ اتضاف للتشغيل', components: [] }); } catch { i.editReply({ content: '❌ معرفتش أشغّله', components: [] }); }
+  },
+  async tcu(i) {
+    const action = i.customId.split(':')[1];
+    const row = await tvc.rowOf(i.channelId);
+    if (!row || row.owner_id !== i.user.id) return i.update({ content: 'للمالك بس.', components: [] });
+    const msg = await tvc.apply(action, i.channel, row, i.user.id, i.values[0]).catch((e) => `❌ ${e.message}`);
+    return i.update({ content: msg, components: [] });
+  },
+  ...aps.buttons,
+});
+Object.assign(modals, {
+  async tka_submit(i) { return tk.addUser(i, String(i.fields.getTextInputValue('uid')).replace(/\D/g, '')); },
+  async tcm(i) {
+    const action = i.customId.split(':')[1];
+    const row = await tvc.rowOf(i.channelId);
+    if (!row || row.owner_id !== i.user.id) return i.reply({ content: 'للمالك بس.', flags: 64 });
+    const msg = await tvc.apply(action, i.channel, row, i.user.id, null, i.fields.getTextInputValue('v')).catch((e) => `❌ ${e.message}`);
+    return i.reply({ content: msg, flags: 64 });
+  },
+  ...aps.modals,
+});
+
+Object.assign(buttons, require('./commands/games').buttons);
+
+const extra = require('./extraHandlers');
+Object.assign(buttons, extra.buttons);
+Object.assign(modals, extra.modals);
+
+module.exports = { buttons, modals };

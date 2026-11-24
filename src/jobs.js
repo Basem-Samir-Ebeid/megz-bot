@@ -1,0 +1,96 @@
+const { Routes } = require('discord.js');
+const db = require('./db');
+const cfg = require('./config');
+const access = require('./access');
+
+async function makeBackup(client, guild, kind = 'auto') {
+  const [channels, roles] = await Promise.all([
+    client.rest.get(Routes.guildChannels(guild.id)),
+    client.rest.get(Routes.guildRoles(guild.id)),
+  ]);
+  const data = { guild: { id: guild.id, name: guild.name }, roles, channels, createdAt: new Date().toISOString() };
+  await db.q('INSERT INTO backups(guild_id,kind,data) VALUES($1,$2,$3)', [guild.id, kind, JSON.stringify(data)]);
+  const keep = kind === 'manual' ? 10 : Math.min(10, Math.max(1, Number((await cfg.get(guild.id, 'backup')).keep) || 5));
+  await db.q(
+    `DELETE FROM backups WHERE guild_id=$1 AND kind=$2 AND id NOT IN (
+       SELECT id FROM backups WHERE guild_id=$1 AND kind=$2 ORDER BY id DESC LIMIT $3)`, [guild.id, kind, keep]);
+}
+
+async function statsJob(client) {
+  for (const g of client.guilds.cache.values()) {
+    const s = await cfg.get(g.id, 'stats');
+    if (!s.members_channel && !s.bots_channel && !s.voice_channel) continue;
+    if (!(await access.ok(g.id, 'stats'))) continue;
+    const rename = async (id, name) => {
+      const ch = id && g.channels.cache.get(id);
+      if (ch && ch.name !== name) await ch.setName(name).catch(() => {});
+    };
+    await rename(s.members_channel, `👥 الأعضاء: ${g.memberCount}`);
+    if (s.bots_channel) {
+      await g.members.fetch().catch(() => {});
+      await rename(s.bots_channel, `🤖 البوتات: ${g.members.cache.filter((m) => m.user.bot).size}`);
+    }
+    await rename(s.voice_channel, `🔊 في الصوت: ${g.voiceStates.cache.filter((v) => v.channelId && !v.member?.user.bot).size}`);
+  }
+}
+
+async function tempVoiceCleanup(client) {
+  const { rows } = await db.q('SELECT channel_id FROM temp_voice');
+  for (const r of rows) {
+    const ch = client.channels.cache.get(r.channel_id);
+    if (!ch) { await db.q('DELETE FROM temp_voice WHERE channel_id=$1', [r.channel_id]); continue; }
+    if (ch.members?.size === 0) {
+      await ch.delete('MeGz: روم مؤقت فاضي').catch(() => {});
+      await db.q('DELETE FROM temp_voice WHERE channel_id=$1', [r.channel_id]);
+    }
+  }
+}
+
+async function autoBackups(client) {
+  for (const g of client.guilds.cache.values()) {
+    const b = await cfg.get(g.id, 'backup');
+    if (!b.auto || !(await access.ok(g.id, 'backup'))) continue;
+    const { rows } = await db.q("SELECT MAX(created_at) AS t FROM backups WHERE guild_id=$1 AND kind='auto'", [g.id]);
+    const last = rows[0].t ? new Date(rows[0].t).getTime() : 0;
+    if (Date.now() - last >= Math.max(1, Number(b.interval_hours) || 24) * 36e5) await makeBackup(client, g, 'auto');
+  }
+}
+
+async function voiceOnlineJob(client) {
+  for (const g of client.guilds.cache.values()) {
+    const v = await cfg.get(g.id, 'voiceonline');
+    const hubs = [...(v.hubs || [])];
+    if (v.channel) hubs.push({ channel: v.channel, template: v.template, ignore_channels: [], ignore_bots: true });
+    if (!hubs.length || !(await access.ok(g.id, 'voiceonline'))) continue;
+    for (const h of hubs) {
+      const ch = g.channels.cache.get(h.channel);
+      const n = [...g.voiceStates.cache.values()].filter((s) => s.channelId && !(h.ignore_channels || []).includes(s.channelId) && !(h.ignore_bots !== false && s.member?.user.bot)).length;
+      const name = String(h.template || '🔊 متواجدين: {count}').replaceAll('{count}', n).replaceAll('[count]', n).slice(0, 100);
+      if (ch && ch.name !== name) await ch.setName(name).catch(() => {});
+    }
+  }
+}
+
+async function pruneLogs() {
+  await db.q("DELETE FROM event_log WHERE created_at < NOW() - INTERVAL '30 days'");
+  await db.q("DELETE FROM audit_log WHERE created_at < NOW() - INTERVAL '90 days'");
+  await db.q("DELETE FROM channel_stats WHERE day < CURRENT_DATE - 45");
+}
+
+function startJobs(client) {
+  const safe = (name, fn, every, first) => {
+    const run = () => fn(client).catch((e) => console.error(`[job:${name}]`, e.message));
+    setTimeout(run, first);
+    setInterval(run, every);
+  };
+  safe('prune', pruneLogs, 24 * 3600000, 90000);
+  safe('islamic', (c) => require('./islamic').periodic(c), 60000, 55000);
+  safe('prayer', (c) => require('./islamic').prayerJob(c), 60000, 50000);
+  safe('stats', statsJob, 10 * 60000, 30000);
+  safe('voiceonline', voiceOnlineJob, 10 * 60000, 40000);
+  safe('voice', (c) => require('./levels').voiceTick(c), 60000, 45000);
+  safe('tempvoice', tempVoiceCleanup, 5 * 60000, 20000);
+  safe('backups', autoBackups, 30 * 60000, 60000);
+}
+
+module.exports = { startJobs, makeBackup };
