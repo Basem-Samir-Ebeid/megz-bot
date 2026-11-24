@@ -24,8 +24,13 @@ async function target(i) {
   if (member && !canAct(i, member)) return { error: 'رتبة العضو دي أعلى منك أو تساويك.' };
   return { user, member };
 }
-const modLog = (i, action, user, reason) =>
-  log(i.guild, embed(`**العضو:** ${user.tag} (${user.id})\n**بواسطة:** ${i.user}\n**السبب:** ${reason}`, action), 'moderation');
+// بيسجّل case برقم لكل عقوبة ويبعت اللوج
+async function modLog(i, action, user, reason) {
+  const no = await db.createCase(i.guild.id, user.id, i.user.id, action, reason)
+    .catch((e) => { console.error('[case]', e.message); return null; });
+  log(i.guild, embed(`**العضو:** ${user.tag} (${user.id})\n**بواسطة:** ${i.user}\n**السبب:** ${reason}`, `${action}${no ? ` · Case #${no}` : ''}`), 'moderation');
+  return no;
+}
 
 module.exports = [
   {
@@ -43,6 +48,37 @@ module.exports = [
   },
   {
     category,
+    data: base('tempban', 'حظر مؤقت (بيتفك لوحده)', P.BanMembers)
+      .addUserOption(userOpt)
+      .addStringOption((o) => o.setName('duration').setDescription('المدة: 1h أو 3d (من دقيقة لـ 365 يوم)').setRequired(true))
+      .addStringOption(reasonOpt),
+    async execute(i) {
+      const t = await target(i);
+      if (t.error) return deny(i, t.error);
+      const ms = parseDuration(i.options.getString('duration'));
+      if (!ms || ms < 6e4 || ms > 365 * 864e5) return deny(i, 'المدة غلط. أمثلة: 12h ، 3d (من دقيقة لسنة).');
+      if (t.member && !t.member.bannable) return deny(i, 'مقدرش أحظر العضو ده (رتبته أعلى مني).');
+      const reason = i.options.getString('reason') || 'بدون سبب';
+      await i.guild.members.ban(t.user, { reason: `${i.user.tag} | tempban ${fmtMs(ms)} | ${reason}` });
+      await db.q(`INSERT INTO tempbans(guild_id,user_id,expires_at) VALUES($1,$2,NOW() + ($3 || ' milliseconds')::interval)
+        ON CONFLICT (guild_id,user_id) DO UPDATE SET expires_at=EXCLUDED.expires_at`, [i.guild.id, t.user.id, String(ms)]);
+      await i.reply({ embeds: [ok(`تم حظر **${t.user.tag}** لمدة ${fmtMs(ms)}\nالسبب: ${reason}`)] });
+      modLog(i, '⏱️ حظر مؤقت', t.user, `${reason} (${fmtMs(ms)})`);
+    },
+  },
+  {
+    category,
+    data: base('cases', 'سجل عقوبات عضو (بأرقام الـ cases)', P.ModerateMembers).addUserOption(userOpt),
+    async execute(i) {
+      const user = i.options.getUser('user');
+      const { rows } = await db.q('SELECT * FROM mod_cases WHERE guild_id=$1 AND user_id=$2 ORDER BY case_no DESC LIMIT 15', [i.guild.id, user.id]);
+      if (!rows.length) return i.reply({ embeds: [embed(`${user.tag} ملوش عقوبات مسجلة ✨`)], flags: EPH });
+      const lines = rows.map((c) => `**#${c.case_no}** ${c.action} — ${c.reason || '-'} (<@${c.mod_id}>, <t:${Math.floor(new Date(c.created_at) / 1000)}:R>)`);
+      return i.reply({ embeds: [embed(lines.join('\n'), `📁 سجل ${user.tag}`)], flags: EPH });
+    },
+  },
+  {
+    category,
     data: base('unban', 'فك حظر عضو', P.BanMembers)
       .addStringOption((o) => o.setName('id').setDescription('ID العضو').setRequired(true)),
     async execute(i) {
@@ -50,6 +86,7 @@ module.exports = [
       const u = await i.guild.members.unban(id, `by ${i.user.tag}`).catch(() => null);
       if (!u) return deny(i, 'العضو ده مش محظور أو الـ ID غلط.');
       await i.reply({ embeds: [ok(`تم فك الحظر عن **${u.tag}**`)] });
+      await db.q('DELETE FROM tempbans WHERE guild_id=$1 AND user_id=$2', [i.guild.id, id]).catch(() => {});
       modLog(i, '🔓 فك حظر', u, '-');
     },
   },

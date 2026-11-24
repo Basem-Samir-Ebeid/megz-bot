@@ -53,6 +53,7 @@ module.exports = {
       }
     } catch (e) {
       console.error('[interaction]', e);
+      require('../errors').report(`interaction:${i.commandName || i.customId}`, e);
       const payload = { embeds: [err('حصل خطأ غير متوقع.')], flags: EPH };
       if (i.replied || i.deferred) i.followUp(payload).catch(() => {});
       else i.reply(payload).catch(() => {});

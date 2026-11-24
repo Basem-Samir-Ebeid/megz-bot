@@ -1,4 +1,5 @@
 const { embed } = require('./utils');
+const db = require('./db');
 const cfg = require('./config');
 const access = require('./access');
 const msgs = require('./message');
@@ -28,15 +29,49 @@ async function post(channel, c, payload) {
   return channel.send(payload);
 }
 
+// آخر مرة اتبعت فيها كل خدمة: متخزنة في الداتابيز عشان ريستارت البوت ميصفّرش العدّاد
+async function lastRun(key) {
+  if (last.has(key)) return last.get(key);
+  const { rows } = await db.q('SELECT last_run FROM job_state WHERE key=$1', [key]).catch(() => ({ rows: [] }));
+  const t = rows[0] ? new Date(rows[0].last_run).getTime() : null;
+  if (t) last.set(key, t);
+  return t;
+}
+async function markRun(key) {
+  const now = Date.now();
+  last.set(key, now);
+  await db.q(`INSERT INTO job_state(key,last_run) VALUES($1,NOW()) ON CONFLICT (key) DO UPDATE SET last_run=NOW()`, [key]).catch(() => {});
+  return now;
+}
+
+// الآيات بتتخزن في الذاكرة وفي الداتابيز (النص ثابت، فمفيش داعي لطلب الـ API كل مرة)
+const ayahMem = new Map();
 async function ayah(n, editions) {
-  const r = await fetch(`https://api.alquran.cloud/v1/ayah/${n}/editions/${editions}`);
+  const key = `${n}|${editions}`;
+  if (ayahMem.has(key)) return ayahMem.get(key);
+  const { rows } = await db.q('SELECT data FROM ayah_cache WHERE cache_key=$1', [key]).catch(() => ({ rows: [] }));
+  if (rows[0]) { ayahMem.set(key, rows[0].data); return rows[0].data; }
+  const r = await fetch(`https://api.alquran.cloud/v1/ayah/${n}/editions/${editions}`, { signal: AbortSignal.timeout(10000) });
   if (!r.ok) throw new Error('quran api');
-  return (await r.json()).data;
+  const data = (await r.json()).data;
+  ayahMem.set(key, data);
+  if (ayahMem.size > 500) ayahMem.delete(ayahMem.keys().next().value);
+  await db.q('INSERT INTO ayah_cache(cache_key,data) VALUES($1,$2) ON CONFLICT DO NOTHING', [key, JSON.stringify(data)]).catch(() => {});
+  return data;
+}
+
+// بيختار عنصر من غير ما يكرر آخر اللي اتبعت (بدل Math.random العادي)
+const lastPick = new Map();
+function pick(name, arr) {
+  let i;
+  do { i = Math.floor(Math.random() * arr.length); } while (arr.length > 1 && i === lastPick.get(name));
+  lastPick.set(name, i);
+  return arr[i];
 }
 
 const BUILDERS = {
-  adhkar: async (c) => embed(`**${ADHKAR[Math.floor(Math.random() * ADHKAR.length)]}**`, '🤍 ذِكر'),
-  duas: async (c) => embed(`**${DUAS[Math.floor(Math.random() * DUAS.length)]}**`, '🤲 دعاء'),
+  adhkar: async (c) => embed(`**${pick('adhkar', ADHKAR)}**`, '🤍 ذِكر'),
+  duas: async (c) => embed(`**${pick('duas', DUAS)}**`, '🤲 دعاء'),
   quran: async (c) => {
     const n = Math.floor(Math.random() * 6236) + 1;
     const [a] = await ayah(n, 'quran-uthmani');
@@ -56,12 +91,13 @@ async function periodic(client) {
       const c = await cfg.get(g.id, svc);
       if (!c.channel) continue;
       const key = `${g.id}:${svc}`, every = Math.min(2880, Math.max(20, Number(c.interval_minutes) || 30)) * 60000;
-      if (!last.has(key)) { last.set(key, Date.now()); continue; }
-      if (Date.now() - last.get(key) < every) continue;
+      const prev = await lastRun(key);
+      if (!prev) { await markRun(key); continue; }
+      if (Date.now() - prev < every) continue;
       if (!(await access.ok(g.id, svc))) continue;
       const ch = g.channels.cache.get(c.channel);
       if (!ch) continue;
-      last.set(key, Date.now());
+      await markRun(key);
       try {
         const e = (await BUILDERS[svc](c)).setColor(msgs.colorOf(c.color));
         await post(ch, c, { content: c.mention_role ? `<@&${c.mention_role}>` : undefined, embeds: [e], allowedMentions: { parse: ['roles'] } });
@@ -79,7 +115,7 @@ async function dayTimings(s, dateKey) {
   const key = `${s.city}|${s.country}|${s.method}|${s.asr}|${dateKey}`;
   if (timings.has(key)) return timings.get(key);
   const url = `https://api.aladhan.com/v1/timingsByCity?city=${encodeURIComponent(s.city)}&country=${encodeURIComponent(s.country || '')}&method=${Number(s.method) || 5}&school=${s.asr === 'hanafi' ? 1 : 0}`;
-  const r = await fetch(url);
+  const r = await fetch(url, { signal: AbortSignal.timeout(10000) });
   if (!r.ok) throw new Error('aladhan api');
   const j = (await r.json()).data;
   const v = { t: j.timings, tz: j.meta.timezone };

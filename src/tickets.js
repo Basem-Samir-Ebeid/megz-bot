@@ -92,8 +92,31 @@ async function close(i) {
   await i.channel.permissionOverwrites.edit(x.t.owner_id, { SendMessages: false }).catch(() => {});
   if (x.panel?.closed_category) await i.channel.setParent(x.panel.closed_category, { lockPermissions: false }).catch(() => {});
   await sendTranscript(i.channel, x.c, x.t);
+  askRating(i.guild, x.t).catch(() => {});
   await logTicket(i.guild, x.c, '🔒 إغلاق تذكرة', `**التذكرة:** ${i.channel} #${x.t.number}\n**أُغلقت بواسطة:** ${i.user}`);
   return i.reply({ embeds: [embed(`🔒 تم إغلاق التذكرة بواسطة ${i.user}`)], components: [controls(x.panel, true)] });
+}
+// تقييم من 1 لـ 5 بيتبعت لصاحب التذكرة في الخاص بعد الإغلاق
+async function askRating(guild, t) {
+  const owner = await guild.members.fetch(t.owner_id).catch(() => null);
+  if (!owner) return;
+  const row = new ActionRowBuilder().addComponents([1, 2, 3, 4, 5].map((n) =>
+    new ButtonBuilder().setCustomId(`tkrate:${t.id}:${n}`).setLabel('⭐'.repeat(n)).setStyle(ButtonStyle.Secondary)));
+  await owner.send({ embeds: [embed(`تذكرتك رقم **#${t.number}** في **${guild.name}** اتقفلت.\nقيّم الدعم من 1 لـ 5:`, '⭐ قيّم تجربتك')], components: [row] });
+}
+async function rate(i) {
+  const [, id, n] = i.customId.split(':');
+  const { rows: [t] } = await db.q('SELECT * FROM tickets WHERE id=$1', [Number(id)]);
+  if (!t || t.owner_id !== i.user.id) return i.reply({ embeds: [err('التقييم ده مش ليك.')], flags: EPH });
+  if (t.rating) return i.update({ embeds: [embed(`اتسجل تقييمك قبل كده (${'⭐'.repeat(t.rating)}). شكرًا!`)], components: [] });
+  const rating = Math.min(5, Math.max(1, Number(n) || 0));
+  await db.q('UPDATE tickets SET rating=$2 WHERE id=$1', [t.id, rating]);
+  const guild = i.client.guilds.cache.get(t.guild_id);
+  if (guild) {
+    const c = await cfg.get(t.guild_id, 'tickets');
+    await logTicket(guild, c, '⭐ تقييم تذكرة', `**التذكرة:** #${t.number}\n**العضو:** <@${t.owner_id}>\n**التقييم:** ${'⭐'.repeat(rating)} (${rating}/5)`);
+  }
+  return i.update({ embeds: [embed(`شكرًا على تقييمك ${'⭐'.repeat(rating)}`)], components: [] });
 }
 async function reopen(i) {
   const x = await ctx(i); if (!x) return;
@@ -146,4 +169,4 @@ async function notify(i) {
 const addModal = () => new ModalBuilder().setCustomId('tka_submit').setTitle('إضافة عضو للتذكرة').addComponents(
   new ActionRowBuilder().addComponents(new TextInputBuilder().setCustomId('uid').setLabel('ID العضو').setStyle(TextInputStyle.Short).setRequired(true)));
 
-module.exports = { open, close, reopen, del, claim, addUser, rename, notify, addModal, isStaff };
+module.exports = { rate, open, close, reopen, del, claim, addUser, rename, notify, addModal, isStaff };

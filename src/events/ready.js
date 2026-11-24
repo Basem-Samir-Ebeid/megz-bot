@@ -30,6 +30,18 @@ module.exports = {
       console.error('❌ فشل نشر الأوامر:', e.message);
     }
 
+    // فك الحظر المؤقت المنتهي
+    setInterval(async () => {
+      try {
+        const { rows } = await db.q('SELECT guild_id,user_id FROM tempbans WHERE expires_at<=NOW()');
+        for (const r of rows) {
+          const g = client.guilds.cache.get(r.guild_id);
+          if (g) await g.members.unban(r.user_id, 'انتهاء الحظر المؤقت').catch(() => {});
+          await db.q('DELETE FROM tempbans WHERE guild_id=$1 AND user_id=$2', [r.guild_id, r.user_id]);
+        }
+      } catch (e) { console.error('[tempban-loop]', e.message); }
+    }, 30000).unref();
+
     // فحص السحوبات المنتهية
     setInterval(async () => {
       try {
