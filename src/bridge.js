@@ -24,7 +24,7 @@ register('send_message', async (client, cmd) => {
   }
   if (!opts.content && !opts.embeds) throw new Error('الرسالة فاضية');
   await ch.send(opts);
-  return `اتبعتت في #${ch.name}`;
+  return `تم الإرسال في #${ch.name}`;
 });
 
 async function tick(client) {
