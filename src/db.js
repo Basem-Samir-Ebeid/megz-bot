@@ -152,6 +152,18 @@ const MIGRATIONS = [
     // كاش للآيات من الـ API
     'CREATE TABLE IF NOT EXISTS ayah_cache (cache_key TEXT PRIMARY KEY, data JSONB NOT NULL, created_at TIMESTAMPTZ DEFAULT NOW())',
   ] },
+  { id: 6, name: 'subscription_payments_and_user_grants', sql: [
+    `CREATE TABLE IF NOT EXISTS payment_requests (
+      id SERIAL PRIMARY KEY, guild_id TEXT, user_id TEXT, user_name TEXT, plan_id INTEGER, days INTEGER,
+      amount_text TEXT DEFAULT '', reference TEXT DEFAULT '', status TEXT DEFAULT 'pending', note TEXT DEFAULT '',
+      created_at TIMESTAMPTZ DEFAULT NOW(), decided_at TIMESTAMPTZ, decided_by TEXT
+    )`,
+    'ALTER TABLE payment_requests ADD COLUMN IF NOT EXISTS notified BOOLEAN DEFAULT FALSE',
+    `CREATE TABLE IF NOT EXISTS user_grants (
+      user_id TEXT PRIMARY KEY, mode TEXT DEFAULT 'allow', services TEXT[] DEFAULT '{*}', expires_at TIMESTAMPTZ,
+      note TEXT DEFAULT '', granted_by TEXT, created_at TIMESTAMPTZ DEFAULT NOW()
+    )`,
+  ] },
 ];
 
 async function init() {

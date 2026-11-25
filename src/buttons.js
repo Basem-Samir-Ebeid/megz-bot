@@ -7,7 +7,7 @@ const { embed, ok, err, EPH } = require('./utils');
 
 const buttons = {
   async ticket_open(i) {
-    if (!(await access.ok(i.guild.id, 'tickets'))) return i.reply({ embeds: [err('خدمة التذاكر غير متاحة حاليًا (متوقفة أو للمشتركين فقط).')], flags: EPH });
+    if (!(await access.ok(i.guild.id, 'tickets', i.user.id))) return i.reply({ embeds: [err('خدمة التذاكر غير متاحة حاليًا (متوقفة أو للمشتركين فقط).')], flags: EPH });
     const s = await db.getSettings(i.guild.id);
     const existing = i.guild.channels.cache.find((c) => c.topic === `ticket:${i.user.id}`);
     if (existing) return i.reply({ embeds: [err(`عندك تذكرة مفتوحة بالفعل: ${existing}`)], flags: EPH });
@@ -92,7 +92,7 @@ Object.assign(buttons, {
   async rr(i) {
     const [, panelId, roleId] = i.customId.split(':');
     const panel = await findPanel(i.guild.id, panelId);
-    if (!panel || !panel.roles.includes(roleId) || !(await access.ok(i.guild.id, panel.exclusive ? 'colors' : 'reactionroles'))) return i.reply({ embeds: [err('اللوحة دي اتغيّرت أو اتحذفت.')], flags: EPH });
+    if (!panel || !panel.roles.includes(roleId) || !(await access.ok(i.guild.id, panel.exclusive ? 'colors' : 'reactionroles', i.user.id))) return i.reply({ embeds: [err('اللوحة دي اتغيّرت أو اتحذفت.')], flags: EPH });
     try {
       if (i.member.roles.cache.has(roleId)) {
         await i.member.roles.remove(roleId);
@@ -112,7 +112,7 @@ Object.assign(buttons, {
   async app_open(i) {
     const a = await cfg.get(i.guild.id, 'applications');
     const qs = (a.questions || []).filter((x) => x.q).slice(0, 5);
-    if (!(await access.ok(i.guild.id, 'applications'))) return i.reply({ embeds: [err('خدمة التقديمات غير متاحة حاليًا.')], flags: EPH });
+    if (!(await access.ok(i.guild.id, 'applications', i.user.id))) return i.reply({ embeds: [err('خدمة التقديمات غير متاحة حاليًا.')], flags: EPH });
     if (!a.review_channel || !qs.length) return i.reply({ embeds: [err('التقديم مش مفعّل لسه.')], flags: EPH });
     const modal = new ModalBuilder().setCustomId('app_submit').setTitle(String(a.title || 'طلب تقديم').slice(0, 45));
     qs.forEach((x, n) => modal.addComponents(new ActionRowBuilder().addComponents(

@@ -47,19 +47,41 @@ async function state(gid) {
   return v;
 }
 
-async function hasAccess(gid, service) {
+// صلاحية خاصة لمستخدم (من لوحة المالك): allow يفتح الخدمات المدفوعة، deny يمنعها
+const grants = new Map();
+async function userOverride(userId, service) {
+  if (!userId) return null;
+  let c = grants.get(userId);
+  if (!c || Date.now() - c.t >= TTL) {
+    let v = null;
+    try {
+      const { rows } = await db.q('SELECT mode, services FROM user_grants WHERE user_id=$1 AND (expires_at IS NULL OR expires_at > NOW())', [userId]);
+      v = rows[0] || null;
+    } catch { v = null; }
+    c = { t: Date.now(), v };
+    grants.set(userId, c);
+  }
+  const g = c.v;
+  if (!g || !(g.services || []).some((x) => x === '*' || x === service)) return null;
+  return g.mode === 'deny' ? 'deny' : 'allow';
+}
+
+async function hasAccess(gid, service, userId) {
   const p = await platform();
   if (!(p.all_premium || (p.premium_services || []).includes(service))) return true;
+  const ov = await userOverride(userId, service);
+  if (ov === 'deny') return false;
+  if (ov === 'allow') return true;
   const s = await subscription(gid);
   return !!s && ((s.features || []).includes('*') || s.features.includes(service));
 }
 const isOn = async (gid, service) => (await state(gid))[service]?.enabled !== false;
 
 // الخدمة متاحة (مش مقفولة بالاشتراك) ومش متوقفة من الداشبورد
-async function ok(gid, service) {
-  return (await hasAccess(gid, service)) && (await isOn(gid, service));
+async function ok(gid, service, userId) {
+  return (await hasAccess(gid, service, userId)) && (await isOn(gid, service));
 }
 
 const dashboardUrl = (gid) => (process.env.DASHBOARD_URL ? `${process.env.DASHBOARD_URL.replace(/\/+$/, '')}/dashboard/${gid}/subscription` : '');
 
-module.exports = { LABELS, CATEGORY_FEATURE, platform, subscription, state, hasAccess, isOn, ok, dashboardUrl };
+module.exports = { userOverride, LABELS, CATEGORY_FEATURE, platform, subscription, state, hasAccess, isOn, ok, dashboardUrl };

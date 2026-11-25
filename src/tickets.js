@@ -41,7 +41,7 @@ const controls = (panel, closed) => new ActionRowBuilder().addComponents(...(clo
 
 async function open(i, panelId, reasonIdx = 0) {
   const gid = i.guild.id;
-  if (!(await access.ok(gid, 'tickets'))) return deny(i, 'خدمة التذاكر غير متاحة حاليًا.');
+  if (!(await access.ok(gid, 'tickets', i.user.id))) return deny(i, 'خدمة التذاكر غير متاحة حاليًا.');
   const c = await cfg.get(gid, 'tickets');
   const panel = panelOf(c, panelId);
   if (!panel) return deny(i, 'اللوحة دي اتحذفت.');

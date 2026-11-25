@@ -17,7 +17,7 @@ module.exports = {
         const feature = access.CATEGORY_FEATURE[cmd.category];
         if (feature && i.guild && !sv.ALWAYS_ALLOWED.has(cmd.data.name)) {
           const label = access.LABELS[feature];
-          if (!(await access.hasAccess(i.guild.id, feature))) {
+          if (!(await access.hasAccess(i.guild.id, feature, i.user.id))) {
             const url = access.dashboardUrl(i.guild.id);
             return i.reply({ embeds: [err(`👑 خدمة **${label}** متاحة للمشتركين فقط.${url ? `\nللاشتراك: ${url}` : ''}`)], flags: EPH });
           }
