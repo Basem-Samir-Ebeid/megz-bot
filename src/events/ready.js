@@ -4,6 +4,7 @@ const { endGiveaway } = require('../giveaway');
 const { startHeartbeat } = require('../heartbeat');
 const { startJobs } = require('../jobs');
 const { startPaymentNotify } = require('../paymentNotify');
+const { startSubReminder } = require('../subReminder');
 
 module.exports = {
   name: Events.ClientReady,
@@ -15,6 +16,7 @@ module.exports = {
     require('../invites').init(client);
     startHeartbeat(client);
     startPaymentNotify(client);
+    startSubReminder(client);
     startJobs(client);
 
     client.user.setPresence({ activities: [{ name: '/help | MeGz', type: ActivityType.Playing }], status: 'online' });
