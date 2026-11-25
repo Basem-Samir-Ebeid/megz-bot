@@ -51,12 +51,13 @@ async function startBridge(client) {
     await db.q("UPDATE bot_commands SET status='error', result='البوت وقف قبل التنفيذ', done_at=NOW() WHERE status='running'");
     await db.q("UPDATE bot_commands SET status='error', result='انتهت المهلة', done_at=NOW() WHERE status='pending' AND created_at < NOW() - interval '10 minutes'");
   } catch (e) { console.error('[bridge] schema:', e.message); }
+  try { require('./musicControl').init(client, register); } catch (e) { console.error('[bridge] music-control:', e.message); }
   let busy = false;
   setInterval(async () => {
     if (busy) return; busy = true;
     try { await tick(client); } catch (e) { console.error('[bridge]', e.message); }
     busy = false;
-  }, 4000);
+  }, 2000);
 }
 
 module.exports = { startBridge, register };
