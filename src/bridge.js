@@ -52,6 +52,14 @@ async function startBridge(client) {
     await db.q("UPDATE bot_commands SET status='error', result='انتهت المهلة', done_at=NOW() WHERE status='pending' AND created_at < NOW() - interval '10 minutes'");
   } catch (e) { console.error('[bridge] schema:', e.message); }
   try { require('./musicControl').init(client, register); } catch (e) { console.error('[bridge] music-control:', e.message); }
+  // أي ملف في src/features بيتحمّل تلقائيًا: module.exports = { init(client, register) }
+  try {
+    const fs = require('fs'), path = require('path');
+    const dir = path.join(__dirname, 'features');
+    if (fs.existsSync(dir)) for (const f of fs.readdirSync(dir).filter((x) => x.endsWith('.js'))) {
+      try { require(path.join(dir, f)).init(client, register); console.log('[bridge] feature:', f); } catch (e) { console.error('[bridge] feature', f, e.message); }
+    }
+  } catch (e) { console.error('[bridge] features:', e.message); }
   let busy = false;
   setInterval(async () => {
     if (busy) return; busy = true;
