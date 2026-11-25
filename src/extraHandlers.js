@@ -29,7 +29,7 @@ function reportModal(targetId, qs, messageId) {
 async function reportGate(i, kind) {
   const rc = await cfg.get(i.guild.id, 'reports');
   const deny = (m) => i.reply({ embeds: [err(m)], flags: EPH }).then(() => null);
-  if (!(await access.ok(i.guild.id, 'reports'))) return deny('نظام البلاغات غير متاح حاليًا.');
+  if (!(await access.ok(i.guild.id, 'reports', i.user.id))) return deny('نظام البلاغات غير متاح حاليًا.');
   if (!rc.review_channel || !i.guild.channels.cache.get(rc.review_channel)) return deny('نظام البلاغات مش متضبط لسه.');
   if (kind === 'message' && rc.type_message === false) return deny('الإبلاغ عن الرسائل معطّل.');
   if (kind !== 'message' && rc.type_member === false) return deny('الإبلاغ عن الأعضاء معطّل.');

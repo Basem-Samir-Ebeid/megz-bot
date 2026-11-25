@@ -18,8 +18,8 @@ module.exports = [
       if (!(await access.ok(m.guild.id, 'welcome'))) return;
       const s = await db.getSettings(m.guild.id);
       const w = await cfg.get(m.guild.id, 'welcome');
-      if (m.user.bot) { if (w.autorole_bots) m.roles.add(w.autorole_bots).catch(() => {}); return; }
-      if (s.autorole) m.roles.add(s.autorole).catch(() => {});
+      if (m.user.bot && w.autorole_bots) m.roles.add(w.autorole_bots).catch(() => {});
+      if (!m.user.bot && s.autorole) m.roles.add(s.autorole).catch(() => {});
       const vars = { ...msgs.memberVars(m), ...(await invites.vars(m, await invites.track(m))) };
 
       // رسالة خاصة
@@ -58,7 +58,7 @@ module.exports = [
       const s = await db.getSettings(m.guild.id);
       if (!s.leave_channel) return;
       const ch = m.guild.channels.cache.get(s.leave_channel);
-      if (!ch || m.user.bot) return;
+      if (!ch) return;
       const w = await cfg.get(m.guild.id, 'welcome');
       const payload = msgs.build(msgs.isEmpty(w.leave_msg) ? DEFAULT_LEAVE : w.leave_msg, msgs.memberVars(m));
       if (payload) ch.send(payload).catch(() => {});

@@ -5,11 +5,35 @@ const cfg = require('./config');
 const panel = require('./musicPanel');
 
 async function initMusic(client) {
-  try { process.env.FFMPEG_PATH ||= require('ffmpeg-static'); } catch { /* ffmpeg من النظام */ }
+  try {
+    const fs = require('fs');
+    const { execFileSync } = require('child_process');
+    let bin = process.env.FFMPEG_PATH || '';
+    if (!bin) { try { bin = require('ffmpeg-static') || ''; } catch { /* ffmpeg-static مش متثبت */ } }
+    if (!bin || !fs.existsSync(bin)) {
+      console.error('[music] ⚠️ ملف ffmpeg مش موجود (' + (bin || 'بدون مسار') + '). غالبًا سكربت تثبيت ffmpeg-static اتمنع. بجرب ffmpeg بتاع النظام.');
+      bin = 'ffmpeg';
+    }
+    try {
+      const v = execFileSync(bin, ['-version'], { timeout: 5000 }).toString().split('\n')[0];
+      process.env.FFMPEG_PATH = bin;
+      console.log('🎞️ ffmpeg شغال:', v);
+    } catch (e) {
+      console.error('[music] ❌ ffmpeg مش شغال، مفيش صوت من غيره:', e.message);
+    }
+  } catch (e) { console.error('[music] فحص ffmpeg فشل:', e.message); }
 
   const player = new Player(client);
   player.on('error', (e) => console.error('[music:player]', e.message));
   player.extractors.on?.('error', (e) => console.error('[music:extractor]', e?.message || e));
+
+  try {
+    require('@snazzah/davey');
+    let dv = '?';
+    try { dv = JSON.parse(require('fs').readFileSync(require('path').join(require('path').dirname(require.resolve('@snazzah/davey')), 'package.json'), 'utf8')).version; } catch { /* ignore */ }
+    console.log('🔐 DAVE (davey) متحمّل، نسخة', dv);
+    if (dv !== '?' && !/^0\.1\./.test(dv)) console.error('[music] ⚠️ davey ' + dv + ' مش متوافق مع discord-player 7.2 (الصوت بيطلع صامت). شغّل: npm install @snazzah/davey@0.1.9 --save-exact');
+  } catch { console.error('[music] @snazzah/davey مش متثبت: الصوت مش هيشتغل. شغّل: npm install @snazzah/davey'); }
 
   const ev = player.events;
   ev.on('error', (q, e) => console.error('[music:error]', e.message));

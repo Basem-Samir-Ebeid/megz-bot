@@ -15,7 +15,7 @@ async function appOf(gid, appId) {
 }
 
 async function open(i, appId) {
-  if (!(await access.ok(i.guild.id, 'applications'))) return deny(i, 'خدمة التقديمات غير متاحة حاليًا.');
+  if (!(await access.ok(i.guild.id, 'applications', i.user.id))) return deny(i, 'خدمة التقديمات غير متاحة حاليًا.');
   const a = await appOf(i.guild.id, appId);
   const qs = (a?.questions || []).filter((x) => x.q).slice(0, 5);
   if (!a || a.enabled === false || !a.review_channel || !qs.length) return deny(i, 'التقديم ده مش متاح دلوقتي.');
