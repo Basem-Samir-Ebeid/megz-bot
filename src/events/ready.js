@@ -16,6 +16,7 @@ module.exports = {
     startHeartbeat(client);
     startPaymentNotify(client);
     startJobs(client);
+    try { require('../commands/games').startContinuous(client); } catch (e) { console.error('[contgame]', e.message); }
 
     client.user.setPresence({ activities: [{ name: '/help | MeGz', type: ActivityType.Playing }], status: 'online' });
 
