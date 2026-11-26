@@ -69,16 +69,32 @@ function pick(name, arr) {
   return arr[i];
 }
 
+const pool = require('./islamicpool');
+const DATA = (() => { try { return require('./data/islamic.json'); } catch { return { adhkar: [], duas: [] }; } })();
+const ALL_ADHKAR = [...pool.ADHKAR, ...DATA.adhkar];
+// الأدعية: نصوص + أدعية قرآنية (مرجع سورة:آية، والنص بيتجاب من الـ API)
+const ALL_DUAS = [...pool.DUAS, ...DATA.duas, ...pool.QURAN_DUAS.map((r) => ({ q: r }))];
+const cut = (t) => (t.length > 3900 ? t.slice(0, 3900) + '…' : t);
+const src = (s) => (s ? `\n\n*${s}*` : '');
+
 const BUILDERS = {
-  adhkar: async (c) => embed(`**${pick('adhkar', ADHKAR)}**`, '🤍 ذِكر'),
-  duas: async (c) => embed(`**${pick('duas', DUAS)}**`, '🤲 دعاء'),
-  quran: async (c) => {
-    const n = Math.floor(Math.random() * 6236) + 1;
+  adhkar: async (c, gid) => {
+    const [t, s] = ALL_ADHKAR[await pool.draw(`${gid}:adhkar`, ALL_ADHKAR.length)];
+    return embed(`**${cut(t)}**${src(s)}`, '🤍 ذِكر');
+  },
+  duas: async (c, gid) => {
+    const it = ALL_DUAS[await pool.draw(`${gid}:duas`, ALL_DUAS.length)];
+    if (Array.isArray(it)) return embed(`**${cut(it[0])}**${src(it[1])}`, '🤲 دعاء');
+    const [a] = await ayah(it.q, 'quran-uthmani');
+    return embed(`**${a.text}**\n\n📖 سورة ${a.surah.name} — آية ${a.numberInSurah}`, '🤲 دعاء من القرآن');
+  },
+  quran: async (c, gid) => {
+    const n = (await pool.draw(`${gid}:quran`, 6236)) + 1;
     const [a] = await ayah(n, 'quran-uthmani');
     return embed(`**${a.text}**\n\n📖 سورة ${a.surah.name} — آية ${a.numberInSurah}\n🎧 [استمع للتلاوة](https://cdn.islamic.network/quran/audio/128/ar.alafasy/${a.number}.mp3)`, '📖 آية');
   },
-  learnverse: async (c) => {
-    const n = Math.floor(Math.random() * 6236) + 1;
+  learnverse: async (c, gid) => {
+    const n = (await pool.draw(`${gid}:learnverse`, 6236)) + 1;
     const [a, t] = await ayah(n, 'quran-uthmani,ar.muyassar');
     return embed(`**${a.text}**\n📖 سورة ${a.surah.name} — آية ${a.numberInSurah}\n\n**التفسير الميسر:**\n${String(t.text).slice(0, 1500)}`, '🕌 علمني آية وتفسير');
   },
@@ -99,7 +115,7 @@ async function periodic(client) {
       if (!ch) continue;
       await markRun(key);
       try {
-        const e = (await BUILDERS[svc](c)).setColor(msgs.colorOf(c.color));
+        const e = (await BUILDERS[svc](c, g.id)).setColor(msgs.colorOf(c.color));
         await post(ch, c, { content: c.mention_role ? `<@&${c.mention_role}>` : undefined, embeds: [e], allowedMentions: { parse: ['roles'] } });
       } catch (e) { console.error(`[islamic:${svc}]`, e.message); }
     }

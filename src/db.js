@@ -2,15 +2,14 @@ const { Pool } = require('pg');
 
 const pool = new Pool({
   connectionString: process.env.DATABASE_URL,
-  // التحقق من شهادة SSL مفعّل افتراضيًا. لو الاتصال فشل عندك، اضبط DATABASE_SSL_INSECURE=1 (مش مفضّل).
-  ssl: process.env.DATABASE_SSL === 'disable' ? false : { rejectUnauthorized: process.env.DATABASE_SSL_INSECURE !== '1' },
+  ssl: { rejectUnauthorized: false },
   max: 5,
 });
 pool.on('error', (e) => console.error('[pg]', e.message));
 
 const q = (text, params) => pool.query(text, params);
 
-async function baseSchema() {
+async function init() {
   await q(`CREATE TABLE IF NOT EXISTS guild_settings (
     guild_id TEXT PRIMARY KEY,
     welcome_channel TEXT, welcome_message TEXT,
@@ -51,6 +50,12 @@ async function baseSchema() {
   await q(`CREATE TABLE IF NOT EXISTS backups (
     id SERIAL PRIMARY KEY, guild_id TEXT, created_at TIMESTAMPTZ DEFAULT NOW(), kind TEXT, data JSONB
   )`);
+  await q(`CREATE TABLE IF NOT EXISTS payment_requests (
+    id SERIAL PRIMARY KEY, guild_id TEXT, user_id TEXT, user_name TEXT, plan_id INTEGER, days INTEGER,
+    amount_text TEXT DEFAULT '', reference TEXT DEFAULT '', status TEXT DEFAULT 'pending', note TEXT DEFAULT '',
+    created_at TIMESTAMPTZ DEFAULT NOW(), decided_at TIMESTAMPTZ, decided_by TEXT
+  )`);
+  await q(`ALTER TABLE payment_requests ADD COLUMN IF NOT EXISTS notified BOOLEAN DEFAULT FALSE`);
   await q(`CREATE TABLE IF NOT EXISTS plans (
     id SERIAL PRIMARY KEY, name TEXT, description TEXT DEFAULT '', price TEXT DEFAULT '',
     duration_days INTEGER DEFAULT 30, features TEXT[] DEFAULT '{}', sort INTEGER DEFAULT 0, active BOOLEAN DEFAULT TRUE
@@ -66,6 +71,10 @@ async function baseSchema() {
   await q(`CREATE TABLE IF NOT EXISTS codes (
     code TEXT PRIMARY KEY, plan_id INTEGER, days INTEGER, used_by_guild TEXT, used_at TIMESTAMPTZ,
     created_at TIMESTAMPTZ DEFAULT NOW()
+  )`);
+  await q(`CREATE TABLE IF NOT EXISTS user_grants (
+    user_id TEXT PRIMARY KEY, mode TEXT DEFAULT 'allow', services TEXT[] DEFAULT '{*}', expires_at TIMESTAMPTZ,
+    note TEXT DEFAULT '', granted_by TEXT, created_at TIMESTAMPTZ DEFAULT NOW()
   )`);
   await q(`CREATE TABLE IF NOT EXISTS audit_log (
     id SERIAL PRIMARY KEY, guild_id TEXT, user_id TEXT, user_name TEXT, service TEXT, action TEXT,
@@ -114,86 +123,6 @@ async function baseSchema() {
   )`);
 }
 
-// Migrations مرقّمة: كل واحدة بتتنفذ مرة واحدة وبتتسجل في schema_migrations.
-// ضيف migration جديدة في آخر القائمة ومتعدّلش اللي اتنفذت قبل كده.
-// الجداول القديمة (baseSchema) بتتنفذ كـ migration رقم 1 وهي آمنة لإعادة التشغيل.
-const MIGRATIONS = [
-  { id: 2, name: 'indexes', sql: [
-    'CREATE INDEX IF NOT EXISTS idx_warnings_guild_user ON warnings(guild_id, user_id)',
-    'CREATE INDEX IF NOT EXISTS idx_users_guild_level ON users(guild_id, level DESC, xp DESC)',
-    'CREATE INDEX IF NOT EXISTS idx_users_guild_balance ON users(guild_id, balance DESC)',
-    'CREATE INDEX IF NOT EXISTS idx_giveaways_open ON giveaways(ends_at) WHERE ended = FALSE',
-    'CREATE INDEX IF NOT EXISTS idx_tickets_channel ON tickets(channel_id)',
-    'CREATE INDEX IF NOT EXISTS idx_tickets_owner ON tickets(guild_id, owner_id, status)',
-    'CREATE INDEX IF NOT EXISTS idx_audit_guild ON audit_log(guild_id, id DESC)',
-    'CREATE INDEX IF NOT EXISTS idx_backups_guild ON backups(guild_id, kind, id DESC)',
-    'CREATE INDEX IF NOT EXISTS idx_event_log_created ON event_log(created_at)',
-  ] },
-  { id: 3, name: 'mod_cases', sql: [
-    `CREATE TABLE IF NOT EXISTS mod_cases (
-      guild_id TEXT NOT NULL, case_no INTEGER NOT NULL, user_id TEXT NOT NULL, mod_id TEXT,
-      action TEXT NOT NULL, reason TEXT, created_at TIMESTAMPTZ DEFAULT NOW(),
-      PRIMARY KEY (guild_id, case_no)
-    )`,
-    'CREATE INDEX IF NOT EXISTS idx_mod_cases_user ON mod_cases(guild_id, user_id)',
-  ] },
-  { id: 4, name: 'tempbans', sql: [
-    `CREATE TABLE IF NOT EXISTS tempbans (
-      guild_id TEXT NOT NULL, user_id TEXT NOT NULL, expires_at TIMESTAMPTZ NOT NULL,
-      PRIMARY KEY (guild_id, user_id)
-    )`,
-    'CREATE INDEX IF NOT EXISTS idx_tempbans_expires ON tempbans(expires_at)',
-  ] },
-  { id: 5, name: 'ticket_rating_and_job_state', sql: [
-    'ALTER TABLE tickets ADD COLUMN IF NOT EXISTS rating INTEGER',
-    'ALTER TABLE tickets ADD COLUMN IF NOT EXISTS rating_comment TEXT',
-    // حالة المؤقتات الدورية (أذكار، قرآن...) عشان الريستارت ميصفّرهاش
-    'CREATE TABLE IF NOT EXISTS job_state (key TEXT PRIMARY KEY, last_run TIMESTAMPTZ NOT NULL)',
-    // كاش للآيات من الـ API
-    'CREATE TABLE IF NOT EXISTS ayah_cache (cache_key TEXT PRIMARY KEY, data JSONB NOT NULL, created_at TIMESTAMPTZ DEFAULT NOW())',
-  ] },
-];
-
-async function init() {
-  await q('CREATE TABLE IF NOT EXISTS schema_migrations (id INTEGER PRIMARY KEY, name TEXT, applied_at TIMESTAMPTZ DEFAULT NOW())');
-  const { rows } = await q('SELECT id FROM schema_migrations');
-  const done = new Set(rows.map((r) => r.id));
-  if (!done.has(1)) {
-    await baseSchema();
-    await q("INSERT INTO schema_migrations(id,name) VALUES(1,'base') ON CONFLICT DO NOTHING");
-  }
-  for (const m of MIGRATIONS) {
-    if (done.has(m.id)) continue;
-    const c = await pool.connect();
-    try {
-      await c.query('BEGIN');
-      for (const stmt of m.sql) await c.query(stmt);
-      await c.query('INSERT INTO schema_migrations(id,name) VALUES($1,$2)', [m.id, m.name]);
-      await c.query('COMMIT');
-      console.log(`[db] migration ${m.id} (${m.name}) applied`);
-    } catch (e) {
-      await c.query('ROLLBACK').catch(() => {});
-      throw e;
-    } finally { c.release(); }
-  }
-}
-
-// بيسجّل عقوبة برقم case متسلسل لكل سيرفر
-async function createCase(guildId, userId, modId, action, reason) {
-  for (let n = 0; n < 5; n++) {
-    try {
-      const { rows } = await q(
-        `INSERT INTO mod_cases(guild_id,case_no,user_id,mod_id,action,reason)
-         SELECT $1, COALESCE(MAX(case_no),0)+1, $2, $3, $4, $5 FROM mod_cases WHERE guild_id=$1
-         RETURNING case_no`, [guildId, userId, modId, action, reason]);
-      return rows[0].case_no;
-    } catch (e) { if (e.code !== '23505') throw e; }
-  }
-  return null;
-}
-
-const end = () => pool.end();
-
 const cache = new Map();
 async function getSettings(gid) {
   const c = cache.get(gid);
@@ -219,4 +148,4 @@ async function getUser(g, u) {
   return rows[0];
 }
 
-module.exports = { q, init, createCase, end, getSettings, setSetting, getUser };
+module.exports = { q, init, getSettings, setSetting, getUser };

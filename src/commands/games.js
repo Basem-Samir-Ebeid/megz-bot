@@ -188,6 +188,62 @@ const buttons = {
   },
 };
 
+
+// ===== لعبة مستمرة (continuous) =====
+// الداشبورد (التسلية والألعاب) بيحدد الرومات. اللعبة بتشتغل لوحدها جولة ورا جولة وما بتقف غير بـ /game-stop.
+const contRunning = new Set();
+const contStopped = new Set(); // guild:channel
+const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
+async function contInit() {
+  await db.q('CREATE TABLE IF NOT EXISTS game_cont_stop (guild_id TEXT, channel_id TEXT, PRIMARY KEY (guild_id, channel_id))');
+  const { rows } = await db.q('SELECT guild_id, channel_id FROM game_cont_stop');
+  for (const r of rows) contStopped.add(`${r.guild_id}:${r.channel_id}`);
+}
+async function contRound(channel, guild, secs, n) {
+  const g = RACES[rnd(Object.keys(RACES))]();
+  await channel.send({ embeds: [embed(`${g.text}\n\n⏱️ عندك ${secs} ثانية\n🛑 للإيقاف: \`/game-stop\``, `${g.title} • جولة ${n}`)] });
+  const col = await channel.awaitMessages({ filter: (m) => !m.author.bot && g.check(m), max: 1, time: secs * 1000 }).catch(() => null);
+  const w = col?.first();
+  if (!w) { await channel.send({ embeds: [embed('⌛ انتهى الوقت ومحدش كسب. الجولة الجاية قريب...', g.title)] }); return; }
+  w.react('🏆').catch(() => {});
+  await announce(channel, guild, w.author, g.title);
+}
+async function contLoop(client, gid, cid) {
+  const key = `${gid}:${cid}`;
+  if (contRunning.has(key)) return;
+  contRunning.add(key);
+  let n = 0;
+  try {
+    for (;;) {
+      const ch = client.channels.cache.get(cid), guild = client.guilds.cache.get(gid);
+      const c = await cfg.get(gid, 'fun');
+      if (!ch || !guild || contStopped.has(key) || !(c.continuous_channels || []).includes(cid)) break;
+      const secs = Math.min(120, Math.max(10, Number(c.continuous_time) || 30));
+      const delay = Math.min(300, Math.max(3, Number(c.continuous_delay) || 8));
+      try { n++; await contRound(ch, guild, secs, n); await sleep(delay * 1000); }
+      catch (e) { console.error('[contgame]', e.message); await sleep(30000); }
+    }
+  } finally { contRunning.delete(key); }
+}
+async function contTick(client) {
+  for (const guild of client.guilds.cache.values()) {
+    try {
+      const c = await cfg.get(guild.id, 'fun');
+      for (const cid of c.continuous_channels || []) {
+        if (contRunning.has(`${guild.id}:${cid}`) || contStopped.has(`${guild.id}:${cid}`)) continue;
+        try { const access = require('../access'); if (!(await access.hasAccess(guild.id, 'fun'))) continue; } catch { /* */ }
+        contLoop(client, guild.id, cid).catch((e) => console.error('[contgame]', e.message));
+      }
+    } catch (e) { console.error('[contgame-tick]', e.message); }
+  }
+}
+function startContinuous(client) {
+  contInit().catch((e) => console.error('[contgame-init]', e.message)).finally(() => {
+    contTick(client);
+    setInterval(() => contTick(client), 20000).unref();
+  });
+}
+
 // ===== حدث ألعاب تلقائي =====
 const events = new Map();
 
@@ -252,6 +308,31 @@ module.exports = [
   },
   {
     category,
+    data: cmd('game-stop', 'إيقاف اللعبة المستمرة في الروم ده').setDefaultMemberPermissions(P.ManageGuild),
+    async execute(i) {
+      const key = `${i.guild.id}:${i.channelId}`;
+      const c = await cfg.get(i.guild.id, 'fun');
+      if (!(c.continuous_channels || []).includes(i.channelId)) return i.reply({ embeds: [err('اللعبة المستمرة مش مفعّلة في الروم ده من الداشبورد.')], flags: EPH });
+      contStopped.add(key);
+      await db.q('INSERT INTO game_cont_stop(guild_id,channel_id) VALUES($1,$2) ON CONFLICT DO NOTHING', [i.guild.id, i.channelId]);
+      return i.reply({ embeds: [ok('🛑 اتوقفت اللعبة المستمرة في الروم ده. للتشغيل تاني: `/game-start`')] });
+    },
+  },
+  {
+    category,
+    data: cmd('game-start', 'تشغيل اللعبة المستمرة في الروم ده').setDefaultMemberPermissions(P.ManageGuild),
+    async execute(i) {
+      const key = `${i.guild.id}:${i.channelId}`;
+      const c = await cfg.get(i.guild.id, 'fun');
+      if (!(c.continuous_channels || []).includes(i.channelId)) return i.reply({ embeds: [err('فعّل الروم ده من الداشبورد (التسلية والألعاب ← الألعاب المستمرة) الأول.')], flags: EPH });
+      contStopped.delete(key);
+      await db.q('DELETE FROM game_cont_stop WHERE guild_id=$1 AND channel_id=$2', [i.guild.id, i.channelId]);
+      await i.reply({ embeds: [ok('▶️ بدأت اللعبة المستمرة. للإيقاف: `/game-stop`')] });
+      contLoop(i.client, i.guild.id, i.channelId).catch(() => {});
+    },
+  },
+  {
+    category,
     data: cmd('quote-tweet', 'اعمل رسالة بشكل تويتة').addStringOption((o) => o.setName('text').setDescription('النص').setRequired(true).setMaxLength(280)),
     async execute(i) {
       const n = () => Math.floor(Math.random() * 900) + 10;
@@ -261,3 +342,4 @@ module.exports = [
   },
 ];
 module.exports.buttons = buttons;
+module.exports.startContinuous = startContinuous;

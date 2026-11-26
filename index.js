@@ -33,32 +33,14 @@ const load = (dir, fn) => {
 load('commands', (c) => client.commands.set(c.data.name, c));
 load('events', (e) => {
   const run = async (...args) => {
-    try { await e.execute(...args); } catch (err) { console.error(`[event:${e.name}]`, err); require('./src/errors').report(`event:${e.name}`, err); }
+    try { await e.execute(...args); } catch (err) { console.error(`[event:${e.name}]`, err); }
   };
   client[e.once ? 'once' : 'on'](e.name, run);
 });
 
 require('./src/music').initMusic(client).catch((e) => console.error('[music:init]', e));
 
-const { report } = require('./src/errors');
-process.on('unhandledRejection', (e) => { console.error('[unhandledRejection]', e); report('unhandledRejection', e); });
-process.on('uncaughtException', (e) => { console.error('[uncaughtException]', e); report('uncaughtException', e); });
-client.on('error', (e) => report('client', e));
-client.on('shardError', (e) => report('shard', e));
-
-// إغلاق نظيف: يقفل اتصال ديسكورد والداتابيز قبل ما العملية تقف
-let closing = false;
-async function shutdown(sig) {
-  if (closing) return;
-  closing = true;
-  console.log(`[shutdown] ${sig}`);
-  const force = setTimeout(() => process.exit(1), 10000);
-  force.unref();
-  try { await client.destroy(); } catch { /* ignore */ }
-  try { await require('./src/db').end(); } catch { /* ignore */ }
-  process.exit(0);
-}
-process.on('SIGTERM', () => shutdown('SIGTERM'));
-process.on('SIGINT', () => shutdown('SIGINT'));
+process.on('unhandledRejection', (e) => console.error('[unhandledRejection]', e));
+process.on('uncaughtException', (e) => console.error('[uncaughtException]', e));
 
 client.login(process.env.DISCORD_TOKEN);

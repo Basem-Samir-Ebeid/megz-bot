@@ -17,7 +17,7 @@ module.exports = {
         const feature = access.CATEGORY_FEATURE[cmd.category];
         if (feature && i.guild && !sv.ALWAYS_ALLOWED.has(cmd.data.name)) {
           const label = access.LABELS[feature];
-          if (!(await access.hasAccess(i.guild.id, feature))) {
+          if (!(await access.hasAccess(i.guild.id, feature, i.user.id))) {
             const url = access.dashboardUrl(i.guild.id);
             return i.reply({ embeds: [err(`👑 خدمة **${label}** متاحة للمشتركين فقط.${url ? `\nللاشتراك: ${url}` : ''}`)], flags: EPH });
           }
@@ -53,7 +53,6 @@ module.exports = {
       }
     } catch (e) {
       console.error('[interaction]', e);
-      require('../errors').report(`interaction:${i.commandName || i.customId}`, e);
       const payload = { embeds: [err('حصل خطأ غير متوقع.')], flags: EPH };
       if (i.replied || i.deferred) i.followUp(payload).catch(() => {});
       else i.reply(payload).catch(() => {});
