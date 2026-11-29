@@ -81,9 +81,14 @@ async function createRequest(guild, channelId, member, c) {
 
 async function onInteraction(i) {
   if (!i.isButton() || !i.customId.startsWith('rlk:')) return;
-  await init();
   const [, action, id] = i.customId.split(':');
-  if (action === 'req') return onRequestButton(i, id);
+  if (action === 'req') {
+    // رد فوري قبل أي شغل على الداتابيز (ديسكورد بيدّي 3 ثواني بس)، وأي خطأ بيتبلّغ بدل ما الزرار يفشل
+    await i.deferReply({ ephemeral: true }).catch(() => {});
+    try { await init(); return await onRequestButton(i, id); }
+    catch (e) { console.error('[roomlock] request button', e); return i.editReply('⚠️ حصلت مشكلة وأنا بوصّل طلبك. جرب تاني بعد شوية أو استخدم الأمر /request-access.').catch(() => {}); }
+  }
+  await init();
   const { rows: [r] } = await db.q('SELECT * FROM room_lock_requests WHERE id=$1', [Number(id)]);
   if (!r) return i.reply({ content: 'الطلب مش موجود.', ephemeral: true });
   const guild = i.client.guilds.cache.get(r.guild_id);
@@ -122,14 +127,13 @@ async function onInteraction(i) {
 
 
 async function onRequestButton(i, chId) {
-  if (!i.guild) return i.reply({ content: 'استخدمها من جوه السيرفر.', ephemeral: true });
+  if (!i.guild) return i.editReply('استخدمها من جوه السيرفر.');
   const c = await cfg.get(i.guild.id, 'roomlock');
-  if (!(c.locked_text_channels || []).includes(chId)) return i.reply({ content: 'الشانل ده مش مقفول.', ephemeral: true });
+  if (!(c.locked_text_channels || []).includes(chId)) return i.editReply('الشانل ده مش مقفول.');
   const m = i.member;
-  if (m.id === i.guild.ownerId || (c.bypass_roles || []).some((r) => m.roles.cache.has(r))) return i.reply({ content: 'انت معفي، ادخل عادي.', ephemeral: true });
+  if (m.id === i.guild.ownerId || (c.bypass_roles || []).some((r) => m.roles.cache.has(r))) return i.editReply('انت معفي، ادخل عادي.');
   const { rows } = await db.q('SELECT 1 FROM room_lock_allow WHERE guild_id=$1 AND channel_id=$2 AND user_id=$3 AND expires_at > NOW()', [i.guild.id, chId, m.id]);
-  if (rows.length) return i.reply({ content: 'عندك سماح بالفعل.', ephemeral: true });
-  await i.deferReply({ ephemeral: true });
+  if (rows.length) return i.editReply('عندك سماح بالفعل.');
   const r = await createRequest(i.guild, chId, m, { ...c, notify_user: false });
   await i.editReply(r === 'fail' ? '⚠️ مقدرتش أوصّل الطلب لمالك السيرفر (الخاص عنده مقفول). كلمه مباشرة.' : r === 'dup' ? 'طلبك اتبعت قبل كده، استنى رد المالك.' : '🔒 طلب دخولك اتبعت لمالك السيرفر، هيوصلك رد في الخاص.');
 }
