@@ -16,6 +16,7 @@ const DEFAULTS = {
   prayer: { schedules: [] },
   welcome: { dm_enabled: false, dm_message: '', dm_msg: null, welcome_msg: null, leave_msg: null, autorole_bots: null, image_enabled: false, image_bg: '', image_title: 'أهلاً بك في {serverName}', image_subtitle: 'أنت العضو رقم {memberCount}', image_text_color: '#ffffff', image_accent: '#7c5cff', image_avatar: true, image_shape: 'circle' },
   autoreply: { rules: [] },
+  customcmds: { prefix: '!', commands: [] },
   tempvoice: { hubs: [], hub_channel: null, name_template: '🔊 {user}', user_limit: 0 },
   tickets: { panels: [], log_channel: null, log_color: '#8b43f9', transcript_channel: null },
   stats: { members_channel: null, bots_channel: null, voice_channel: null },

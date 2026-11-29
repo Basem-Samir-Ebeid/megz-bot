@@ -1,0 +1,71 @@
+const { EmbedBuilder, PermissionsBitField } = require('discord.js');
+const db = require('./db');
+
+// جسر الداشبورد ← البوت: الداشبورد بيكتب في bot_commands والبوت بينفّذ هنا.
+// أي ميزة جديدة بتسجّل handler بـ register(kind, async (client, cmd) => 'نص النتيجة').
+const handlers = new Map();
+function register(kind, fn) { handlers.set(kind, fn); }
+
+register('send_message', async (client, cmd) => {
+  const p = cmd.payload || {};
+  const guild = client.guilds.cache.get(cmd.guild_id);
+  if (!guild) throw new Error('البوت مش في السيرفر ده');
+  const ch = await guild.channels.fetch(String(p.channel_id)).catch(() => null);
+  if (!ch || !ch.isTextBased() || ch.guildId !== guild.id) throw new Error('الروم مش موجود');
+  const perms = ch.permissionsFor(guild.members.me);
+  if (!perms?.has([PermissionsBitField.Flags.ViewChannel, PermissionsBitField.Flags.SendMessages])) throw new Error('البوت معندوش صلاحية الكتابة في الروم ده');
+  const opts = { allowedMentions: { parse: [] } };
+  if (p.content) opts.content = String(p.content).slice(0, 2000);
+  if (p.embed && (p.embed.title || p.embed.description)) {
+    const e = new EmbedBuilder().setColor(parseInt(String(p.embed.color || '6c63ff').replace('#', ''), 16) || 0x6c63ff);
+    if (p.embed.title) e.setTitle(String(p.embed.title).slice(0, 256));
+    if (p.embed.description) e.setDescription(String(p.embed.description).slice(0, 4000));
+    opts.embeds = [e];
+  }
+  if (!opts.content && !opts.embeds) throw new Error('الرسالة فاضية');
+  await ch.send(opts);
+  return `تم الإرسال في #${ch.name}`;
+});
+
+async function tick(client) {
+  const { rows } = await db.q(
+    `UPDATE bot_commands SET status='running' WHERE id IN (
+       SELECT id FROM bot_commands WHERE status='pending' ORDER BY id LIMIT 5 FOR UPDATE SKIP LOCKED) RETURNING *`);
+  for (const cmd of rows) {
+    let status = 'done', result = '';
+    try {
+      const fn = handlers.get(cmd.kind);
+      if (!fn) throw new Error(`نوع أمر غير معروف: ${cmd.kind}`);
+      result = (await fn(client, cmd)) || '';
+    } catch (e) { status = 'error'; result = String(e.message || e).slice(0, 300); console.error('[bridge]', cmd.kind, e.message); }
+    await db.q('UPDATE bot_commands SET status=$2, result=$3, done_at=NOW() WHERE id=$1', [cmd.id, status, result]);
+  }
+}
+
+async function startBridge(client) {
+  try {
+    await db.q(`CREATE TABLE IF NOT EXISTS bot_commands (
+      id SERIAL PRIMARY KEY, guild_id TEXT, kind TEXT, payload JSONB DEFAULT '{}', status TEXT DEFAULT 'pending',
+      result TEXT DEFAULT '', created_by TEXT, created_by_name TEXT, created_at TIMESTAMPTZ DEFAULT NOW(), done_at TIMESTAMPTZ)`);
+    // أوامر فضلت "بيتنفّذ" لو البوت وقف في النص
+    await db.q("UPDATE bot_commands SET status='error', result='البوت وقف قبل التنفيذ', done_at=NOW() WHERE status='running'");
+    await db.q("UPDATE bot_commands SET status='error', result='انتهت المهلة', done_at=NOW() WHERE status='pending' AND created_at < NOW() - interval '10 minutes'");
+  } catch (e) { console.error('[bridge] schema:', e.message); }
+  try { require('./musicControl').init(client, register); } catch (e) { console.error('[bridge] music-control:', e.message); }
+  // أي ملف في src/features بيتحمّل تلقائيًا: module.exports = { init(client, register) }
+  try {
+    const fs = require('fs'), path = require('path');
+    const dir = path.join(__dirname, 'features');
+    if (fs.existsSync(dir)) for (const f of fs.readdirSync(dir).filter((x) => x.endsWith('.js'))) {
+      try { require(path.join(dir, f)).init(client, register); console.log('[bridge] feature:', f); } catch (e) { console.error('[bridge] feature', f, e.message); }
+    }
+  } catch (e) { console.error('[bridge] features:', e.message); }
+  let busy = false;
+  setInterval(async () => {
+    if (busy) return; busy = true;
+    try { await tick(client); } catch (e) { console.error('[bridge]', e.message); }
+    busy = false;
+  }, 2000);
+}
+
+module.exports = { startBridge, register };
