@@ -118,6 +118,7 @@
   }
 
 
+  const fillVars = (t, o) => { let s = String(t == null ? '' : t).split('{userName}').join(o.username || '').split('{serverName}').join(o.serverName || '').split('{memberCount}').join(o.memberCount == null ? '' : o.memberCount); if (o.vars) for (const k of Object.keys(o.vars)) s = s.split('{' + k + '}').join(String(o.vars[k])); return s; };
   const rr = (ctx, x, y, w, h, r) => { ctx.beginPath(); ctx.roundRect(x, y, w, h, r); };
   function glassTex(ctx, s, x, y, w, h, base) {
     const r = rng(s.seed + x + y);
@@ -169,7 +170,7 @@
     glassTex(ctx, s, tx0, ay, tw, AV, base);
     // نصوص
     const kind = KINDS[o.kind] || KINDS.welcome;
-    const fill = (t) => String(t == null ? '' : t).split('{userName}').join(o.username || '').split('{serverName}').join(o.serverName || '').split('{memberCount}').join(o.memberCount == null ? '' : o.memberCount);
+    const fill = (t) => fillVars(t, o);
     const title = fill(o.title || kind.title), sub = fill(o.subtitle || kind.sub), name = o.username || '';
     const main = tc || (dark ? '#ffffff' : '#101828');
     const align = flip ? 'right' : 'left', tx = flip ? tx0 + tw - 40 : tx0 + 40, mw = tw - 80;
@@ -199,7 +200,7 @@
     } else drawBg(ctx, s, P[1], P[2], ac);
     drawDeco(ctx, s, ac);
     const kind = KINDS[o.kind] || KINDS.welcome;
-    const fill = (t) => String(t == null ? '' : t).split('{userName}').join(o.username || '').split('{serverName}').join(o.serverName || '').split('{memberCount}').join(o.memberCount == null ? '' : o.memberCount);
+    const fill = (t) => fillVars(t, o);
     const title = fill(o.title || kind.title), sub = fill(o.subtitle || kind.sub), name = o.username || '';
     const showAv = o.showAvatar !== false, shape = (o.avatarShape === 'square' || s.frame === 'rounded') ? 'square' : 'circle';
     const L = s.layout;
