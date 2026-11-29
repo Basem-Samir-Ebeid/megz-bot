@@ -49,7 +49,7 @@
 
   function rng(seed) { let a = seed >>> 0; return () => { a = (a + 0x6D2B79F5) >>> 0; let t = a; t = Math.imul(t ^ (t >>> 15), t | 1); t ^= t + Math.imul(t ^ (t >>> 7), t | 61); return ((t ^ (t >>> 14)) >>> 0) / 4294967296; }; }
   const tierOf = (id) => { if (id >= CLASSIC) { const g = (id - CLASSIC) % 10; return g === 0 ? 'free' : g < 4 ? 'standard' : g < 7 ? 'premium' : 'exclusive'; } const m = id % 20; return m < 5 ? 'free' : m < 12 ? 'standard' : m < 17 ? 'premium' : 'exclusive'; };
-  const PRICE = { free: 0, standard: 100, premium: 300, exclusive: 800 };
+  const PRICE = { free: 0, standard: 200, premium: 600, exclusive: 1500 };
 
   // مواصفات القالب رقم id
   function spec(id) {
