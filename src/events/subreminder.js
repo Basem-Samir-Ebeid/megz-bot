@@ -45,7 +45,7 @@ async function checkExpiry(client, userId, channelId) {
         { name: 'بينتهي', value: `<t:${Math.floor(new Date(r.expires_at).getTime() / 1000)}:F>` },
       )
       .setDescription(`ممكن تجدّد أو تمدد من لوحة المالك:\n${base}/admin`);
-    if (await send(client, embed, userId, channelId)) await db.q('UPDATE subscriptions SET reminded_for=$2 WHERE guild_id=$1', [r.guild_id, r.expires_at]);
+    if (await send(client, embed, userId, channelId)) await db.q('UPDATE subscriptions SET reminded_for=expires_at WHERE guild_id=$1', [r.guild_id]); // من الداتابيز مباشرة: تاريخ JS بيقصّ الميكروثواني فكان التذكير بيتكرر
   }
 }
 
