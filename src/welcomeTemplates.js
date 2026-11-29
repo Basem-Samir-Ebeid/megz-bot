@@ -5,7 +5,7 @@
   else root.WelcomeTemplates = factory();
 })(typeof self !== 'undefined' ? self : this, function () {
   const W = 1024, H = 420;
-  const CLASSIC = 1200, COUNT = 1500; // 0..1199 كلاسيك، 1200..1499 زجاجي (طبقات)
+  const CLASSIC = 1200, PB0 = 1500, COUNT = 1700; // 0..1199 كلاسيك، 1200..1499 زجاجي (طبقات)، 1500..1699 بانر منحني
   // [اسم, خلفية 1, خلفية 2, لون مميز, لون النص]
   const PAL = [
     ['ليل بنفسجي', '#12082e', '#2a1470', '#9b7bff', '#ffffff'], ['محيط', '#031d3a', '#0b4a7a', '#2ec5ff', '#ffffff'],
@@ -29,6 +29,19 @@
     ['أرجواني داكن', '#14041c', '#3b0f57', '#c084fc', '#faf5ff'], ['بترولي', '#061c24', '#0f4c5c', '#fb8b24', '#fff7ed'],
     ['أسود وأبيض', '#000000', '#1c1c1c', '#ffffff', '#ffffff'], ['ياسمين', '#fffdf5', '#f3ecd2', '#7a8b2e', '#262b0e'],
   ];
+  // [اسم, خلفية داكنة 1, خلفية داكنة 2, لون اللمعة 1, لون اللمعة 2, لون الحلقة]
+  const PBP = [
+    ['برتقالي ناري', '#0b0b0d', '#1a1210', '#ff7a1a', '#ffd9a0', '#ff9a4d'], ['أزرق جليدي', '#070b14', '#0e1a2e', '#2e9bff', '#bfe6ff', '#5cb4ff'],
+    ['بنفسجي', '#0c0716', '#1c1033', '#9b5cff', '#e2ccff', '#b184ff'], ['وردي', '#12070d', '#2a0f1e', '#ff4f9a', '#ffc2de', '#ff7ab4'],
+    ['زمردي', '#05100c', '#0c2219', '#22d39a', '#c4ffe9', '#52e6b4'], ['ذهبي', '#0d0b06', '#221b0c', '#f0b429', '#fff0b8', '#f5c653'],
+    ['أحمر', '#100506', '#2a0a0d', '#ff3b3b', '#ffc4c4', '#ff6a6a'], ['سماوي', '#04100f', '#0a2624', '#19d3da', '#c6fbff', '#4ee3e8'],
+    ['ليموني', '#0b1006', '#1a2609', '#b6f03a', '#f1ffc2', '#cdf764'], ['أرجواني', '#10061a', '#2a0d3d', '#e24bff', '#fbc6ff', '#ee7cff'],
+    ['كحلي وذهبي', '#060a18', '#0d1630', '#ffb938', '#ffe6a8', '#ffc863'], ['فيروزي وبرتقالي', '#05141a', '#0b2a35', '#ff8a3d', '#9ff0ff', '#ffa066'],
+    ['عنابي', '#14050a', '#2e0c18', '#ff5577', '#ffc9d5', '#ff7d97'], ['فضي', '#0c0d10', '#1b1e24', '#c9d2e0', '#ffffff', '#dde4f0'],
+    ['أخضر نيون', '#030f06', '#0a2410', '#38ff7a', '#d0ffe0', '#6cff9c'], ['أزرق كهربائي', '#050818', '#0b1240', '#4d6bff', '#c9d3ff', '#7f95ff'],
+    ['شفق', '#120818', '#3a1230', '#ff6a5c', '#ffd1a8', '#ff8d7e'], ['نحاسي', '#100a07', '#2b1a10', '#d9824a', '#ffe0c4', '#e8a074'],
+    ['ثلجي ووردي', '#0a0e14', '#18222f', '#7de0ff', '#ffd1ee', '#9be8ff'], ['بنفسجي وأخضر', '#0a0714', '#1a1236', '#7a5cff', '#6dffcf', '#9e88ff'],
+  ];
   // [اسم, تدرج 1, تدرج 2, لون مميز, نوع اللوح: dark/light]
   const GP = [
     ['بنفسجي برتقالي', '#6a1b9a', '#c4601a', '#ffb74d', 'dark'], ['أزرق فيروزي', '#1a237e', '#00a8a8', '#7ef2e0', 'dark'], ['وردي أحمر', '#880e4f', '#e5533d', '#ffd1a8', 'dark'],
@@ -48,7 +61,7 @@
   const KINDS = { welcome: { title: 'WELCOME', sub: 'أنت العضو رقم {memberCount}' }, leave: { title: 'GOODBYE', sub: 'نتمنى نشوفك قريب في {serverName}' }, boost: { title: 'شكرًا على البوست!', sub: 'ساعدتنا نوصل مستوى أعلى في {serverName}' }, rank: { title: 'LEVEL UP', sub: 'ترقّيت لمستوى جديد في {serverName}' } };
 
   function rng(seed) { let a = seed >>> 0; return () => { a = (a + 0x6D2B79F5) >>> 0; let t = a; t = Math.imul(t ^ (t >>> 15), t | 1); t ^= t + Math.imul(t ^ (t >>> 7), t | 61); return ((t ^ (t >>> 14)) >>> 0) / 4294967296; }; }
-  const tierOf = (id) => { if (id >= CLASSIC) { const g = (id - CLASSIC) % 10; return g === 0 ? 'free' : g < 4 ? 'standard' : g < 7 ? 'premium' : 'exclusive'; } const m = id % 20; return m < 5 ? 'free' : m < 12 ? 'standard' : m < 17 ? 'premium' : 'exclusive'; };
+  const tierOf = (id) => { if (id >= PB0) { const g = (id - PB0) % 10; return g === 0 ? 'free' : g < 4 ? 'standard' : g < 7 ? 'premium' : 'exclusive'; } if (id >= CLASSIC) { const g = (id - CLASSIC) % 10; return g === 0 ? 'free' : g < 4 ? 'standard' : g < 7 ? 'premium' : 'exclusive'; } const m = id % 20; return m < 5 ? 'free' : m < 12 ? 'standard' : m < 17 ? 'premium' : 'exclusive'; };
   const PRICE = { free: 0, standard: 200, premium: 600, exclusive: 1500 };
 
   // مواصفات القالب رقم id
@@ -56,6 +69,10 @@
     id = ((Number(id) || 0) % COUNT + COUNT) % COUNT;
     const tier = tierOf(id);
     const r = rng(id * 7919 + 13);
+    if (id >= PB0) {
+      const k = id - PB0, pp = (k * 7 + Math.floor(k / 20)) % PBP.length;
+      return { id, tier, price: PRICE[tier], pb: true, k, pp, palName: PBP[pp][0], flip: k % 2 === 1, shape: (k >> 1) % 4, swoosh: Math.floor(k / 8) % 3, ring: Math.floor(k / 24) % 3, seed: Math.floor(r() * 1e9), light: false, layout: 'banner', bg: 'pb', frame: '-', deco: '-' };
+    }
     if (id >= CLASSIC) {
       const k = id - CLASSIC, gp = (k * 7 + Math.floor(k / 24)) % GP.length;
       return { id, tier, price: PRICE[tier], glass: true, gp, palName: GP[gp][0], tone: GP[gp][4], tex: TEX[(k * 5 + Math.floor(k / 6)) % TEX.length], flip: k % 2 === 1, backs: (k >> 1) % 3, avstyle: (k >> 2) % 3, seed: Math.floor(r() * 1e9), light: GP[gp][4] === 'light', layout: 'glass', bg: 'glass', frame: '-', deco: '-' };
@@ -201,10 +218,83 @@
 
   // الرسم الكامل. opts: { template, kind, title, subtitle, username, serverName, memberCount, avatar (Image/Canvas أو null), bgImage (Image أو null),
   //   accent, textColor, showAvatar, avatarShape, font }
+
+  // عائلة «بانر منحني»: أفاتار دائري كبير بحلقة متوهجة فوق بانر داكن حافته اليمنى منحنية ولمعة ضوء ملوّنة
+  function drawPB(ctx, s, o, ac0, tc, font, hasBg) {
+    const P = PBP[s.pp], customAc = ac0 && ac0 !== P[3] ? ac0 : null;
+    const s1 = customAc || P[3], s2 = customAc ? '#ffffff' : P[4], ring = customAc || P[5];
+    const R = 138, ax0 = 40 + R, ay = H / 2, y0 = 84, y1 = 336, hh = y1 - y0, flip = s.flip;
+    const ax = flip ? W - ax0 : ax0;
+    const bannerPath = () => {
+      ctx.beginPath();
+      if (s.shape === 0) { ctx.moveTo(ax0, y0); ctx.lineTo(W - 300, y0); ctx.bezierCurveTo(W - 180, y0, W - 90, y0 - 26, W - 30, y0 - 58); ctx.bezierCurveTo(W - 56, y0 + hh * 0.5, W - 200, y1, W - 430, y1); ctx.lineTo(ax0, y1); }
+      else if (s.shape === 1) { ctx.moveTo(ax0, y0); ctx.lineTo(W - 40 - hh / 2, y0); ctx.arc(W - 40 - hh / 2, (y0 + y1) / 2, hh / 2, -Math.PI / 2, Math.PI / 2); ctx.lineTo(ax0, y1); }
+      else if (s.shape === 2) { ctx.moveTo(ax0, y0); ctx.lineTo(W - 160, y0); ctx.quadraticCurveTo(W - 134, y0, W - 124, y0 + 20); ctx.lineTo(W - 52, y1 - 22); ctx.quadraticCurveTo(W - 44, y1, W - 74, y1); ctx.lineTo(ax0, y1); }
+      else { ctx.moveTo(ax0, y0); ctx.lineTo(W - 120, y0); ctx.bezierCurveTo(W - 40, y0 + hh * 0.3, W - 160, y0 + hh * 0.7, W - 70, y1); ctx.lineTo(ax0, y1); }
+      ctx.closePath();
+    };
+    const tierN = { free: 0, standard: 1, premium: 2, exclusive: 3 }[s.tier];
+    ctx.save();
+    if (flip) { ctx.translate(W, 0); ctx.scale(-1, 1); }
+    // الخلفية العامة
+    const bg = ctx.createLinearGradient(0, 0, W, H); bg.addColorStop(0, P[1]); bg.addColorStop(1, P[2]); ctx.fillStyle = bg; ctx.fillRect(0, 0, W, H);
+    const vg = ctx.createRadialGradient(W * 0.7, H * 0.2, 20, W * 0.7, H * 0.2, W * 0.7); vg.addColorStop(0, rgba(s1, 0.16)); vg.addColorStop(1, rgba(s1, 0)); ctx.fillStyle = vg; ctx.fillRect(0, 0, W, H);
+    // البانر
+    ctx.save(); bannerPath(); ctx.clip();
+    if (hasBg) {
+      const im = o.bgImage, k = Math.max(W / im.width, H / im.height);
+      ctx.save(); if (flip) { ctx.translate(W, 0); ctx.scale(-1, 1); } ctx.drawImage(im, (W - im.width * k) / 2, (H - im.height * k) / 2, im.width * k, im.height * k); ctx.restore();
+      ctx.fillStyle = 'rgba(0,0,0,.45)'; ctx.fillRect(0, 0, W, H);
+    } else {
+      const bn = ctx.createLinearGradient(ax0, 0, W, 0); bn.addColorStop(0, P[1]); bn.addColorStop(0.55, P[2]); bn.addColorStop(1, rgba(s1, 0.55)); ctx.fillStyle = bn; ctx.fillRect(0, 0, W, H);
+    }
+    // لمعة الضوء
+    const sw = (c1, c2, w, a, dx = 0, dy = 0) => {
+      const g = ctx.createLinearGradient(W - 520, y1, W, y0); g.addColorStop(0, rgba(c1, 0)); g.addColorStop(0.6, rgba(c1, a)); g.addColorStop(0.85, rgba(c2, a)); g.addColorStop(1, rgba(c2, 0));
+      ctx.strokeStyle = g; ctx.lineWidth = w; ctx.lineCap = 'round'; ctx.beginPath(); ctx.moveTo(W - 560 + dx, y1 + 60 + dy); ctx.bezierCurveTo(W - 380 + dx, y1 + 10 + dy, W - 230 + dx, y0 + 120 + dy, W - 20 + dx, y0 - 20 + dy); ctx.stroke();
+    };
+    if (s.swoosh === 0) { sw(s1, s2, 70, 0.85); sw(s2, s2, 8, 0.9, -26, 14); }
+    else if (s.swoosh === 1) { const rg = ctx.createRadialGradient(W - 70, y0 - 10, 10, W - 70, y0 - 10, 380); rg.addColorStop(0, rgba(s2, 0.95)); rg.addColorStop(0.25, rgba(s1, 0.75)); rg.addColorStop(1, rgba(s1, 0)); ctx.fillStyle = rg; ctx.fillRect(0, 0, W, H); sw(s2, s2, 5, 0.8, -10, 10); }
+    else { sw(s1, s2, 38, 0.8, 0, 0); sw(s1, s2, 22, 0.7, -70, 30); sw(s2, s2, 5, 0.9, -150, 56); }
+    if (!hasBg) { const fd = ctx.createLinearGradient(ax0, 0, W - 250, 0); fd.addColorStop(0, rgba(P[2], 0.94)); fd.addColorStop(0.62, rgba(P[2], 0.9)); fd.addColorStop(1, rgba(P[2], 0)); ctx.fillStyle = fd; ctx.fillRect(0, y0 - 80, W, hh + 160); }
+    if (tierN >= 2) { sw(s1, s2, 12, 0.5, 40, -26); ctx.strokeStyle = rgba(s2, 0.1); ctx.lineWidth = 1; for (let i = 0; i < 9; i++) { ctx.beginPath(); ctx.moveTo(ax0 + 120 + i * 60, y0); ctx.lineTo(ax0 + 20 + i * 60, y1); ctx.stroke(); } }
+    ctx.restore();
+    // حافة البانر
+    bannerPath(); ctx.strokeStyle = rgba(s1, 0.85); ctx.lineWidth = 3; ctx.stroke();
+    if (tierN >= 3) { const rnd = rng(s.seed); ctx.fillStyle = rgba(s2, 0.9); for (let i = 0; i < 26; i++) { const x = ax0 + 200 + rnd() * (W - ax0 - 240), y = y0 - 30 + rnd() * (hh + 60), z = 1 + rnd() * 2.4; ctx.globalAlpha = 0.25 + rnd() * 0.6; ctx.beginPath(); ctx.arc(x, y, z, 0, 6.2832); ctx.fill(); } ctx.globalAlpha = 1; }
+    ctx.restore();
+    // الأفاتار + الحلقة المتوهجة
+    const shape = o.avatarShape === 'square' ? 'square' : 'circle';
+    if (o.showAvatar !== false) {
+      ctx.save();
+      if (s.ring === 0) { ctx.shadowColor = ring; ctx.shadowBlur = 34; ctx.strokeStyle = rgba(ring, 0.3); ctx.lineWidth = 24; framePath(ctx, shape, ax, ay, R, 14); ctx.stroke(); ctx.shadowBlur = 0; ctx.strokeStyle = rgba(ring, 0.95); ctx.lineWidth = 4; framePath(ctx, shape, ax, ay, R, 3); ctx.stroke(); }
+      else if (s.ring === 1) { ctx.shadowColor = ring; ctx.shadowBlur = 28; ctx.strokeStyle = rgba(ring, 0.95); ctx.lineWidth = 5; framePath(ctx, shape, ax, ay, R, 4); ctx.stroke(); ctx.shadowBlur = 0; ctx.strokeStyle = rgba(ring, 0.45); ctx.lineWidth = 3; framePath(ctx, shape, ax, ay, R, 20); ctx.stroke(); }
+      else { ctx.shadowColor = ring; ctx.shadowBlur = 30; ctx.strokeStyle = rgba(ring, 0.28); ctx.lineWidth = 20; framePath(ctx, shape, ax, ay, R, 14); ctx.stroke(); ctx.shadowBlur = 0; ctx.strokeStyle = rgba(ring, 0.95); ctx.lineWidth = 6; ctx.setLineDash([120, 26]); ctx.lineCap = 'round'; framePath(ctx, shape, ax, ay, R, 4); ctx.stroke(); ctx.setLineDash([]); }
+      ctx.restore();
+      ctx.save(); framePath(ctx, shape, ax, ay, R, 0); ctx.clip();
+      if (o.avatar) { try { ctx.drawImage(o.avatar, ax - R, ay - R, R * 2, R * 2); } catch (e) { ctx.fillStyle = ring; ctx.fillRect(ax - R, ay - R, R * 2, R * 2); } } else { ctx.fillStyle = ring; ctx.fillRect(ax - R, ay - R, R * 2, R * 2); }
+      ctx.restore();
+    }
+    // النصوص
+    const kind = KINDS[o.kind] || KINDS.welcome;
+    const fill = (x) => fillVars(x, o);
+    const title = prep(fill(o.title), fill(kind.title), 34), sub = prep(fill(o.subtitle), fill(kind.sub), 64), name = cleanText(o.username) || 'Member';
+    const main = tc || '#ffffff', hasAv = o.showAvatar !== false;
+    const left = flip ? 60 : (hasAv ? ax0 + R + 48 : 90), right = flip ? (hasAv ? W - ax0 - R - 48 : W - 90) : W - 230;
+    const mw = Math.max(200, flip ? right - 230 : right - left), tx = flip ? right : left;
+    const fit = (x, size, weight, min) => fitLine(ctx, x, size, weight, mw, font, min);
+    ctx.textAlign = flip ? 'right' : 'left'; ctx.textBaseline = 'alphabetic'; ctx.shadowColor = 'rgba(0,0,0,.55)'; ctx.shadowBlur = 8;
+    ctx.fillStyle = contrast(s1, P[1]) < 2.6 ? main : s1; ctx.fillText(fit(title, 30, 700, 20), tx, 168);
+    ctx.fillStyle = main; ctx.fillText(fit(name, 56, 700, 28), tx, 232);
+    ctx.shadowBlur = 0; ctx.fillStyle = s1; ctx.fillRect(flip ? tx - 56 : tx, 252, 56, 4);
+    ctx.fillStyle = main; ctx.globalAlpha = 0.85; ctx.fillText(fit(sub, 26, 400, 17), tx, 298); ctx.globalAlpha = 1;
+  }
+
   function draw(ctx, o) {
     const s = spec(o.template || 0);
     const font = o.font || 'MegzCairo, sans-serif';
     const hasBg = !!o.bgImage;
+    if (s.pb) { ctx.save(); drawPB(ctx, s, o, okHex(o.accent, PBP[s.pp][3]), /^#[0-9a-f]{6}$/i.test(o.textColor || '') ? o.textColor : '', font, hasBg); ctx.restore(); return; }
     if (s.glass) { ctx.save(); drawGlass(ctx, s, o, okHex(o.accent, GP[s.gp][3]), /^#[0-9a-f]{6}$/i.test(o.textColor || '') ? o.textColor : '', font, hasBg); ctx.restore(); return; }
     const P = PAL[s.pal];
     const ac = okHex(o.accent, P[3]), tc = okHex(o.textColor, P[4]);
@@ -242,5 +332,5 @@
   }
 
   function info(id) { const s = spec(id); return { id: s.id, tier: s.tier, price: s.price, palette: s.palName, bg: s.bg, layout: s.layout, frame: s.frame, deco: s.deco, glass: !!s.glass }; }
-  return { W, H, COUNT, CLASSIC, PAL, KINDS, spec, info, draw, tierOf, PRICE };
+  return { W, H, COUNT, CLASSIC, PB0, PAL, KINDS, spec, info, draw, tierOf, PRICE };
 });
