@@ -118,6 +118,22 @@
   }
 
 
+
+  // تنضيف النص للصورة: بيشيل الماركداون والإيموجي والمنشنز (الخط مفيهوش إيموجي) ويضغط المسافات
+  const cleanText = (s) => String(s == null ? '' : s)
+    .replace(/<a?:\w+:\d+>/g, '').replace(/<[@#][!&]?\d+>/g, '')
+    .replace(/[\p{Extended_Pictographic}\p{Regional_Indicator}\u200d\ufe0f\u20e3\u{1F3FB}-\u{1F3FF}]/gu, '')
+    .replace(/(\*\*|__|~~|\|\||`)/g, '').replace(/[*_~]/g, (m, i, str) => (/\w/.test(str[i - 1] || '') && /\w/.test(str[i + 1] || '') && m === '_' ? m : ''))
+    .replace(/^\s*(#{1,3}|>)\s+/gm, '').replace(/\s+/g, ' ').trim();
+  // نص قصير ومحترم: لو النص المخصص طويل أوي بعد التنضيف بنرجع للنص الافتراضي
+  const prep = (custom, fallback, limit) => { const c = cleanText(custom); return c && c.length <= limit ? c : cleanText(fallback); };
+  // بيصغّر الخط لحد حد أدنى، ولو لسه أعرض من المساحة بيقصّ بـ …
+  const fitLine = (ctx, text, size, weight, maxW, font, min) => {
+    let z = size, s = String(text);
+    for (;;) { ctx.font = `${weight} ${z}px ${font}`; if (ctx.measureText(s).width <= maxW || z <= min) break; z -= 2; }
+    if (ctx.measureText(s).width > maxW) { while (s.length > 1 && ctx.measureText(s + '…').width > maxW) s = s.slice(0, -1); s = s.trimEnd() + '…'; }
+    return s;
+  };
   const fillVars = (t, o) => { let s = String(t == null ? '' : t).split('{userName}').join(o.username || '').split('{serverName}').join(o.serverName || '').split('{memberCount}').join(o.memberCount == null ? '' : o.memberCount); if (o.vars) for (const k of Object.keys(o.vars)) s = s.split('{' + k + '}').join(String(o.vars[k])); return s; };
   const rr = (ctx, x, y, w, h, r) => { ctx.beginPath(); ctx.roundRect(x, y, w, h, r); };
   function glassTex(ctx, s, x, y, w, h, base) {
@@ -171,16 +187,16 @@
     // نصوص
     const kind = KINDS[o.kind] || KINDS.welcome;
     const fill = (t) => fillVars(t, o);
-    const title = fill(o.title || kind.title), sub = fill(o.subtitle || kind.sub), name = o.username || '';
+    const title = prep(fill(o.title), fill(kind.title), 34), sub = prep(fill(o.subtitle), fill(kind.sub), 64), name = cleanText(o.username) || 'Member';
     const main = tc || (dark ? '#ffffff' : '#101828');
     const align = flip ? 'right' : 'left', tx = flip ? tx0 + tw - 40 : tx0 + 40, mw = tw - 80;
-    const fit = (text, size, weight) => { let z = size; do { ctx.font = `${weight} ${z}px ${font}`; z -= 2; } while (ctx.measureText(text).width > mw && z > 18); };
+    const fit = (text, size, weight, min) => fitLine(ctx, text, size, weight, mw, font, min);
     ctx.textAlign = align; ctx.textBaseline = 'alphabetic'; ctx.shadowColor = 'rgba(0,0,0,0)';
     const acc = contrast(ac, base) < 2.6 ? main : ac;
-    ctx.fillStyle = acc; fit(title, 30, 700); ctx.fillText(title, tx, ay + 60);
-    ctx.fillStyle = main; fit(name, 54, 700); ctx.fillText(name, tx, ay + 126);
+    ctx.fillStyle = acc; ctx.fillText(fit(title, 30, 700, 20), tx, ay + 60);
+    ctx.fillStyle = main; ctx.fillText(fit(name, 54, 700, 28), tx, ay + 126);
     ctx.fillStyle = acc; ctx.fillRect(flip ? tx - 56 : tx, ay + 160, 56, 4);
-    ctx.fillStyle = main; ctx.globalAlpha = 0.8; fit(sub, 26, 400); ctx.fillText(sub, tx, ay + 200); ctx.globalAlpha = 1;
+    ctx.fillStyle = main; ctx.globalAlpha = 0.8; ctx.fillText(fit(sub, 26, 400, 17), tx, ay + 200); ctx.globalAlpha = 1;
   }
 
   // الرسم الكامل. opts: { template, kind, title, subtitle, username, serverName, memberCount, avatar (Image/Canvas أو null), bgImage (Image أو null),
@@ -201,7 +217,7 @@
     drawDeco(ctx, s, ac);
     const kind = KINDS[o.kind] || KINDS.welcome;
     const fill = (t) => fillVars(t, o);
-    const title = fill(o.title || kind.title), sub = fill(o.subtitle || kind.sub), name = o.username || '';
+    const title = prep(fill(o.title), fill(kind.title), 34), sub = prep(fill(o.subtitle), fill(kind.sub), 64), name = cleanText(o.username) || 'Member';
     const showAv = o.showAvatar !== false, shape = (o.avatarShape === 'square' || s.frame === 'rounded') ? 'square' : 'circle';
     const L = s.layout;
     // موضع كل عنصر حسب التخطيط
@@ -215,13 +231,13 @@
     if (L === 'panel') { ctx.fillStyle = rgba(s.light ? '#ffffff' : '#000000', 0.32); ctx.beginPath(); ctx.roundRect(70, 36, W - 140, H - 72, 34); ctx.fill(); ctx.strokeStyle = rgba(ac, 0.7); ctx.lineWidth = 2; ctx.stroke(); }
     if (!showAv && (L === 'left' || L === 'right' || L === 'banner')) { tx = W / 2; align = 'center'; }
     if (showAv) drawAvatar(ctx, s, o.avatar, av[0], av[1], av[2], ac, shape);
-    const fit = (text, size, weight, maxW) => { let z = size; do { ctx.font = `${weight} ${z}px ${font}`; z -= 2; } while (ctx.measureText(text).width > maxW && z > 18); };
+    const fit = (text, size, weight, maxW, min) => fitLine(ctx, text, size, weight, maxW, font, min);
     const maxW = align === 'center' ? W - 160 : (W - 340 - 70) - (L === 'banner' ? 120 : 0);
     ctx.textAlign = align; ctx.textBaseline = 'alphabetic';
     ctx.shadowColor = s.light && !hasBg ? 'rgba(255,255,255,.4)' : 'rgba(0,0,0,.55)'; ctx.shadowBlur = 8;
-    ctx.fillStyle = hasBg ? '#ffffff' : tc; fit(title, 46, 700, maxW); ctx.fillText(title, tx, ty[0]);
-    ctx.fillStyle = (!hasBg && contrast(ac, P[1]) < 3 && contrast(ac, P[2]) < 3) ? tc : ac; fit(name, 42, 700, maxW); ctx.fillText(name, tx, ty[1]);
-    ctx.fillStyle = hasBg ? '#ffffff' : tc; ctx.globalAlpha = 0.92; fit(sub, 28, 400, maxW); ctx.fillText(sub, tx, ty[2]);
+    ctx.fillStyle = hasBg ? '#ffffff' : tc; ctx.fillText(fit(title, 46, 700, maxW, 24), tx, ty[0]);
+    ctx.fillStyle = (!hasBg && contrast(ac, P[1]) < 3 && contrast(ac, P[2]) < 3) ? tc : ac; ctx.fillText(fit(name, 42, 700, maxW, 24), tx, ty[1]);
+    ctx.fillStyle = hasBg ? '#ffffff' : tc; ctx.globalAlpha = 0.92; ctx.fillText(fit(sub, 28, 400, maxW, 17), tx, ty[2]);
     ctx.restore();
   }
 
