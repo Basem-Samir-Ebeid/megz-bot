@@ -7,6 +7,7 @@ const automod = require('../automod');
 const levels = require('../levels');
 const stats = require('../stats');
 const msgs = require('../message');
+const customCmds = require('../customCmds');
 
 const replyCooldown = new Map();
 setInterval(() => { const n = Date.now(); for (const [k, v] of replyCooldown) if (v < n) replyCooldown.delete(k); }, 60000).unref();
@@ -20,6 +21,9 @@ module.exports = {
     stats.msg(msg.guild.id, cid);
 
     if (await automod.handle(msg, s, cid)) return;
+
+    // الأوامر المخصصة (بريفكس)
+    if (await customCmds.handle(msg).catch((e) => { console.error('[customcmds]', e.message); return false; })) return;
 
     // الرد التلقائي
     const ar = await cfg.get(msg.guild.id, 'autoreply');

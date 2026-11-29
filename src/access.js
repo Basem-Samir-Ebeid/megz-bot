@@ -2,7 +2,7 @@ const db = require('./db');
 
 // الخدمات اللي ممكن تتقفل بالاشتراك أو تتوقف من الداشبورد
 const LABELS = {
-  welcome: 'الترحيب والمغادرة', embeds: 'الرسائل المخصصة', autoreply: 'الرد التلقائي', logs: 'السجلات',
+  welcome: 'الترحيب والمغادرة', embeds: 'الرسائل المخصصة', autoreply: 'الرد التلقائي', customcmds: 'الأوامر المخصصة', logs: 'السجلات',
   tickets: 'التذاكر', moderation: 'الإشراف', protection: 'الحماية', backup: 'النسخة الاحتياطية',
   tempvoice: 'الرومات المؤقتة', levels: 'المستويات', reactionroles: 'ريأكشن رولز', colors: 'الألوان',
   giveaways: 'السحوبات', applications: 'التقديمات', fun: 'التسلية', economy: 'الاقتصاد', music: 'الموسيقى',
