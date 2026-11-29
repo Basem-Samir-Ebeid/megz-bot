@@ -5,7 +5,7 @@
   else root.WelcomeTemplates = factory();
 })(typeof self !== 'undefined' ? self : this, function () {
   const W = 1024, H = 420;
-  const CLASSIC = 1200, PB0 = 1500, COUNT = 1700; // 0..1199 كلاسيك، 1200..1499 زجاجي (طبقات)، 1500..1699 بانر منحني
+  const CLASSIC = 1200, PB0 = 1500, IN0 = 1700, COUNT = 1900; // 0..1199 كلاسيك، 1200..1499 زجاجي (طبقات)، 1500..1699 بانر منحني، 1700..1899 كارت معلومات العضو
   // [اسم, خلفية 1, خلفية 2, لون مميز, لون النص]
   const PAL = [
     ['ليل بنفسجي', '#12082e', '#2a1470', '#9b7bff', '#ffffff'], ['محيط', '#031d3a', '#0b4a7a', '#2ec5ff', '#ffffff'],
@@ -58,10 +58,10 @@
   const LAYOUT = ['center', 'left', 'right', 'banner', 'bottom', 'panel'];
   const FRAME = ['ring', 'double', 'glow', 'rounded', 'dash'];
   const DECO = ['none', 'brackets', 'border', 'topbar', 'sparkle', 'wave'];
-  const KINDS = { welcome: { title: 'WELCOME', sub: 'أنت العضو رقم {memberCount}' }, leave: { title: 'GOODBYE', sub: 'نتمنى نشوفك قريب في {serverName}' }, boost: { title: 'شكرًا على البوست!', sub: 'ساعدتنا نوصل مستوى أعلى في {serverName}' }, rank: { title: 'LEVEL UP', sub: 'ترقّيت لمستوى جديد في {serverName}' } };
+  const KINDS = { welcome: { title: 'WELCOME', sub: 'أنت العضو رقم {memberCount}' }, leave: { title: 'GOODBYE', sub: 'نتمنى نشوفك قريب في {serverName}' }, boost: { title: 'شكرًا على البوست!', sub: 'ساعدتنا نوصل مستوى أعلى في {serverName}' }, rank: { title: 'LEVEL UP', sub: 'ترقّيت لمستوى جديد في {serverName}' }, info: { title: 'معلومات العضو', sub: '' } };
 
   function rng(seed) { let a = seed >>> 0; return () => { a = (a + 0x6D2B79F5) >>> 0; let t = a; t = Math.imul(t ^ (t >>> 15), t | 1); t ^= t + Math.imul(t ^ (t >>> 7), t | 61); return ((t ^ (t >>> 14)) >>> 0) / 4294967296; }; }
-  const tierOf = (id) => { if (id >= PB0) { const g = (id - PB0) % 10; return g === 0 ? 'free' : g < 4 ? 'standard' : g < 7 ? 'premium' : 'exclusive'; } if (id >= CLASSIC) { const g = (id - CLASSIC) % 10; return g === 0 ? 'free' : g < 4 ? 'standard' : g < 7 ? 'premium' : 'exclusive'; } const m = id % 20; return m < 5 ? 'free' : m < 12 ? 'standard' : m < 17 ? 'premium' : 'exclusive'; };
+  const tierOf = (id) => { if (id >= IN0) { const g = (id - IN0) % 10; return g === 0 ? 'free' : g < 4 ? 'standard' : g < 7 ? 'premium' : 'exclusive'; } if (id >= PB0) { const g = (id - PB0) % 10; return g === 0 ? 'free' : g < 4 ? 'standard' : g < 7 ? 'premium' : 'exclusive'; } if (id >= CLASSIC) { const g = (id - CLASSIC) % 10; return g === 0 ? 'free' : g < 4 ? 'standard' : g < 7 ? 'premium' : 'exclusive'; } const m = id % 20; return m < 5 ? 'free' : m < 12 ? 'standard' : m < 17 ? 'premium' : 'exclusive'; };
   const PRICE = { free: 0, standard: 200, premium: 600, exclusive: 1500 };
 
   // مواصفات القالب رقم id
@@ -69,6 +69,11 @@
     id = ((Number(id) || 0) % COUNT + COUNT) % COUNT;
     const tier = tierOf(id);
     const r = rng(id * 7919 + 13);
+    if (id >= IN0) {
+      const k = id - IN0, pal = (k * 7 + Math.floor(k / 40)) % PAL.length, bg = BG[(k * 5 + Math.floor(k / 12)) % BG.length];
+      const deco = tier === 'free' ? 'none' : tier === 'standard' ? ['none', 'border', 'topbar', 'wave'][k % 4] : DECO[1 + (k % 5)];
+      return { id, tier, price: PRICE[tier], info: true, k, pal, palName: PAL[pal][0], bg, flip: k % 2 === 1, tile: (k >> 1) % 4, frame: FRAME[(k * 3 + 1) % FRAME.length], deco, seed: Math.floor(r() * 1e9), light: isLight(PAL[pal][1]), layout: 'info' };
+    }
     if (id >= PB0) {
       const k = id - PB0, pp = (k * 7 + Math.floor(k / 20)) % PBP.length;
       return { id, tier, price: PRICE[tier], pb: true, k, pp, palName: PBP[pp][0], flip: k % 2 === 1, shape: (k >> 1) % 4, swoosh: Math.floor(k / 8) % 3, ring: Math.floor(k / 24) % 3, seed: Math.floor(r() * 1e9), light: false, layout: 'banner', bg: 'pb', frame: '-', deco: '-' };
@@ -290,10 +295,74 @@
     ctx.fillStyle = main; ctx.globalAlpha = 0.85; ctx.fillText(fit(sub, 26, 400, 17), tx, 298); ctx.globalAlpha = 1;
   }
 
+  // كارت معلومات العضو: أفاتار على جنب، اسم، شبكة بيانات (ID، إنشاء الحساب، الانضمام، المستوى، العملات، الرتب) وصف أعلى رتب
+  function drawInfo(ctx, s, o, font, hasBg) {
+    const P = PAL[s.pal], ac = okHex(o.accent, P[3]), tc = okHex(o.textColor, P[4]);
+    const IN = o.info || {}, flip = s.flip, showAv = o.showAvatar !== false;
+    const dark = hasBg || !s.light;
+    if (hasBg) {
+      const im = o.bgImage, k = Math.max(W / im.width, H / im.height);
+      ctx.drawImage(im, (W - im.width * k) / 2, (H - im.height * k) / 2, im.width * k, im.height * k);
+      ctx.fillStyle = 'rgba(0,0,0,.5)'; ctx.fillRect(0, 0, W, H);
+    } else drawBg(ctx, s, P[1], P[2], ac);
+    drawDeco(ctx, s, ac);
+    const main = hasBg ? '#ffffff' : tc;
+    const w = showAv ? 714 : W - 120, x0 = showAv ? (flip ? 40 : 270) : 60;
+    const avx = flip ? W - 150 : 150, avy = 210;
+    if (showAv) drawAvatar(ctx, s, o.avatar, avx, avy, 84, ac, o.avatarShape === 'square' ? 'square' : 'circle');
+    const right = flip && showAv, align = right ? 'right' : 'left', tx = right ? x0 + w : x0;
+    const fill = (t) => fillVars(t, o);
+    const title = prep(fill(o.title), 'معلومات العضو', 34), name = cleanText(o.username) || 'Member';
+    ctx.textAlign = align; ctx.textBaseline = 'alphabetic'; ctx.shadowColor = dark ? 'rgba(0,0,0,.5)' : 'rgba(255,255,255,.4)'; ctx.shadowBlur = 6;
+    const accT = (!hasBg && contrast(ac, P[1]) < 2.6 && contrast(ac, P[2]) < 2.6) ? main : ac;
+    ctx.fillStyle = accT; ctx.fillText(fitLine(ctx, title, 24, 700, w, font, 16), tx, 70);
+    ctx.fillStyle = main; ctx.fillText(fitLine(ctx, name, 50, 700, w, font, 26), tx, 126);
+    ctx.shadowBlur = 0; ctx.fillStyle = ac; ctx.fillRect(right ? tx - 56 : tx, 142, 56, 4);
+    const sv = (v) => (v == null || v === '' ? '-' : String(v));
+    const tiles = [['ID', sv(IN.id)], ['أنشأ الحساب', sv(IN.created)], ['دخل السيرفر', sv(IN.joined)]];
+    if (IN.level != null || IN.coins != null) tiles.push(['المستوى', sv(IN.level)], ['العملات', sv(IN.coins)]);
+    tiles.push(['عدد الرتب', sv(IN.roles)]);
+    const cols = tiles.length > 4 ? 3 : 2, gap = 14, tw = (w - gap * (cols - 1)) / cols, th = 70, ty0 = 164;
+    tiles.forEach((t, n) => {
+      const col = n % cols, row = Math.floor(n / cols), x = x0 + col * (tw + gap), y = ty0 + row * (th + 14);
+      ctx.save();
+      if (s.tile === 0) { ctx.fillStyle = dark ? 'rgba(255,255,255,.09)' : 'rgba(255,255,255,.55)'; rr(ctx, x, y, tw, th, 14); ctx.fill(); ctx.strokeStyle = rgba(ac, 0.35); ctx.lineWidth = 1.5; rr(ctx, x + 0.75, y + 0.75, tw - 1.5, th - 1.5, 14); ctx.stroke(); }
+      else if (s.tile === 1) { ctx.fillStyle = dark ? 'rgba(255,255,255,.04)' : 'rgba(255,255,255,.3)'; rr(ctx, x, y, tw, th, 14); ctx.fill(); ctx.strokeStyle = rgba(ac, 0.85); ctx.lineWidth = 2; rr(ctx, x + 1, y + 1, tw - 2, th - 2, 14); ctx.stroke(); }
+      else if (s.tile === 2) { ctx.fillStyle = rgba(ac, dark ? 0.18 : 0.22); rr(ctx, x, y, tw, th, 12); ctx.fill(); ctx.fillStyle = ac; ctx.fillRect(right ? x + tw - 5 : x, y + 8, 5, th - 16); }
+      else { ctx.fillStyle = dark ? 'rgba(255,255,255,.05)' : 'rgba(255,255,255,.35)'; rr(ctx, x, y, tw, th, 8); ctx.fill(); ctx.fillStyle = rgba(ac, 0.9); ctx.fillRect(x, y + th - 3, tw, 3); }
+      ctx.restore();
+      const px = right ? x + tw - 16 : x + 16;
+      ctx.textAlign = align; ctx.fillStyle = main; ctx.globalAlpha = 0.7; ctx.font = `400 17px ${font}`; ctx.fillText(t[0], px, y + 27); ctx.globalAlpha = 1;
+      ctx.fillText(fitLine(ctx, t[1], 26, 700, tw - 32, font, 14), px, y + 57);
+    });
+    // أعلى الرتب
+    const roles = Array.isArray(IN.topRoles) ? IN.topRoles.slice(0, 4) : [];
+    const list = roles.length ? roles : [{ name: 'بدون رتب', color: '' }];
+    const cy = 340, ch = 44, dir = right ? -1 : 1;
+    let cur = right ? x0 + w : x0;
+    for (const r of list) {
+      const nm = cleanText(r.name) || 'Role', col = okHex(r.color, ac);
+      const txt = fitLine(ctx, nm, 20, 700, 170, font, 14), tw2 = ctx.measureText(txt).width, cw = 18 + 14 + 8 + tw2 + 18;
+      if (Math.abs(cur - (right ? x0 + w : x0)) + cw > w) break;
+      const x = dir > 0 ? cur : cur - cw;
+      ctx.fillStyle = rgba(col, 0.2); rr(ctx, x, cy, cw, ch, 22); ctx.fill(); ctx.strokeStyle = rgba(col, 0.85); ctx.lineWidth = 1.5; rr(ctx, x + 0.75, cy + 0.75, cw - 1.5, ch - 1.5, 22); ctx.stroke();
+      ctx.fillStyle = col; ctx.beginPath(); ctx.arc(dir > 0 ? x + 25 : x + cw - 25, cy + ch / 2, 7, 0, 6.2832); ctx.fill();
+      ctx.fillStyle = main; ctx.textAlign = dir > 0 ? 'left' : 'right'; ctx.fillText(txt, dir > 0 ? x + 47 : x + cw - 47, cy + 30);
+      cur += dir * (cw + 10);
+    }
+    if (IN.moreRoles > 0 && roles.length) {
+      const t = '+' + IN.moreRoles; ctx.font = `700 20px ${font}`; ctx.fillStyle = main; ctx.globalAlpha = 0.8; ctx.textAlign = dir > 0 ? 'left' : 'right';
+      if (Math.abs(cur - (right ? x0 + w : x0)) + 50 <= w) ctx.fillText(t, cur + (dir > 0 ? 4 : -4), cy + 30); ctx.globalAlpha = 1;
+    }
+  }
+
   function draw(ctx, o) {
+    if (o.kind === 'info') { if (!(Number(o.template) >= IN0)) o = Object.assign({}, o, { template: IN0 + (Math.abs(Number(o.template) || 0) % 200) }); }
+    else if (Number(o.template) >= IN0) o = Object.assign({}, o, { template: Number(o.template) % IN0 });
     const s = spec(o.template || 0);
     const font = o.font || 'MegzCairo, sans-serif';
     const hasBg = !!o.bgImage;
+    if (s.info) { ctx.save(); drawInfo(ctx, s, o, font, hasBg); ctx.restore(); return; }
     if (s.pb) { ctx.save(); drawPB(ctx, s, o, okHex(o.accent, PBP[s.pp][3]), /^#[0-9a-f]{6}$/i.test(o.textColor || '') ? o.textColor : '', font, hasBg); ctx.restore(); return; }
     if (s.glass) { ctx.save(); drawGlass(ctx, s, o, okHex(o.accent, GP[s.gp][3]), /^#[0-9a-f]{6}$/i.test(o.textColor || '') ? o.textColor : '', font, hasBg); ctx.restore(); return; }
     const P = PAL[s.pal];
@@ -332,5 +401,5 @@
   }
 
   function info(id) { const s = spec(id); return { id: s.id, tier: s.tier, price: s.price, palette: s.palName, bg: s.bg, layout: s.layout, frame: s.frame, deco: s.deco, glass: !!s.glass }; }
-  return { W, H, COUNT, CLASSIC, PB0, PAL, KINDS, spec, info, draw, tierOf, PRICE };
+  return { W, H, COUNT, CLASSIC, PB0, IN0, PAL, KINDS, spec, info, draw, tierOf, PRICE };
 });
