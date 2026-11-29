@@ -39,8 +39,9 @@ module.exports = [
 
       if (w.image_enabled) {
         try {
-          const buf = await renderWelcome(
-            { bg_url: w.image_bg, title: w.image_title, subtitle: w.image_subtitle, text_color: w.image_text_color, accent_color: w.image_accent, show_avatar: w.image_avatar, avatar_shape: w.image_shape },
+          const tr = require('../welcomeRender');
+          const buf = await (tr.isTemplate(w.image_template) ? tr.renderTemplate : renderWelcome)(
+            { bg_url: w.image_bg, bg_file: w.image_bg_file, template: w.image_template, accent_custom: w.image_accent_custom, title: w.image_title, subtitle: w.image_subtitle, text_color: w.image_text_color, accent_color: w.image_accent, show_avatar: w.image_avatar, avatar_shape: w.image_shape },
             { username: m.displayName, avatarUrl: m.displayAvatarURL({ extension: 'png', size: 256 }), serverName: m.guild.name, memberCount: m.guild.memberCount });
           payload.files = [new AttachmentBuilder(buf, { name: 'welcome.png' })];
           if (payload.embeds[0]) payload.embeds[0].setImage('attachment://welcome.png');
