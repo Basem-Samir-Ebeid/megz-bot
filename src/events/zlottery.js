@@ -94,19 +94,34 @@ async function draw(client, r) {
   }
 }
 
+// ترانزاكشن الشراء على اتصال مخصوص (pool صغير مستقل) عشان الخصم والتسجيل يحصلوا مع بعض
+let buyPool;
+async function buy(r, uid, gid) {
+  if (!buyPool) buyPool = new (require('pg').Pool)({ connectionString: process.env.DATABASE_URL, ssl: process.env.DATABASE_SSL === 'disable' ? false : { rejectUnauthorized: false }, max: 2 });
+  const c = await buyPool.connect();
+  try {
+    await c.query('BEGIN');
+    const { rows: [t] } = await c.query('INSERT INTO lottery_tickets(round_id,user_id,n) VALUES($1,$2,1) ON CONFLICT (round_id,user_id) DO UPDATE SET n=lottery_tickets.n+1 WHERE lottery_tickets.n < $3 RETURNING n', [r.id, uid, r.max_per_user]);
+    if (!t) { await c.query('ROLLBACK'); return { cap: true }; }
+    const { rowCount } = await c.query('UPDATE users SET balance=balance-$3 WHERE guild_id=$1 AND user_id=$2 AND balance>=$3', [gid, uid, r.price]);
+    if (!rowCount) { await c.query('ROLLBACK'); return { poor: true }; }
+    await c.query('COMMIT');
+    return { n: t.n };
+  } catch (e) { await c.query('ROLLBACK').catch(() => {}); throw e; } finally { c.release(); }
+}
+
 buttons.lot = async (i) => {
   const [, act, id] = i.customId.split(':');
   if (act !== 'buy' || !i.guildId) return;
   await ensure();
   const { rows: [r] } = await db.q("SELECT * FROM lottery_rounds WHERE id=$1 AND guild_id=$2 AND status='open'", [Number(id), i.guildId]);
   if (!r || new Date(r.ends_at) <= new Date()) return i.reply({ content: 'الجولة دي خلصت.', flags: 64 });
-  const { rows: [t] } = await db.q('SELECT n FROM lottery_tickets WHERE round_id=$1 AND user_id=$2', [r.id, i.user.id]);
-  if ((t?.n || 0) >= r.max_per_user) return i.reply({ content: `وصلت للحد الأقصى (${r.max_per_user} تذاكر).`, flags: 64 });
   await db.getUser(i.guildId, i.user.id);
-  const { rowCount } = await db.q('UPDATE users SET balance=balance-$3 WHERE guild_id=$1 AND user_id=$2 AND balance>=$3', [i.guildId, i.user.id, r.price]);
-  if (!rowCount) return i.reply({ content: `رصيدك مش كفاية. التذكرة بـ ${r.price} عملة.`, flags: 64 });
-  await db.q('INSERT INTO lottery_tickets(round_id,user_id,n) VALUES($1,$2,1) ON CONFLICT (round_id,user_id) DO UPDATE SET n=lottery_tickets.n+1', [r.id, i.user.id]);
-  const mine = (t?.n || 0) + 1;
+  // شراء ذري في ترانزاكشن واحدة: التذكرة بتتسجل والفلوس بتتخصم مع بعض (يا الاتنين يا ولا حاجة)، والحد الأقصى بيتطبق على الصف المقفول
+  const b = await buy(r, i.user.id, i.guildId);
+  if (b.cap) return i.reply({ content: `وصلت للحد الأقصى (${r.max_per_user} تذاكر).`, flags: 64 });
+  if (b.poor) return i.reply({ content: `رصيدك مش كفاية. التذكرة بـ ${r.price} عملة.`, flags: 64 });
+  const mine = b.n;
   const s = await stats(r.id);
   refresh(i.client, r);
   return i.reply({ content: `🎟️ اشتريت تذكرة! عندك **${mine}** (فرصتك ${Math.round((mine / s.tickets) * 100)}%).`, flags: 64 });
