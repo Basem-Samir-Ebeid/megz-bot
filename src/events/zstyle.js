@@ -4,7 +4,7 @@ const D = require('discord.js');
 const cfg = require('../config');
 
 const BASE = () => (process.env.DASHBOARD_URL || 'https://megz-dashboard.vercel.app').replace(/\/+$/, '');
-const SUPPORT = process.env.SUPPORT_URL || 'https://discord.gg/P2RFCGcpyw';
+const SUPPORT = process.env.SUPPORT_URL || 'https://discord.gg/5KD63McWtM';
 const COLOR = 0x7c5cff;
 
 // ---------- الستايل العام ----------

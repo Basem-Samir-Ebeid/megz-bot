@@ -3,7 +3,7 @@ const D = require('discord.js');
 const db = require('../db');
 
 const BASE = () => (process.env.DASHBOARD_URL || 'https://megz-dashboard.vercel.app').replace(/\/+$/, '');
-const SUPPORT = process.env.SUPPORT_URL || 'https://discord.gg/P2RFCGcpyw';
+const SUPPORT = process.env.SUPPORT_URL || 'https://discord.gg/5KD63McWtM';
 let ready = null;
 const init = () => (ready ||= db.q('CREATE TABLE IF NOT EXISTS bot_joins (guild_id TEXT PRIMARY KEY, at TIMESTAMPTZ DEFAULT now())').catch((e) => { ready = null; throw e; }));
 
