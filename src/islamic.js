@@ -150,9 +150,22 @@ async function playSearch(vc, s) {
 // أذان مخصوص مرفوع من الداشبورد (جدول adhan_audio): تشغيل مباشر من قاعدة البيانات من غير بحث. لو البوت مشغول بنرجع للافتراضي
 async function playCustom(g, vc, data, seconds) {
   const v = require('discord-voip');
-  if (v.getVoiceConnection(g.id)) return playSearch(vc, {});
-  const conn = v.joinVoiceChannel({ channelId: vc.id, guildId: g.id, adapterCreator: g.voiceAdapterCreator, selfDeaf: true });
+  let conn = v.getVoiceConnection(g.id);
+  let own = false;
+  if (conn) {
+    const sub = conn.state && conn.state.subscription;
+    const busy = sub && sub.player && sub.player.state.status === v.AudioPlayerStatus.Playing;
+    const sameChan = String(conn.joinConfig && conn.joinConfig.channelId) === String(vc.id);
+    if (busy || !sameChan) {
+      console.log('[adhan:custom] voice busy or in another channel, using default search instead');
+      return playSearch(vc, {});
+    }
+  } else {
+    conn = v.joinVoiceChannel({ channelId: vc.id, guildId: g.id, adapterCreator: g.voiceAdapterCreator, selfDeaf: true });
+    own = true;
+  }
   const maxMs = Math.min(360, Math.max(10, Number(seconds) || 240)) * 1000 + 15000;
+  console.log(`[adhan:custom] playing uploaded adhan (${data.length} bytes, ${seconds || '?'}s) in ${vc.name || vc.id}`);
   try {
     await v.entersState(conn, v.VoiceConnectionStatus.Ready, 10000);
     const player = v.createAudioPlayer();
@@ -164,7 +177,7 @@ async function playCustom(g, vc, data, seconds) {
     ]);
     player.stop(true);
   } finally {
-    try { conn.destroy(); } catch { /* ignore */ }
+    if (own) { try { conn.destroy(); } catch { /* ignore */ } }
   }
 }
 
@@ -187,6 +200,7 @@ async function prayerJob(client) {
           const ch = g.channels.cache.get(s.channel);
           if (ch) ch.send({ content: s.mention_role ? `<@&${s.mention_role}>` : undefined, embeds: [embed(`🕌 حان الآن موعد أذان **${ar}** بتوقيت ${s.city}\n⏰ ${local}`, `أذان ${ar}`).setColor(0x17b7ad)], allowedMentions: { parse: ['roles'] } }).catch(() => {});
           const vc = s.adhan_voice && g.channels.cache.get(s.adhan_voice);
+          if (s.adhan_voice && !vc) console.log('[adhan] saved voice channel not found');
           if (vc) {
             try {
               let custom = false;
@@ -194,8 +208,9 @@ async function prayerJob(client) {
                 try {
                   const { rows: [a] } = await db.q('SELECT data, seconds FROM adhan_audio WHERE id=$1 AND guild_id=$2 AND done IS NOT FALSE', [Number(s.adhan_audio) || 0, g.id]);
                   if (a && a.data && a.data.length) { await playCustom(g, vc, a.data, a.seconds); custom = true; }
+                  else console.log('[adhan:custom] saved audio not found in db, using default search');
                 } catch (e) { console.error('[adhan:custom]', e.message); }
-              }
+              } else console.log('[adhan] no uploaded adhan selected, using default search');
               if (!custom) await playSearch(vc, s);
             } catch (e) { console.error('[adhan]', e.message); }
           }
