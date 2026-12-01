@@ -1,4 +1,5 @@
 const { embed } = require('./utils');
+const { Readable } = require('stream');
 const db = require('./db');
 const cfg = require('./config');
 const access = require('./access');
@@ -140,6 +141,33 @@ async function dayTimings(s, dateKey) {
   return v;
 }
 
+// الأذان الافتراضي: بحث في نظام الموسيقى
+async function playSearch(vc, s) {
+  const { useMainPlayer } = require('discord-player');
+  await useMainPlayer().play(vc, s.adhan_query || 'أذان مكة المكرمة', { nodeOptions: { leaveOnEnd: true, leaveOnEndCooldown: 5000, selfDeaf: true, volume: 70 } });
+}
+
+// أذان مخصوص مرفوع من الداشبورد (جدول adhan_audio): تشغيل مباشر من قاعدة البيانات من غير بحث. لو البوت مشغول بنرجع للافتراضي
+async function playCustom(g, vc, data, seconds) {
+  const v = require('discord-voip');
+  if (v.getVoiceConnection(g.id)) return playSearch(vc, {});
+  const conn = v.joinVoiceChannel({ channelId: vc.id, guildId: g.id, adapterCreator: g.voiceAdapterCreator, selfDeaf: true });
+  const maxMs = Math.min(360, Math.max(10, Number(seconds) || 240)) * 1000 + 15000;
+  try {
+    await v.entersState(conn, v.VoiceConnectionStatus.Ready, 10000);
+    const player = v.createAudioPlayer();
+    conn.subscribe(player);
+    player.play(v.createAudioResource(Readable.from([data])));
+    await Promise.race([
+      v.entersState(player, v.AudioPlayerStatus.Playing, 8000).then(() => v.entersState(player, v.AudioPlayerStatus.Idle, maxMs)),
+      new Promise((r) => setTimeout(r, maxMs + 10000)),
+    ]);
+    player.stop(true);
+  } finally {
+    try { conn.destroy(); } catch { /* ignore */ }
+  }
+}
+
 async function prayerJob(client) {
   for (const g of client.guilds.cache.values()) {
     const c = await cfg.get(g.id, 'prayer');
@@ -161,8 +189,14 @@ async function prayerJob(client) {
           const vc = s.adhan_voice && g.channels.cache.get(s.adhan_voice);
           if (vc) {
             try {
-              const { useMainPlayer } = require('discord-player');
-              await useMainPlayer().play(vc, s.adhan_query || 'أذان مكة المكرمة', { nodeOptions: { leaveOnEnd: true, leaveOnEndCooldown: 5000, selfDeaf: true, volume: 70 } });
+              let custom = false;
+              if (s.adhan_audio) {
+                try {
+                  const { rows: [a] } = await db.q('SELECT data, seconds FROM adhan_audio WHERE id=$1 AND guild_id=$2 AND done IS NOT FALSE', [Number(s.adhan_audio) || 0, g.id]);
+                  if (a && a.data && a.data.length) { await playCustom(g, vc, a.data, a.seconds); custom = true; }
+                } catch (e) { console.error('[adhan:custom]', e.message); }
+              }
+              if (!custom) await playSearch(vc, s);
             } catch (e) { console.error('[adhan]', e.message); }
           }
         }
