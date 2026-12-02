@@ -9,6 +9,15 @@ async function makeBackup(client, guild, kind = 'auto') {
     client.rest.get(Routes.guildRoles(guild.id)),
   ]);
   const data = { guild: { id: guild.id, name: guild.name }, roles, channels, createdAt: new Date().toISOString() };
+  // لقطة الإعدادات: لو فشلت، النسخة بتتبنى من غيرها (settings: null) ومتوقفش النسخ
+  try {
+    const [sc, gs, ss] = await Promise.all([
+      db.q('SELECT service, config FROM service_config WHERE guild_id=$1', [guild.id]),
+      db.q('SELECT * FROM guild_settings WHERE guild_id=$1', [guild.id]),
+      db.q('SELECT service, enabled, disabled_commands FROM service_state WHERE guild_id=$1', [guild.id]),
+    ]);
+    data.settings = { service_config: sc.rows, guild_settings: gs.rows[0] || null, service_state: ss.rows };
+  } catch (e) { console.error('[backup:settings]', e.message); data.settings = null; }
   await db.q('INSERT INTO backups(guild_id,kind,data) VALUES($1,$2,$3)', [guild.id, kind, JSON.stringify(data)]);
   const keep = kind === 'manual' ? 10 : Math.min(10, Math.max(1, Number((await cfg.get(guild.id, 'backup')).keep) || 5));
   await db.q(

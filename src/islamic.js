@@ -185,6 +185,12 @@ async function prayerJob(client) {
   for (const g of client.guilds.cache.values()) {
     const c = await cfg.get(g.id, 'prayer');
     if (!(c.schedules || []).length || !(await access.ok(g.id, 'prayer'))) continue;
+    // الوضع الموسمي: هل السيرفر مفعّل وضع رمضان وإحنا فعلاً في رمضان؟
+    let ramadan = false;
+    try {
+      const oc = await cfg.get(g.id, 'occasions');
+      if (oc?.seasonal_mode) ramadan = require('./events/occasions')._t.hijri(new Date(), Number(oc.hijri_offset) || 0).m === 9;
+    } catch { ramadan = false; }
     for (const s of c.schedules) {
       if (!s.city || !s.channel) continue;
       try {
@@ -198,7 +204,10 @@ async function prayerJob(client) {
           if (sent.has(sk)) continue;
           sent.add(sk);
           const ch = g.channels.cache.get(s.channel);
-          if (ch) ch.send({ content: s.mention_role ? `<@&${s.mention_role}>` : undefined, embeds: [embed(`🕌 حان الآن موعد أذان **${ar}** بتوقيت ${s.city}\n⏰ ${local}`, `أذان ${ar}`).setColor(0x17b7ad)], allowedMentions: { parse: ['roles'] } }).catch(() => {});
+          let desc = `🕌 حان الآن موعد أذان **${ar}** بتوقيت ${s.city}\n⏰ ${local}`;
+          if (ramadan && p === 'Maghrib') desc += '\n🌙 **تقبّل الله صيامكم — إفطار مبارك**';
+          else if (ramadan && p === 'Fajr') desc += '\n🌙 **الإمساك** — نية الصيام من الفجر';
+          if (ch) ch.send({ content: s.mention_role ? `<@&${s.mention_role}>` : undefined, embeds: [embed(desc, `أذان ${ar}`).setColor(0x17b7ad)], allowedMentions: { parse: ['roles'] } }).catch(() => {});
           const vc = s.adhan_voice && g.channels.cache.get(s.adhan_voice);
           if (s.adhan_voice && !vc) console.log('[adhan] saved voice channel not found');
           if (vc) {

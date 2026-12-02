@@ -5,6 +5,7 @@ const access = require('../access');
 const msgs = require('../message');
 const { embed } = require('../utils');
 const { log } = require('../log');
+const { alertOwner } = require('../ownerAlert');
 
 const counters = new Map();
 
@@ -27,7 +28,9 @@ async function punish(guild, p, uid, action, why) {
     } else if (action === 'kick' && member.kickable) { await member.kick(`MeGz: ${why}`).catch(() => {}); done = 'طرد'; }
     else if (action === 'ban' && member.bannable) { await member.ban({ reason: `MeGz: ${why}` }).catch(() => {}); done = 'حظر'; }
   }
-  plog(guild, p, '🚨 حماية السيرفر', `**المنفّذ:** <@${uid}>\n**النشاط:** ${why}\n**الإجراء:** ${done}`);
+  const text = `**المنفّذ:** <@${uid}>\n**النشاط:** ${why}\n**الإجراء:** ${done}`;
+  plog(guild, p, '🚨 حماية السيرفر', text);
+  alertOwner(guild, embed(text, '🚨 حماية السيرفر'));
 }
 
 async function check(guild, type, key, label, targetId) {

@@ -95,6 +95,15 @@ async function init() {
   await q(`CREATE TABLE IF NOT EXISTS channel_stats (
     guild_id TEXT, channel_id TEXT, day DATE, messages INTEGER DEFAULT 0, PRIMARY KEY (guild_id, channel_id, day)
   )`);
+  await q(`CREATE TABLE IF NOT EXISTS member_daily_stats (
+    guild_id TEXT, user_id TEXT, day DATE, messages INTEGER DEFAULT 0, PRIMARY KEY (guild_id, user_id, day)
+  )`);
+  await q(`CREATE TABLE IF NOT EXISTS balance_watch (
+    guild_id TEXT, user_id TEXT, balance BIGINT DEFAULT 0, checked_at TIMESTAMPTZ DEFAULT NOW(), PRIMARY KEY (guild_id, user_id)
+  )`);
+  await q(`CREATE TABLE IF NOT EXISTS guild_churn (
+    id SERIAL PRIMARY KEY, guild_id TEXT, name TEXT, member_count INTEGER, left_at TIMESTAMPTZ DEFAULT NOW()
+  )`);
   await q(`CREATE TABLE IF NOT EXISTS tickets (
     id SERIAL PRIMARY KEY, guild_id TEXT, panel_id TEXT, channel_id TEXT, owner_id TEXT, number INTEGER,
     claimed_by TEXT, status TEXT DEFAULT 'open', reason TEXT, created_at TIMESTAMPTZ DEFAULT NOW(), closed_at TIMESTAMPTZ

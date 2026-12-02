@@ -8,16 +8,25 @@ async function beat(client) {
     `INSERT INTO bot_status(id,last_heartbeat,guild_count,ping,started_at,tag) VALUES(1,NOW(),$1,$2,$3,$4)
      ON CONFLICT (id) DO UPDATE SET last_heartbeat=NOW(), guild_count=$1, ping=$2, started_at=$3, tag=$4`,
     [gs.length, Math.max(0, Math.round(client.ws.ping)), started, client.user.tag]);
+  // كاش فاضي (بداية تشغيل/خلل مؤقت): بنمسح من غير تسجيل churn عشان منسجّلش خروج وهمي
   if (!gs.length) return db.q('DELETE FROM bot_guilds');
   await db.q(
     `INSERT INTO bot_guilds(guild_id,name,icon,member_count,updated_at)
      SELECT a,b,c,d,NOW() FROM unnest($1::text[],$2::text[],$3::text[],$4::int[]) AS t(a,b,c,d)
      ON CONFLICT (guild_id) DO UPDATE SET name=EXCLUDED.name, icon=EXCLUDED.icon, member_count=EXCLUDED.member_count, updated_at=NOW()`,
     [gs.map((g) => g.id), gs.map((g) => g.name), gs.map((g) => g.icon), gs.map((g) => g.memberCount)]);
-  await db.q('DELETE FROM bot_guilds WHERE guild_id <> ALL($1::text[])', [gs.map((g) => g.id)]);
+  // Churn: سيرفرات كانت موجودة واختفت من الكاش الحالي (حد 10 عشان الانقطاع العام ميسجّلش خروج جماعي)
+  const ids = gs.map((g) => g.id);
+  const { rows: missing } = await db.q('SELECT guild_id, name, member_count FROM bot_guilds WHERE guild_id <> ALL($1::text[])', [ids]);
+  if (missing.length >= 1 && missing.length <= 10) {
+    await db.q('INSERT INTO guild_churn(guild_id,name,member_count) SELECT guild_id,name,member_count FROM bot_guilds WHERE guild_id <> ALL($1::text[])', [ids]).catch(() => {});
+  }
+  await db.q('DELETE FROM bot_guilds WHERE guild_id <> ALL($1::text[])', [ids]);
 }
 
 function startHeartbeat(client) {
+  db.q(`CREATE TABLE IF NOT EXISTS guild_churn (
+    id SERIAL PRIMARY KEY, guild_id TEXT, name TEXT, member_count INTEGER, left_at TIMESTAMPTZ DEFAULT NOW())`).catch(() => {});
   const run = () => beat(client).catch((e) => console.error('[heartbeat]', e.message));
   run();
   setInterval(run, 30000);

@@ -2,6 +2,7 @@ const { Events } = require('discord.js');
 const cfg = require('../config');
 const { embed } = require('../utils');
 const { log } = require('../log');
+const { alertOwner } = require('../ownerAlert');
 const access = require('../access');
 
 const raids = new Map();
@@ -13,7 +14,11 @@ module.exports = {
     if (m.id === m.client.user.id) return;
     if (!(await access.ok(m.guild.id, 'protection'))) return;
     const p = await cfg.get(m.guild.id, 'protection');
-    const warn = (title, text) => log(m.guild, embed(text, title), 'moderation');
+    // كل تحذيرات الحماية بتروح للسجل + نسخة خاص لمالك السيرفر (لو التنبيهات مفعّلة)
+    const warn = async (title, text) => {
+      const e = embed(text, title);
+      await Promise.all([log(m.guild, e, 'moderation'), alertOwner(m.guild, e)]);
+    };
 
     // منع البوتات غير المصرّح بيها
     if (m.user.bot) {

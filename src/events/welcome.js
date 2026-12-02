@@ -34,7 +34,18 @@ module.exports = [
       if (!ch) return;
       let template = w.welcome_msg;
       if (msgs.isEmpty(template)) template = s.welcome_message ? { content: s.welcome_message } : DEFAULT_WELCOME;
-      const payload = msgs.build(template, vars);
+      let payload = msgs.build(template, vars);
+      // الوضع الموسمي (رمضان): نص ترحيب موسمي بيحل محل القالب العادي طول ما إحنا في رمضان
+      try {
+        const oc = await cfg.get(m.guild.id, 'occasions');
+        if (oc?.seasonal_mode && oc?.seasonal_welcome_text) {
+          const { hijri } = require('./occasions')._t;
+          if (hijri(new Date(), Number(oc.hijri_offset) || 0).m === 9) {
+            const seasonal = msgs.build({ content: msgs.fill(String(oc.seasonal_welcome_text), vars) }, vars);
+            if (seasonal) payload = seasonal;
+          }
+        }
+      } catch { /* الموسمي اختياري: أي خطأ ونكمّل بالقالب العادي */ }
       if (!payload) return;
 
       if (w.image_enabled) {

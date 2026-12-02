@@ -26,6 +26,10 @@ module.exports = {
         const feature = access.CATEGORY_FEATURE[cmd.category];
         if (feature && i.guild && !sv.ALWAYS_ALLOWED.has(cmd.data.name)) {
           const label = access.LABELS[feature];
+          // Kill switch المنصة: الخدمة معطّلة عالميًا من إدارة المنصة (من غير أي استثناء)
+          if (await access.isGloballyDisabled(feature)) {
+            return i.reply({ embeds: [err('⛔ الخدمة دي معطّلة مؤقتاً من إدارة المنصة، هرجع قريب.')], flags: EPH });
+          }
           if (!(await access.hasAccess(i.guild.id, feature, i.user.id))) {
             const url = access.dashboardUrl(i.guild.id);
             return i.reply({ embeds: [err(`👑 خدمة **${label}** متاحة للمشتركين فقط.${url ? `\nللاشتراك: ${url}` : ''}`)], flags: EPH });

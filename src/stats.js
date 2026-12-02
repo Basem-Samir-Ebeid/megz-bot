@@ -1,11 +1,13 @@
 const db = require('./db');
 
 const msgs = new Map();   // guild:channel -> n
+const memberMsgs = new Map(); // guild:user -> n
 const daily = new Map();  // guild -> {joins, leaves, voice}
 const bucket = (g) => { if (!daily.has(g)) daily.set(g, { joins: 0, leaves: 0, voice: 0 }); return daily.get(g); };
 
 const stats = {
   msg(gid, cid) { const k = `${gid}:${cid}`; msgs.set(k, (msgs.get(k) || 0) + 1); },
+  memberMsg(gid, uid) { const k = `${gid}:${uid}`; memberMsgs.set(k, (memberMsgs.get(k) || 0) + 1); },
   join(gid) { bucket(gid).joins++; },
   leave(gid) { bucket(gid).leaves++; },
   voice(gid, minutes) { if (minutes > 0) bucket(gid).voice += minutes; },
@@ -13,8 +15,14 @@ const stats = {
 
 async function flush() {
   const m = new Map(msgs); msgs.clear();
+  const mm = new Map(memberMsgs); memberMsgs.clear();
   const d = new Map(daily); daily.clear();
   try {
+    for (const [k, n] of mm) {
+      const [gid, uid] = k.split(':');
+      await db.q(`INSERT INTO member_daily_stats(guild_id,user_id,day,messages) VALUES($1,$2,CURRENT_DATE,$3)
+                  ON CONFLICT (guild_id,user_id,day) DO UPDATE SET messages=member_daily_stats.messages+EXCLUDED.messages`, [gid, uid, n]);
+    }
     const perGuild = new Map();
     for (const [k, n] of m) {
       const [gid, cid] = k.split(':');

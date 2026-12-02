@@ -119,6 +119,15 @@ async function postFor(g, c, now = new Date()) {
   return p;
 }
 
+// مضاعفة رمضان: نقاط المسابقة ×2 لو الوضع الموسمي + مسابقة رمضان مفعّلين وإحنا في رمضان (شهر 9)
+async function isRamadanQuiz(guildId) {
+  try {
+    const oc = await cfg.get(guildId, 'occasions');
+    if (!oc?.seasonal_mode || !oc?.seasonal_quiz) return false;
+    return require('./occasions')._t.hijri(new Date(), Number(oc.hijri_offset) || 0).m === 9;
+  } catch { return false; }
+}
+
 async function onButton(i) {
   if (!i.isButton() || !i.customId.startsWith('qz:') || !i.guild) return;
   await init();
@@ -134,7 +143,7 @@ async function onButton(i) {
   // الأول (ذرّي): أول إجابة صح بس بتتعلّم first
   const f = await db.q('UPDATE quiz_answers SET first=TRUE WHERE post_id=$1 AND user_id=$2 AND NOT EXISTS (SELECT 1 FROM quiz_answers WHERE post_id=$1 AND first) RETURNING 1', [p.id, i.user.id]);
   const first = !!f.rowCount;
-  const amt = p.reward * (first ? 2 : 1);
+  const amt = p.reward * (first ? 2 : 1) * ((await isRamadanQuiz(i.guild.id)) ? 2 : 1);
   await db.q('INSERT INTO users(guild_id,user_id,balance) VALUES($1,$2,$3) ON CONFLICT (guild_id,user_id) DO UPDATE SET balance=users.balance+$3', [i.guild.id, i.user.id, amt]);
   await db.q('UPDATE quiz_answers SET paid=$3 WHERE post_id=$1 AND user_id=$2', [p.id, i.user.id, amt]);
   return i.reply({ embeds: [embed(`✅ إجابة صح! ${first ? '🥇 إنت الأول! ' : ''}كسبت **${amt}** عملة 💰`)], flags: EPH });

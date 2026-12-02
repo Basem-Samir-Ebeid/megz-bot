@@ -67,7 +67,11 @@ async function runGuild(g, now = new Date()) {
     if (!r.rowCount) continue;
     const col = /^#[0-9a-f]{6}$/i.test(c.color || '') ? parseInt(c.color.slice(1), 16) : 0x17b7ad;
     const date = `📅 ${h.d} ${MONTHS[h.m - 1]} ${h.y}هـ · ${new Intl.DateTimeFormat('ar-EG', { timeZone: TZ, day: 'numeric', month: 'long', year: 'numeric' }).format(now)}`;
-    const e = embed(`${o.text}\n\n${date}`, o.title).setColor(col);
+    // مسابقة رمضان: سطر إعلان المضاعفة بيتلحق بنسخة الرسالة دي بس لما تتبعت مناسبة رمضان فعليًا
+    const text = o.key === 'ramadan' && c.seasonal_quiz === true
+      ? `${o.text}\n\n🏆 **مسابقة رمضان مفعّلة!** نقاط المسابقات مضاعفة طوال الشهر الكريم.`
+      : o.text;
+    const e = embed(`${text}\n\n${date}`, o.title).setColor(col);
     const sent = await ch.send({ content: c.mention_role ? `<@&${c.mention_role}>` : undefined, embeds: [e], allowedMentions: c.mention_role ? { roles: [c.mention_role] } : { parse: [] } }).catch(() => null);
     if (!sent) await db.q('DELETE FROM occasion_sent WHERE guild_id=$1 AND okey=$2 AND day=$3', [g.id, o.key, day]).catch(() => {});
     else n++;

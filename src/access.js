@@ -66,7 +66,14 @@ async function userOverride(userId, service) {
   return g.mode === 'deny' ? 'deny' : 'allow';
 }
 
+// Kill switch من لوحة المالك: خدمة معطّلة على المنصة كلها (disabled_services في platform_settings)
+async function isGloballyDisabled(service) {
+  const p = await platform();
+  return Array.isArray(p.disabled_services) && p.disabled_services.includes(service);
+}
+
 async function hasAccess(gid, service, userId) {
+  if (await isGloballyDisabled(service)) return false;
   const p = await platform();
   if (!(p.all_premium || (p.premium_services || []).includes(service))) return true;
   const ov = await userOverride(userId, service);
@@ -84,4 +91,4 @@ async function ok(gid, service, userId) {
 
 const dashboardUrl = (gid) => (process.env.DASHBOARD_URL ? `${process.env.DASHBOARD_URL.replace(/\/+$/, '')}/dashboard/${gid}/subscription` : '');
 
-module.exports = { userOverride, LABELS, CATEGORY_FEATURE, platform, subscription, state, hasAccess, isOn, ok, dashboardUrl };
+module.exports = { userOverride, LABELS, CATEGORY_FEATURE, platform, subscription, state, hasAccess, isOn, ok, dashboardUrl, isGloballyDisabled };

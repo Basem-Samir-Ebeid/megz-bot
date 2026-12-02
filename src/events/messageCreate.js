@@ -42,6 +42,7 @@ module.exports = {
     const s = await db.getSettings(msg.guild.id);
     const cid = sv.chanId(msg.channel, msg.channelId);
     stats.msg(msg.guild.id, cid);
+    stats.memberMsg(msg.guild.id, msg.author.id);
 
     if (await automod.handle(msg, s, cid)) return;
 

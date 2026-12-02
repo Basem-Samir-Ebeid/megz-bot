@@ -14,6 +14,7 @@ async function ensureTable() {
   await db.q(`CREATE TABLE IF NOT EXISTS platform_announcements (
     id SERIAL PRIMARY KEY, title TEXT, body TEXT DEFAULT '', status TEXT DEFAULT 'pending',
     sent_count INTEGER DEFAULT 0, created_by TEXT, created_at TIMESTAMPTZ DEFAULT NOW(), sent_at TIMESTAMPTZ)`).catch(() => {});
+  await db.q('ALTER TABLE platform_announcements ADD COLUMN IF NOT EXISTS send_at TIMESTAMPTZ').catch(() => {});
 }
 
 // توحيد اسم الروم للمقارنة: حروف صغيرة، من غير تشكيل ولا تطويل، توحيد (ة/ه،
@@ -112,9 +113,33 @@ async function broadcast(client, cmd) {
   return `اتبعت لـ ${sent} سيرفر${failed ? ` (فشل ${failed})` : ''}`;
 }
 
+// الإعلانات المجدولة: كل دقيقة بنبص على اللي ميعادها جه (status='scheduled' و send_at وصل)،
+// بنحجزها ذرّيًا (sending) عشان متتبعتش مرتين، وبعدين نبثّها — البثّ نفسه بيعلّمها 'sent'.
+let schedBusy = false;
+async function scheduledTick(client) {
+  if (schedBusy) return;
+  schedBusy = true;
+  try {
+    const { rows } = await db.q("SELECT id, title, body FROM platform_announcements WHERE status='scheduled' AND send_at IS NOT NULL AND send_at <= NOW() ORDER BY send_at LIMIT 3");
+    for (const a of rows) {
+      const claim = await db.q("UPDATE platform_announcements SET status='sending' WHERE id=$1 AND status='scheduled' RETURNING id", [a.id]);
+      if (!claim.rowCount) continue;
+      try {
+        await broadcast(client, { payload: { announcement_id: a.id, title: a.title, body: a.body } });
+      } catch (e) {
+        await db.q("UPDATE platform_announcements SET status='scheduled' WHERE id=$1", [a.id]).catch(() => {});
+        console.error('[announcements:scheduled]', a.id, e.message);
+      }
+    }
+  } catch (e) { console.error('[announcements:scheduled]', e.message); }
+  finally { schedBusy = false; }
+}
+
 function init(client, register) {
   ensureTable();
   register('announcement', broadcast);
+  setTimeout(() => scheduledTick(client).catch(() => {}), 30000).unref();
+  setInterval(() => scheduledTick(client).catch(() => {}), 60000).unref();
 }
 
 module.exports = { init };
