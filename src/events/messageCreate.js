@@ -8,9 +8,32 @@ const levels = require('../levels');
 const stats = require('../stats');
 const msgs = require('../message');
 const customCmds = require('../customCmds');
+const { embed } = require('../utils');
 
 const replyCooldown = new Map();
 setInterval(() => { const n = Date.now(); for (const [k, v] of replyCooldown) if (v < n) replyCooldown.delete(k); }, 60000).unref();
+
+// وضع الصيانة (من لوحة المالك): لو الرسالة أمر مخصص، بنرد برسالة الصيانة ومنفّذش الأمر.
+// بيرجع true لو الرسالة اتعالجت هنا (أمر مخصص وقت الصيانة) — مالك البوت مستثنى.
+const maintCooldown = new Map();
+async function maintenanceGate(msg) {
+  const p = await access.platform().catch(() => null);
+  if (!p?.maintenance_on) return false;
+  if (String(p.notify_user_id || '') === msg.author.id) return false;
+  if ((await access.userOverride(msg.author.id, '*').catch(() => null)) === 'allow') return false;
+  const c = await cfg.get(msg.guild.id, 'customcmds').catch(() => null);
+  const cmds = c?.commands;
+  if (!Array.isArray(cmds) || !cmds.length || !msg.content) return false;
+  const prefix = String(c.prefix || '!').trim() || '!';
+  if (!msg.content.startsWith(prefix)) return false;
+  const name = msg.content.slice(prefix.length).trim().split(/\s+/)[0]?.toLowerCase();
+  if (!name || !cmds.some((x) => String(x.name || '').trim().toLowerCase().replace(/^\W+/, '') === name)) return false;
+  const key = `${msg.guild.id}:${msg.author.id}`;
+  if ((maintCooldown.get(key) || 0) > Date.now()) return true; // الأمر بيتمنع، بس منكررش الرد
+  maintCooldown.set(key, Date.now() + 30000);
+  await msg.reply({ embeds: [embed(`🛠️ ${String(p.maintenance_msg || '').trim() || 'البوت في صيانة حاليًا، هنرجع قريب.'}`)], allowedMentions: { parse: [], repliedUser: false } }).catch(() => {});
+  return true;
+}
 
 module.exports = {
   name: Events.MessageCreate,
@@ -21,6 +44,9 @@ module.exports = {
     stats.msg(msg.guild.id, cid);
 
     if (await automod.handle(msg, s, cid)) return;
+
+    // وضع الصيانة: الأوامر المخصصة بتتوقف برسالة الصيانة
+    if (await maintenanceGate(msg).catch(() => false)) return;
 
     // الأوامر المخصصة (بريفكس)
     if (await customCmds.handle(msg).catch((e) => { console.error('[customcmds]', e.message); return false; })) return;

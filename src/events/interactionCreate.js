@@ -13,6 +13,15 @@ module.exports = {
       if (i.isChatInputCommand() || i.isContextMenuCommand()) {
         const cmd = i.client.commands.get(i.commandName);
         if (!cmd) return;
+        // وضع الصيانة (من لوحة المالك): الأوامر بتتوقف برسالة الصيانة — ما عدا help/ping ومالك البوت
+        if (i.guild && !sv.ALWAYS_ALLOWED.has(cmd.data.name)) {
+          const mp = await access.platform().catch(() => null);
+          if (mp?.maintenance_on) {
+            const bypass = String(mp.notify_user_id || '') === i.user.id
+              || (await access.userOverride(i.user.id, '*').catch(() => null)) === 'allow';
+            if (!bypass) return i.reply({ embeds: [err(`🛠️ ${String(mp.maintenance_msg || '').trim() || 'البوت في صيانة حاليًا، هنرجع قريب.'}`)], flags: EPH });
+          }
+        }
         // الاشتراك + توقف الخدمة + الأوامر المعطّلة (من الداشبورد)
         const feature = access.CATEGORY_FEATURE[cmd.category];
         if (feature && i.guild && !sv.ALWAYS_ALLOWED.has(cmd.data.name)) {
