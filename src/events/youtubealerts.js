@@ -1,5 +1,6 @@
 // تنبيهات يوتيوب: فيديو جديد على قناة بيتنشر في روم. بيستخدم الـ RSS العام (من غير مفتاح API).
 // مقفولة افتراضيًا (enabled=false). أول مرة بيشوف القناة بيسجل الفيديوهات القديمة من غير نشر.
+// لو جلب الخلاصة فشل 5 مرات ورا بعض بيتبعت تنبيه للمالك (قبل كده كان الفشل صامت والتنبيهات تقف من غير ما حد يعرف).
 const { Events, PermissionFlagsBits: P } = require('discord.js');
 const db = require('../db');
 const cfg = require('../config');
@@ -62,6 +63,7 @@ async function feed(ytId) {
   return { author, entries };
 }
 
+const feedFails = new Map(); // guild_id -> عدد مرات فشل جلب الخلاصة ورا بعض
 async function sweepGuild(guild) {
   const c = await active(guild.id); if (!c) return;
   await init();
@@ -71,7 +73,13 @@ async function sweepGuild(guild) {
     if (!out || !out.isTextBased() || !out.permissionsFor(guild.members.me)?.has([P.ViewChannel, P.SendMessages])) { await notifyOwner(guild, `تنبيهات يوتيوب: روم النشر للقناة «${sub.name || sub.channel}» مش متحدد أو البوت مش قادر يبعت فيه.`); continue; }
     const yt = await resolveChannel(sub.channel);
     if (!yt) { await notifyOwner(guild, `تنبيهات يوتيوب: مقدرتش أحدد قناة «${sub.name || sub.channel}». استخدم لينك القناة أو الـ ID اللي بيبدأ بـ UC.`); continue; }
-    const f = await feed(yt).catch(() => null); if (!f) continue;
+    const f = await feed(yt).catch(() => null);
+    if (!f) {
+      const n = (feedFails.get(guild.id) || 0) + 1; feedFails.set(guild.id, n);
+      if (n === 5) await notifyOwner(guild, 'تنبيهات يوتيوب: مقدرتش أوصل لخلاصة يوتيوب بقالي فترة (ممكن وصول الشبكة لليوتيوب واقف من جهاز البوت). التنبيهات واقفة لحد ما ترجع.');
+      continue;
+    }
+    feedFails.set(guild.id, 0);
     const { rows: [pr] } = await db.q('SELECT 1 FROM yt_primed WHERE guild_id=$1 AND yt_channel=$2', [guild.id, yt]);
     if (!pr) { // أول مرة: سجل القديم من غير نشر
       for (const e of f.entries) await db.q('INSERT INTO yt_seen(guild_id,yt_channel,video_id) VALUES($1,$2,$3) ON CONFLICT DO NOTHING', [guild.id, yt, e.id]);
