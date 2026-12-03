@@ -61,7 +61,7 @@ async function finalize(i, id, status, response) {
   const reporter = await i.guild.members.fetch(r.reporter_id).catch(() => null);
   if (reporter && status !== 'ignored') {
     const role = accept ? rc.accept_role : rc.reject_role;
-    if (role) reporter.roles.add(role).catch(() => {});
+    if (role && access.guardRoleGrant(i.guild, typeof role === 'string' ? role : role.id, 'report-decision')) reporter.roles.add(role).catch(() => {});
     const vars = { ...msgs.memberVars(reporter), reportId: id, reportType: r.answers?.[0]?.a || '-', reportStatus: accept ? 'مقبول' : 'مرفوض', response: response || '-' };
     const dm = msgs.build(accept ? rc.accept_dm : rc.reject_dm, vars)
       || { content: accept ? `✅ تم قبول بلاغك #${id} في **${i.guild.name}**. شكرًا لمساهمتك.` : `❌ تم رفض بلاغك #${id} في **${i.guild.name}**.${response ? `\nالسبب: ${response}` : ''}` };
@@ -100,6 +100,7 @@ async function respond(i, item) {
   if (item.kind === 'role' && item.role) {
     try {
       if (i.member.roles.cache.has(item.role)) { await i.member.roles.remove(item.role); return i.reply({ embeds: [ok(`تم إزالة <@&${item.role}>`)], flags: EPH }); }
+      if (!access.guardRoleGrant(i.guild, item.role, 'component-role')) return i.reply({ embeds: [err('الرتبة دي خطرة ومش هتتمنح.')], flags: EPH });
       await i.member.roles.add(item.role);
       return i.reply({ embeds: [ok(`تم إعطاؤك <@&${item.role}>`)], flags: EPH });
     } catch { return i.reply({ embeds: [err('معرفتش أعدّل الرتب — رتبتي لازم تكون أعلى.')], flags: EPH }); }

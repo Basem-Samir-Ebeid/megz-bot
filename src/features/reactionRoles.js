@@ -30,6 +30,7 @@ async function handle(reaction, user, adding) {
     for (const r of rs) {
       const role = guild.roles.cache.get(r.role_id);
       if (!role || role.managed || !me.permissions.has(PermissionsBitField.Flags.ManageRoles) || role.position >= me.roles.highest.position) continue;
+      if (!access.guardRoleGrant(guild, role.id, 'reaction-role')) continue;
       if (adding) {
         await member.roles.add(role, 'ريأكشن رولز').catch((e) => console.error('[reactionroles] add:', e.message));
       } else if (r.mode !== 'add_only') {

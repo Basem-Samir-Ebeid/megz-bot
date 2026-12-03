@@ -3,11 +3,26 @@ const { Pool } = require('pg');
 const pool = new Pool({
   connectionString: process.env.DATABASE_URL,
   ssl: { rejectUnauthorized: false },
-  max: 5,
+  max: 10,
 });
 pool.on('error', (e) => console.error('[pg]', e.message));
 
 const q = (text, params) => pool.query(text, params);
+
+async function withTransaction(fn) {
+  const client = await pool.connect();
+  try {
+    await client.query('BEGIN');
+    const result = await fn(client);
+    await client.query('COMMIT');
+    return result;
+  } catch (e) {
+    await client.query('ROLLBACK').catch(() => {});
+    throw e;
+  } finally {
+    client.release();
+  }
+}
 
 async function init() {
   await q(`CREATE TABLE IF NOT EXISTS guild_settings (
@@ -130,6 +145,31 @@ async function init() {
     guild_id TEXT PRIMARY KEY, name TEXT, icon TEXT, member_count INTEGER,
     updated_at TIMESTAMPTZ DEFAULT NOW()
   )`);
+  await q(`ALTER TABLE bot_guilds ADD COLUMN IF NOT EXISTS first_seen TIMESTAMPTZ DEFAULT NOW()`);
+  // Indexes matching real query patterns (only for tables created above); each guarded so a missing table cannot crash boot
+  await q(`CREATE INDEX IF NOT EXISTS tickets_guild_id_idx ON tickets (guild_id, id DESC)`).catch(() => {});
+  await q(`CREATE INDEX IF NOT EXISTS warnings_guild_user_idx ON warnings (guild_id, user_id)`).catch(() => {});
+  await q(`CREATE INDEX IF NOT EXISTS reports_guild_status_idx ON reports (guild_id, status)`).catch(() => {});
+  await q(`CREATE INDEX IF NOT EXISTS applications_guild_status_idx ON applications (guild_id, status)`).catch(() => {});
+  await q(`CREATE INDEX IF NOT EXISTS audit_log_guild_id_idx ON audit_log (guild_id, id DESC)`).catch(() => {});
+  await q(`CREATE INDEX IF NOT EXISTS backups_guild_id_idx ON backups (guild_id, id DESC)`).catch(() => {});
+  await q(`CREATE INDEX IF NOT EXISTS payment_requests_status_id_idx ON payment_requests (status, id DESC)`).catch(() => {});
+  await q(`CREATE TABLE IF NOT EXISTS guild_coin_ledger (
+    id BIGSERIAL PRIMARY KEY, guild_id TEXT, user_id TEXT, delta BIGINT, reason TEXT, ref TEXT,
+    created_at TIMESTAMPTZ DEFAULT now()
+  )`);
+  await q(`CREATE INDEX IF NOT EXISTS guild_coin_ledger_guild_id_idx ON guild_coin_ledger (guild_id, id DESC)`).catch(() => {});
+  await q(`CREATE TABLE IF NOT EXISTS ticket_counters (
+    guild_id TEXT PRIMARY KEY, last_number INT DEFAULT 0
+  )`);
+  await q(`CREATE TABLE IF NOT EXISTS antinuke_actions (
+    id BIGSERIAL PRIMARY KEY, guild_id TEXT, executor_id TEXT, action TEXT,
+    created_at TIMESTAMPTZ DEFAULT now()
+  )`);
+  await q(`CREATE INDEX IF NOT EXISTS antinuke_actions_lookup_idx ON antinuke_actions (guild_id, executor_id, created_at)`).catch(() => {});
+  await q(`CREATE TABLE IF NOT EXISTS bot_meta (
+    key TEXT PRIMARY KEY, value JSONB, updated_at TIMESTAMPTZ DEFAULT now()
+  )`);
 }
 
 const cache = new Map();
@@ -157,4 +197,4 @@ async function getUser(g, u) {
   return rows[0];
 }
 
-module.exports = { q, init, getSettings, setSetting, getUser };
+module.exports = { q, init, getSettings, setSetting, getUser, pool, withTransaction };

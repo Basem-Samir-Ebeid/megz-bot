@@ -18,8 +18,8 @@ module.exports = [
       if (!(await access.ok(m.guild.id, 'welcome'))) return;
       const s = await db.getSettings(m.guild.id);
       const w = await cfg.get(m.guild.id, 'welcome');
-      if (m.user.bot && w.autorole_bots) m.roles.add(w.autorole_bots).catch(() => {});
-      if (!m.user.bot && s.autorole) m.roles.add(s.autorole).catch(() => {});
+      if (m.user.bot && w.autorole_bots && access.guardRoleGrant(m.guild, w.autorole_bots, 'welcome-autorole-bots')) m.roles.add(w.autorole_bots).catch(() => {});
+      if (!m.user.bot && s.autorole && access.guardRoleGrant(m.guild, s.autorole, 'welcome-autorole')) m.roles.add(s.autorole).catch(() => {});
       const vars = { ...msgs.memberVars(m), ...(await invites.vars(m, await invites.track(m))) };
 
       // رسالة خاصة

@@ -84,6 +84,10 @@ async function pruneLogs() {
   await db.q("DELETE FROM event_log WHERE created_at < NOW() - INTERVAL '30 days'");
   await db.q("DELETE FROM audit_log WHERE created_at < NOW() - INTERVAL '90 days'");
   await db.q("DELETE FROM channel_stats WHERE day < CURRENT_DATE - 45");
+  await db.q("DELETE FROM bot_commands WHERE status IN ('done','expired') AND created_at < NOW() - INTERVAL '7 days'").catch(() => {});
+  await db.q("DELETE FROM scheduled_messages WHERE status='done' AND COALESCE(last_run, created_at) < NOW() - INTERVAL '30 days'").catch(() => {});
+  await db.q("DELETE FROM daily_stats WHERE day < CURRENT_DATE - 180").catch(() => {});
+  await db.q("DELETE FROM member_daily_stats WHERE day < CURRENT_DATE - 90").catch(() => {});
 }
 
 function startJobs(client) {

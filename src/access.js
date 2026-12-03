@@ -1,3 +1,4 @@
+const { PermissionFlagsBits: P } = require('discord.js');
 const db = require('./db');
 
 // الخدمات اللي ممكن تتقفل بالاشتراك أو تتوقف من الداشبورد
@@ -89,6 +90,32 @@ async function ok(gid, service, userId) {
   return (await hasAccess(gid, service, userId)) && (await isOn(gid, service));
 }
 
+
+// ===== فحص الرتب الخطرة وقت المنح (دفاع مزدوج ورا فحص الداشبورد) =====
+const RISKY_PERMS = [P.Administrator, P.ManageGuild, P.ManageRoles, P.ManageWebhooks, P.MentionEveryone];
+function isRiskyRole(role, guild) {
+  if (!role) return false;
+  try { if (role.permissions && RISKY_PERMS.some((f) => role.permissions.has(f))) return true; } catch { /* ignore */ }
+  try {
+    const me = guild?.members?.me || role.guild?.members?.me;
+    if (me && role.position >= me.roles.highest.position) return true;
+  } catch { /* ignore */ }
+  return false;
+}
+function isRiskyRoleId(guild, roleId) {
+  if (!guild || !roleId) return false;
+  const role = guild.roles?.cache?.get(String(roleId));
+  if (!role) return false;
+  return isRiskyRole(role, guild);
+}
+function assertSafeRole(guild, roleId) { return !isRiskyRoleId(guild, roleId); }
+// returns true if grant should proceed; logs and returns false if risky
+function guardRoleGrant(guild, roleId, context = 'role-grant') {
+  if (!isRiskyRoleId(guild, roleId)) return true;
+  console.warn(`[access] skipped risky ${context}: role ${roleId} in guild ${guild?.id || '?'} has dangerous permissions or is above the bot`);
+  return false;
+}
+
 const dashboardUrl = (gid) => (process.env.DASHBOARD_URL ? `${process.env.DASHBOARD_URL.replace(/\/+$/, '')}/dashboard/${gid}/subscription` : '');
 
-module.exports = { userOverride, LABELS, CATEGORY_FEATURE, platform, subscription, state, hasAccess, isOn, ok, dashboardUrl, isGloballyDisabled };
+module.exports = { userOverride, LABELS, CATEGORY_FEATURE, platform, subscription, state, hasAccess, isOn, ok, dashboardUrl, isGloballyDisabled, isRiskyRole, isRiskyRoleId, assertSafeRole, guardRoleGrant };

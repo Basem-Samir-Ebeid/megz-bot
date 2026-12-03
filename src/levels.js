@@ -11,6 +11,7 @@ setInterval(() => { const n = Date.now(); for (const [k, v] of cooldown) if (v <
 async function applyRewards(member, lv, list, level, kind) {
   for (const r of list || []) {
     if (!r.role || Number(r.level) > level || member.roles.cache.has(r.role)) continue;
+    if (!access.guardRoleGrant(member.guild, r.role, 'level-reward')) continue;
     const ok = await member.roles.add(r.role).then(() => true, () => false);
     if (ok && lv.reward_msg) {
       const ch = (lv.levelup_channel && member.guild.channels.cache.get(lv.levelup_channel)) || null;
@@ -43,12 +44,13 @@ async function onMessage(msg, cid) {
   const lo = Math.min(lv.xp_min, lv.xp_max), hi = Math.max(lv.xp_min, lv.xp_max);
   let mult = 1;
   for (const m of lv.multipliers || []) if (m.role && msg.member.roles.cache.has(m.role)) mult = Math.max(mult, Number(m.mult) || 1);
-  const u = await db.getUser(gid, msg.author.id);
+  await db.getUser(gid, msg.author.id);
+  const gain = Math.round((lo + Math.floor(Math.random() * (hi - lo + 1))) * mult);
+  const { rows: [u] } = await db.q('UPDATE users SET xp = xp + $3 WHERE guild_id=$1 AND user_id=$2 RETURNING xp, level', [gid, msg.author.id, gain]);
   let { xp, level } = u;
   const old = level;
-  xp += Math.round((lo + Math.floor(Math.random() * (hi - lo + 1))) * mult);
   while (xp >= needXp(level)) { xp -= needXp(level); level++; }
-  await db.q('UPDATE users SET xp=$3, level=$4 WHERE guild_id=$1 AND user_id=$2', [gid, msg.author.id, xp, level]);
+  if (level !== old) await db.q('UPDATE users SET xp=$3, level=$4 WHERE guild_id=$1 AND user_id=$2', [gid, msg.author.id, xp, level]);
   if (level > old) {
     await levelUp(msg.member, msg.channel, lv, 'text', old, level);
     await applyRewards(msg.member, lv, lv.rewards, level, 'text');
@@ -68,12 +70,13 @@ async function voiceTick(client) {
     for (const v of states) {
       if (v.selfDeaf || v.serverDeaf) continue;
       if ((lv.ignore_roles || []).some((r) => v.member.roles.cache.has(r))) continue;
-      const u = await db.getUser(guild.id, v.member.id);
+      await db.getUser(guild.id, v.member.id);
+      const { rows: [u] } = await db.q('UPDATE users SET vxp = COALESCE(vxp,0) + $3 WHERE guild_id=$1 AND user_id=$2 RETURNING vxp, vlevel', [guild.id, v.member.id, per]);
       let { vxp, vlevel } = u;
+      vlevel = vlevel || 0; vxp = vxp || 0;
       const old = vlevel;
-      vxp = (vxp || 0) + per; vlevel = vlevel || 0;
       while (vxp >= needXp(vlevel)) { vxp -= needXp(vlevel); vlevel++; }
-      await db.q('UPDATE users SET vxp=$3, vlevel=$4 WHERE guild_id=$1 AND user_id=$2', [guild.id, v.member.id, vxp, vlevel]);
+      if (vlevel !== old) await db.q('UPDATE users SET vxp=$3, vlevel=$4 WHERE guild_id=$1 AND user_id=$2', [guild.id, v.member.id, vxp, vlevel]);
       if (vlevel > old) {
         await levelUp(v.member, null, lv, 'voice', old, vlevel);
         await applyRewards(v.member, lv, lv.voice_rewards, vlevel, 'voice');

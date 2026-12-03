@@ -81,9 +81,9 @@ const decide = (accept) => async (i) => {
   const a = await cfg.get(i.guild.id, 'applications');
   const member = await i.guild.members.fetch(uid).catch(() => null);
   let note = '';
-  if (accept && member && a.accept_role) {
+  if (accept && member && a.accept_role && access.guardRoleGrant(i.guild, a.accept_role, 'application-accept')) {
     await member.roles.add(a.accept_role).then(() => {}, () => { note = '\n⚠️ معرفتش أدّي الرتبة (رتبتي لازم تكون أعلى).'; });
-  }
+  } else if (accept && member && a.accept_role) note = '\n⚠️ تم تخطي منح رتبة خطرة.';
   member?.send(accept ? `🎉 تم قبول تقديمك في **${i.guild.name}**!` : `للأسف تم رفض تقديمك في **${i.guild.name}**.`).catch(() => {});
   return i.update({ content: `${accept ? '✅ تم القبول' : '❌ تم الرفض'} بواسطة ${i.user}${note}`, components: [] });
 };
@@ -102,6 +102,7 @@ Object.assign(buttons, {
         const others = panel.roles.filter((r) => r !== roleId && i.member.roles.cache.has(r));
         if (others.length) await i.member.roles.remove(others);
       }
+      if (!access.guardRoleGrant(i.guild, roleId, 'reaction-role-panel')) return i.reply({ embeds: [err('الرتبة دي خطرة ومش هتتمنح.')], flags: EPH });
       await i.member.roles.add(roleId);
       return i.reply({ embeds: [ok(`تم إعطاؤك <@&${roleId}>`)], flags: EPH });
     } catch {

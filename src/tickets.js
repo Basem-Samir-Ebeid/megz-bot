@@ -15,22 +15,39 @@ async function logTicket(guild, c, title, text) {
   if (ch) ch.send({ embeds: [embed(text, title).setColor(msgs.colorOf(c.log_color))] }).catch(() => {});
 }
 
-async function transcript(channel) {
+async function fetchAllMessages(channel) {
   let last, all = [];
-  for (let k = 0; k < 5; k++) {
+  for (let k = 0; k < 50; k++) { // safety cap: 50 x 100 = 5000 messages
     const b = await channel.messages.fetch({ limit: 100, before: last }).catch(() => null);
     if (!b?.size) break;
     all.push(...b.values()); last = b.last().id;
+    if (b.size < 100) break;
   }
   all.reverse();
+  return all;
+}
+const escHtml = (s) => String(s ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
+async function transcript(channel) {
+  const all = await fetchAllMessages(channel);
   const lines = all.map((m) => `[${m.createdAt.toISOString().replace('T', ' ').slice(0, 19)}] ${m.author.tag}: ${m.content}${m.attachments.size ? ` (${[...m.attachments.values()].map((a) => a.url).join(' ')})` : ''}`);
   return Buffer.from(lines.join('\n') || '(فاضي)', 'utf8');
+}
+async function transcriptHtml(channel, t) {
+  const all = await fetchAllMessages(channel);
+  const rowsHtml = all.map((m) => {
+    const atts = [...m.attachments.values()].map((a) => `<div><a href="${escHtml(a.url)}">${escHtml(a.name || 'attachment')}</a></div>`).join('');
+    return `<div class="msg"><span class="time">${escHtml(m.createdAt.toISOString().replace('T', ' ').slice(0, 19))}</span> <b>${escHtml(m.author.tag)}</b><div class="content">${escHtml(m.content)}</div>${atts}</div>`;
+  }).join('\n');
+  const html = `<!DOCTYPE html><html lang="ar" dir="rtl"><head><meta charset="utf-8"><title>Ticket #${escHtml(t?.number ?? '')}</title><style>body{font-family:system-ui,sans-serif;background:#1e1f22;color:#e3e5e8;padding:16px}.msg{padding:8px 0;border-bottom:1px solid #333}.time{color:#949ba4;font-size:12px}.content{white-space:pre-wrap;word-break:break-word}a{color:#00a8fc}</style></head><body><h2>📄 تذكرة #${escHtml(t?.number ?? '')}</h2>${rowsHtml || '<p>(فاضي)</p>'}</body></html>`;
+  return Buffer.from(html, 'utf8');
 }
 async function sendTranscript(channel, c, t) {
   const target = c.transcript_channel && channel.guild.channels.cache.get(c.transcript_channel);
   if (!target) return;
   const buf = await transcript(channel);
-  target.send({ embeds: [embed(`**التذكرة:** #${t.number}\n**صاحبها:** <@${t.owner_id}>${t.reason ? `\n**السبب:** ${t.reason}` : ''}`, '📄 نص حوار التذكرة').setColor(msgs.colorOf(c.log_color))], files: [new AttachmentBuilder(buf, { name: `ticket-${t.number}.txt` })] }).catch(() => {});
+  const htmlBuf = await transcriptHtml(channel, t).catch(() => null);
+  const files = [...(htmlBuf ? [new AttachmentBuilder(htmlBuf, { name: `ticket-${t.number}.html` })] : []), new AttachmentBuilder(buf, { name: `ticket-${t.number}.txt` })];
+  target.send({ embeds: [embed(`**التذكرة:** #${t.number}\n**صاحبها:** <@${t.owner_id}>${t.reason ? `\n**السبب:** ${t.reason}` : ''}`, '📄 نص حوار التذكرة').setColor(msgs.colorOf(c.log_color))], files }).catch(() => {});
 }
 
 const controls = (panel, closed) => new ActionRowBuilder().addComponents(...(closed
@@ -52,10 +69,10 @@ async function open(i, panelId, reasonIdx = 0) {
   if (live.length >= limit) return deny(i, `وصلت للحد الأقصى من التذاكر (${limit}). ${live[0] ? `<#${live[0].channel_id}>` : ''}`);
   await i.deferReply({ flags: EPH });
 
-  const { rows: [n] } = await db.q('SELECT COALESCE(MAX(number),0)+1 AS n FROM tickets WHERE guild_id=$1', [gid]);
+  const { rows: [n] } = await db.q('INSERT INTO ticket_counters(guild_id,last_number) VALUES($1,(SELECT COALESCE(MAX(number),0)+1 FROM tickets WHERE guild_id=$1)) ON CONFLICT (guild_id) DO UPDATE SET last_number=ticket_counters.last_number+1 RETURNING last_number', [gid]);
   const reason = panel.reasons?.[reasonIdx]?.label || '';
-  const vars = { user: `<@${i.user.id}>`, userName: i.user.username, userId: i.user.id, serverName: i.guild.name, count: String(n.n).padStart(4, '0'), reason };
-  const name = msgs.fill(panel.name_template || '{userName}-{count}', vars).toLowerCase().replace(/[^a-z0-9\u0600-\u06ff_-]+/g, '-').replace(/^-+|-+$/g, '').slice(0, 90) || `ticket-${n.n}`;
+  const vars = { user: `<@${i.user.id}>`, userName: i.user.username, userId: i.user.id, serverName: i.guild.name, count: String(n.last_number).padStart(4, '0'), reason };
+  const name = msgs.fill(panel.name_template || '{userName}-{count}', vars).toLowerCase().replace(/[^a-z0-9\u0600-\u06ff_-]+/g, '-').replace(/^-+|-+$/g, '').slice(0, 90) || `ticket-${n.last_number}`;
   const allow = [P.ViewChannel, P.SendMessages, P.ReadMessageHistory, P.AttachFiles];
   const overwrites = [
     { id: i.guild.roles.everyone.id, deny: [P.ViewChannel] },
@@ -67,12 +84,12 @@ async function open(i, panelId, reasonIdx = 0) {
     name, type: ChannelType.GuildText, parent: panel.open_category || null, topic: `ticket:${i.user.id}`, permissionOverwrites: overwrites,
   }).catch(() => null);
   if (!ch) return i.editReply({ embeds: [err('معرفتش أعمل الروم — تأكد من صلاحيات البوت (Manage Channels) وإن الكاتيجوري مش ممتلية.')] });
-  await db.q('INSERT INTO tickets(guild_id,panel_id,channel_id,owner_id,number,reason) VALUES($1,$2,$3,$4,$5,$6)', [gid, panelId, ch.id, i.user.id, n.n, reason]);
+  await db.q('INSERT INTO tickets(guild_id,panel_id,channel_id,owner_id,number,reason) VALUES($1,$2,$3,$4,$5,$6)', [gid, panelId, ch.id, i.user.id, n.last_number, reason]);
 
   const payload = msgs.build(panel.open_msg, vars) || { embeds: [embed('اكتب مشكلتك أو طلبك وفريق الدعم هيرد عليك قريب.', '🎫 تذكرة جديدة')] };
   const mentions = `${i.user}${(panel.staff_roles || []).map((r) => ` <@&${r}>`).join('')}`;
   await ch.send({ ...payload, content: `${mentions}${payload.content ? `\n${payload.content}` : ''}`, components: [controls(panel, false)], allowedMentions: { parse: ['users', 'roles'] } });
-  await logTicket(i.guild, c, '🎫 تذكرة جديدة', `**التذكرة:** ${ch} #${n.n}\n**صاحبها:** ${i.user}${reason ? `\n**السبب:** ${reason}` : ''}`);
+  await logTicket(i.guild, c, '🎫 تذكرة جديدة', `**التذكرة:** ${ch} #${n.last_number}\n**صاحبها:** ${i.user}${reason ? `\n**السبب:** ${reason}` : ''}`);
   return i.editReply({ embeds: [ok(`تم فتح تذكرتك: ${ch}`)] });
 }
 

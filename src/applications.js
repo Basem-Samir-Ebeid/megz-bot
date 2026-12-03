@@ -56,7 +56,8 @@ const decide = (accept) => async (i) => {
   const member = await i.guild.members.fetch(r.user_id).catch(() => null);
   let note = '';
   const role = accept ? a?.accept_role : a?.reject_role;
-  if (member && role) await member.roles.add(role).catch(() => { note = '\n⚠️ معرفتش أدّي الرتبة (رتبتي لازم تكون أعلى).'; });
+  if (member && role && access.guardRoleGrant(i.guild, typeof role === 'string' ? role : role.id, 'application-decision')) await member.roles.add(role).catch(() => { note = '\n⚠️ معرفتش أدّي الرتبة (رتبتي لازم تكون أعلى).'; });
+  else if (member && role) note = '\n⚠️ تم تخطي منح رتبة خطرة.';
   if (member) {
     const dm = msgs.build(accept ? a?.accept_dm : a?.reject_dm, { ...msgs.memberVars(member), applicationName: a?.name || '' })
       || { content: accept ? `🎉 تم قبول تقديمك (${a?.name || ''}) في **${i.guild.name}**!` : `للأسف تم رفض تقديمك (${a?.name || ''}) في **${i.guild.name}**.` };

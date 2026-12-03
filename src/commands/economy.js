@@ -8,6 +8,12 @@ const lvl = '⭐ المستويات';
 const guildOnly = (b) => b.setContexts(InteractionContextType.Guild);
 const rand = (a, b) => a + Math.floor(Math.random() * (b - a + 1));
 const needXp = (l) => 5 * l * l + 50 * l + 100;
+async function ledger(gid, uid, delta, reason, ref, client) {
+  // inside a transaction a failed insert must propagate (PG would abort the txn anyway); outside, warn only
+  if (client) return client.query('INSERT INTO guild_coin_ledger(guild_id,user_id,delta,reason,ref) VALUES($1,$2,$3,$4,$5)', [gid, uid, delta, reason, ref || null]);
+  try { await db.q('INSERT INTO guild_coin_ledger(guild_id,user_id,delta,reason,ref) VALUES($1,$2,$3,$4,$5)', [gid, uid, delta, reason, ref || null]); }
+  catch (e) { console.warn('[economy] ledger failed:', e.message); }
+}
 
 module.exports = [
   {
@@ -24,12 +30,16 @@ module.exports = [
     category: eco,
     data: guildOnly(new B().setName('daily').setDescription('مكافأتك اليومية')),
     async execute(i) {
-      const u = await db.getUser(i.guild.id, i.user.id);
-      const wait = 864e5 - (Date.now() - (u.last_daily ? new Date(u.last_daily).getTime() : 0));
-      if (wait > 0) return i.reply({ embeds: [err(`ارجع بعد ${fmtMs(wait)}`)], flags: EPH });
+      await db.getUser(i.guild.id, i.user.id);
       const ec = await cfg.get(i.guild.id, 'economy');
       const amt = rand(ec.daily_min, Math.max(ec.daily_min, ec.daily_max));
-      await db.q('UPDATE users SET balance=balance+$3, last_daily=NOW() WHERE guild_id=$1 AND user_id=$2', [i.guild.id, i.user.id, amt]);
+      const r = await db.q(`UPDATE users SET balance=balance+$3, last_daily=NOW() WHERE guild_id=$1 AND user_id=$2 AND (last_daily IS NULL OR last_daily <= NOW() - INTERVAL '24 hours') RETURNING balance`, [i.guild.id, i.user.id, amt]);
+      if (!r.rowCount) {
+        const u = await db.getUser(i.guild.id, i.user.id);
+        const wait = 864e5 - (Date.now() - (u.last_daily ? new Date(u.last_daily).getTime() : 0));
+        return i.reply({ embeds: [err(`ارجع بعد ${fmtMs(Math.max(wait, 0))}`)], flags: EPH });
+      }
+      await ledger(i.guild.id, i.user.id, amt, 'daily', null);
       return i.reply({ embeds: [ok(`استلمت **${amt}** عملة 🎁`)] });
     },
   },
@@ -37,13 +47,17 @@ module.exports = [
     category: eco,
     data: guildOnly(new B().setName('work').setDescription('اشتغل واكسب فلوس (كل ساعة)')),
     async execute(i) {
-      const u = await db.getUser(i.guild.id, i.user.id);
-      const wait = 36e5 - (Date.now() - (u.last_work ? new Date(u.last_work).getTime() : 0));
-      if (wait > 0) return i.reply({ embeds: [err(`تعبان! ارجع بعد ${fmtMs(wait)}`)], flags: EPH });
+      await db.getUser(i.guild.id, i.user.id);
       const jobs = ['اشتغلت مبرمج', 'وصّلت أوردرات', 'صلّحت كام جهاز', 'صممت لوجو', 'اشتغلت في كافيه'];
       const ec = await cfg.get(i.guild.id, 'economy');
       const amt = rand(ec.work_min, Math.max(ec.work_min, ec.work_max));
-      await db.q('UPDATE users SET balance=balance+$3, last_work=NOW() WHERE guild_id=$1 AND user_id=$2', [i.guild.id, i.user.id, amt]);
+      const r = await db.q(`UPDATE users SET balance=balance+$3, last_work=NOW() WHERE guild_id=$1 AND user_id=$2 AND (last_work IS NULL OR last_work <= NOW() - INTERVAL '1 hour') RETURNING balance`, [i.guild.id, i.user.id, amt]);
+      if (!r.rowCount) {
+        const u = await db.getUser(i.guild.id, i.user.id);
+        const wait = 36e5 - (Date.now() - (u.last_work ? new Date(u.last_work).getTime() : 0));
+        return i.reply({ embeds: [err(`تعبان! ارجع بعد ${fmtMs(Math.max(wait, 0))}`)], flags: EPH });
+      }
+      await ledger(i.guild.id, i.user.id, amt, 'work', null);
       return i.reply({ embeds: [ok(`${jobs[rand(0, jobs.length - 1)]} وكسبت **${amt}** عملة 💼`)] });
     },
   },
@@ -57,10 +71,16 @@ module.exports = [
       if (to.bot || to.id === i.user.id) return i.reply({ embeds: [err('مينفعش تحوّل للعضو ده.')], flags: EPH });
       await db.getUser(i.guild.id, i.user.id);
       await db.getUser(i.guild.id, to.id);
-      const r = await db.q('UPDATE users SET balance=balance-$3 WHERE guild_id=$1 AND user_id=$2 AND balance>=$3',
-        [i.guild.id, i.user.id, amt]);
-      if (!r.rowCount) return i.reply({ embeds: [err('رصيدك مش كفاية.')], flags: EPH });
-      await db.q('UPDATE users SET balance=balance+$3 WHERE guild_id=$1 AND user_id=$2', [i.guild.id, to.id, amt]);
+      let paid = false;
+      await db.withTransaction(async (client) => {
+        const r = await client.query('UPDATE users SET balance=balance-$3 WHERE guild_id=$1 AND user_id=$2 AND balance>=$3', [i.guild.id, i.user.id, amt]);
+        if (!r.rowCount) return;
+        await client.query('UPDATE users SET balance=balance+$3 WHERE guild_id=$1 AND user_id=$2', [i.guild.id, to.id, amt]);
+        await ledger(i.guild.id, i.user.id, -amt, 'pay_out', to.id, client);
+        await ledger(i.guild.id, to.id, amt, 'pay_in', i.user.id, client);
+        paid = true;
+      });
+      if (!paid) return i.reply({ embeds: [err('رصيدك مش كفاية.')], flags: EPH });
       return i.reply({ embeds: [ok(`حوّلت **${amt}** عملة لـ ${to}`)] });
     },
   },

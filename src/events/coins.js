@@ -5,6 +5,7 @@ const db = require('../db');
 const PER_WIN = 20, DAILY_CAP = 100, MIN_ACCOUNT_DAYS = 14, MIN_MEMBERS = 30, MIN_SERVER_DAYS = 7, MIN_GAP_MS = 20000;
 const DAY = "(now() AT TIME ZONE 'Africa/Cairo')::date";
 const last = new Map(), guildOk = new Map();
+let firstSeenWarned = false;
 const INS = /^\s*INSERT INTO game_points\(guild_id,user_id,points\) VALUES\(\$1,\$2,\$3\) ON CONFLICT \(guild_id,user_id\) DO UPDATE SET points=game_points\.points\+EXCLUDED\.points/;
 
 async function init() {
@@ -25,7 +26,10 @@ async function serverOk(gid) {
   try {
     const { rows } = await db.q(`SELECT 1 FROM bot_guilds WHERE guild_id=$1 AND member_count >= $2 AND first_seen <= now() - ($3 || ' days')::interval`, [gid, MIN_MEMBERS, String(MIN_SERVER_DAYS)]);
     v = rows.length > 0;
-  } catch { v = false; }
+  } catch (e) {
+    v = false;
+    if (!firstSeenWarned) { firstSeenWarned = true; console.warn('[coins] first_seen check failed (bot_guilds.first_seen missing?):', e.message); }
+  }
   guildOk.set(gid, { t: Date.now(), v });
   return v;
 }
