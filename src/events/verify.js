@@ -71,7 +71,7 @@ async function sweepGuild(guild) {
   const title = (c.title || 'التحقق من العضوية').slice(0, 200);
   const text = (c.text || 'اضغط على الزرار تحت عشان تتحقق وتدخل السيرفر.').slice(0, 1500);
   const label = (c.button_label || 'تحقق').slice(0, 70);
-  const sig = [ch.id, c.mode, title, text, label, vr.id].join('|');
+  const sig = [ch.id, c.mode, c.verify_mode, title, text, label, vr.id].join('|');
   if (pn && pn.sig === sig) return;
   const row = new ActionRowBuilder().addComponents(new ButtonBuilder().setCustomId('vfy:go').setLabel(label).setEmoji('✅').setStyle(ButtonStyle.Success));
   if (pn?.message_id) { const old = guild.channels.cache.get(pn.channel_id); await old?.messages?.delete(pn.message_id).catch(() => {}); }
@@ -107,10 +107,14 @@ async function grant(i, c) {
   return i.reply({ content: (c.success_msg || 'تم التحقق ✅ أهلاً بيك!').slice(0, 500), ephemeral: true });
 }
 
+// وضع التحقق الفعّال: verify_mode (الجديد، من الداشبورد) له الأولوية، وبعده mode القديم
+const effMode = (c) => c.verify_mode || c.mode;
+
 async function onInteraction(i) {
   const isBtn = i.isButton() && i.customId === 'vfy:go';
+  const isAns = i.isButton() && i.customId.startsWith('vfy:ans:');
   const isModal = i.isModalSubmit && i.isModalSubmit() && i.customId === 'vfy:m';
-  if (!isBtn && !isModal) return;
+  if (!isBtn && !isAns && !isModal) return;
   if (!i.guild || !i.member) return;
   const c = await active(i.guild);
   if (!c) return i.reply({ content: 'التحقق مش مفعّل دلوقتي.', ephemeral: true }).catch(() => {});
@@ -124,8 +128,65 @@ async function onInteraction(i) {
     return i.reply({ content: `حسابك جديد، لازم يكون عمره ${minDays} يوم على الأقل.`, ephemeral: true });
   }
   await init();
+  if (isAns) {
+    // إجابة سؤال حسابي بأزرار (verify_mode='math'): صح → الرتبة، غلط → محاولة تانية، مهلة 60 ثانية
+    const p = pending.get(key);
+    if (!p || p.exp <= Date.now()) {
+      pending.delete(key);
+      return i.reply({ content: 'انتهت مهلة السؤال (60 ثانية). دوس زرار التحقق وابدأ من جديد.', ephemeral: true });
+    }
+    const given = i.customId.slice('vfy:ans:'.length);
+    pending.delete(key);
+    if (given === p.ans) {
+      fails.delete(key);
+      await i.update({ content: '✅ إجابة صح!', components: [] }).catch(() => {});
+      // grant بيستخدم i.reply — بعد update لازم followUp بنفس النتيجة
+      const guild = i.guild; const member = i.member;
+      const vr = guild.roles.cache.get(c.verified_role);
+      const prob = roleProblem(guild, vr, { dangerCheck: true });
+      if (prob) { await notifyOwner(guild, prob); return i.followUp({ content: 'مقدرتش أكمل التحقق دلوقتي، بلّغ الإدارة.', ephemeral: true }).catch(() => {}); }
+      try {
+        await member.roles.add(vr, 'MeGz: عدّى التحقق');
+        if (c.unverified_role && member.roles.cache.has(c.unverified_role)) await member.roles.remove(c.unverified_role, 'MeGz: اتحقق').catch(() => {});
+      } catch (e) { await notifyOwner(guild, 'فشل إعطاء رتبة التحقق: ' + String(e?.message || e)); return i.followUp({ content: 'حصلت مشكلة وأنا بدّيك الرتبة، بلّغ الإدارة.', ephemeral: true }).catch(() => {}); }
+      await log(guild, c, `<@${member.id}> اتحقق وأخد <@&${vr.id}>.`);
+      return i.followUp({ content: (c.success_msg || 'تم التحقق ✅ أهلاً بيك!').slice(0, 500), ephemeral: true }).catch(() => {});
+    }
+    const n = (f?.n || 0) + 1;
+    fails.set(key, { n, until: n >= 3 ? Date.now() + 5 * 60000 : 0 });
+    return i.update({ content: n >= 3 ? 'إجابة غلط 3 مرات. استنى 5 دقايق.' : 'إجابة غلط ❌ دوس زرار التحقق وحاول تاني.', components: [] }).catch(() => {});
+  }
   if (isBtn) {
-    if (c.mode !== 'math') return grant(i, c);
+    if (effMode(c) !== 'math') return grant(i, c);
+    if (c.verify_mode === 'math') {
+      // سؤال حسابي بـ4 اختيارات أزرار ومهلة 60 ثانية
+      const ops = ['+', '-', '×'];
+      const op = ops[Math.floor(Math.random() * ops.length)];
+      let a = 2 + Math.floor(Math.random() * 9), b = 2 + Math.floor(Math.random() * 9);
+      if (op === '-' && b > a) [a, b] = [b, a];
+      if (op === '×') { a = 2 + Math.floor(Math.random() * 5); b = 2 + Math.floor(Math.random() * 5); }
+      const ans = op === '+' ? a + b : op === '-' ? a - b : a * b;
+      const choices = new Set([ans]);
+      while (choices.size < 4) choices.add(ans + [-3, -2, -1, 1, 2, 3, 5][Math.floor(Math.random() * 7)]);
+      const shuffled = [...choices].sort(() => Math.random() - 0.5);
+      pending.set(key, { ans: String(ans), exp: Date.now() + 60000 });
+      const row = new ActionRowBuilder().addComponents(
+        shuffled.map((v) => new ButtonBuilder().setCustomId(`vfy:ans:${v}`).setLabel(String(v)).setStyle(ButtonStyle.Primary)));
+      const msg = await i.reply({
+        content: `🧮 سؤال تحقق سريع: كام ناتج **${a} ${op} ${b}**؟ عندك 60 ثانية.`,
+        components: [row], ephemeral: true, fetchReply: true,
+      }).catch(() => null);
+      if (msg) {
+        setTimeout(() => {
+          const p = pending.get(key);
+          if (p && p.exp <= Date.now()) {
+            pending.delete(key);
+            i.editReply({ content: '⏰ انتهت مهلة السؤال (60 ثانية). دوس زرار التحقق وابدأ من جديد.', components: [] }).catch(() => {});
+          }
+        }, 61000).unref();
+      }
+      return;
+    }
     const a = 2 + Math.floor(Math.random() * 9), b = 2 + Math.floor(Math.random() * 9);
     pending.set(key, { ans: String(a + b), exp: Date.now() + 5 * 60000 });
     const modal = new ModalBuilder().setCustomId('vfy:m').setTitle('تحقق سريع')

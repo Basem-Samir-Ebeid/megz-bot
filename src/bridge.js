@@ -61,11 +61,30 @@ async function startBridge(client) {
     }
   } catch (e) { console.error('[bridge] features:', e.message); }
   let busy = false;
-  setInterval(async () => {
+  const poll = async () => {
     if (busy) return; busy = true;
     try { await tick(client); } catch (e) { console.error('[bridge]', e.message); }
     busy = false;
-  }, 2000);
+  };
+  // الاحتياط الدائم: فحص كل ثانيتين (بيفضل شغال حتى لو الـLISTEN وقع)
+  setInterval(poll, 2000);
+  // LISTEN/NOTIFY: الداشبورد بيبعت pg_notify('megz_bot_commands') بعد كل إدراج،
+  // فالأمر بيتنفّذ فورًا. اتصال مخصص منفصل عن الـPool، ولو فشل بنكمّل بالفحص بس.
+  try {
+    const { Client } = require('pg');
+    const listener = new Client({
+      connectionString: process.env.DATABASE_URL,
+      ssl: { rejectUnauthorized: false },
+    });
+    let listenErrLogged = false;
+    listener.on('error', (e) => {
+      if (!listenErrLogged) { listenErrLogged = true; console.error('[bridge] listen error (الفحص الدوري شغال):', e.message); }
+    });
+    listener.on('notification', () => { poll(); });
+    await listener.connect();
+    await listener.query('LISTEN megz_bot_commands');
+    console.log('[bridge] LISTEN megz_bot_commands جاهز');
+  } catch (e) { console.error('[bridge] listen setup فشل (الفحص الدوري شغال):', e.message); }
 }
 
 module.exports = { startBridge, register };

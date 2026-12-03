@@ -61,6 +61,18 @@ async function initMusic(client) {
   } catch (e) {
     console.error('[music] فشل تحميل المصادر:', e.message);
   }
+  // Spotify / SoundCloud صراحةً (تشغيل مُجسَّر من غير أي مفاتيح API): لو المصدر
+  // متسجل بالفعل من DefaultExtractors بنتخطاه، ولو مش موجود بنسجّله لوحده.
+  try {
+    const ext = require('@discord-player/extractor');
+    for (const [label, Ext] of [['Spotify', ext.SpotifyExtractor], ['SoundCloud', ext.SoundCloudExtractor]]) {
+      if (!Ext) continue;
+      const already = [...player.extractors.store.values()].some((e) => e?.constructor === Ext || (Ext.identifier && e?.identifier === Ext.identifier));
+      if (already) continue;
+      try { await player.extractors.register(Ext, {}); console.log(`[music] مصدر ${label} اتسجّل`); }
+      catch (e) { console.error(`[music] مصدر ${label} فشل تسجيله:`, e.message); }
+    }
+  } catch (e) { console.error('[music] فحص مصادر Spotify/SoundCloud:', e.message); }
   console.log('🎵 نظام الموسيقى جاهز');
 }
 

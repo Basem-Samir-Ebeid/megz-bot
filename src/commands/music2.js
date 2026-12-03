@@ -114,6 +114,77 @@ module.exports = [
     },
   },
   {
+    category,
+    data: cmd('filter', 'فلاتر الصوت (bassboost / nightcore / vaporwave / 8d)')
+      .addStringOption((o) => o.setName('name').setDescription('الفلتر').setRequired(true)
+        .addChoices(
+          { name: 'إيقاف الفلاتر', value: 'off' },
+          { name: 'Bassboost 🔊', value: 'bassboost' },
+          { name: 'Nightcore ⚡', value: 'nightcore' },
+          { name: 'Vaporwave 🌆', value: 'vaporwave' },
+          { name: '8D 🎧', value: '8d' })),
+    async execute(i) {
+      const g = guard(i); if (g) return deny(i, g);
+      const q = useQueue(i.guild.id);
+      const ff = q.filters?.ffmpeg;
+      if (!ff || typeof ff.toggle !== 'function') return deny(i, 'فلاتر الصوت مش متاحة في النسخة دي.');
+      const name = i.options.getString('name');
+      try {
+        const enabled = typeof ff.getFiltersEnabled === 'function' ? ff.getFiltersEnabled() : [];
+        for (const e of enabled) if (e !== name) await ff.toggle(e);
+        if (name !== 'off' && !enabled.includes(name)) await ff.toggle(name);
+      } catch (e) {
+        console.error('[filter]', e.message);
+        return deny(i, 'معرفتش أطبّق الفلتر ده.');
+      }
+      const labels = { off: 'اتقفلت كل الفلاتر', bassboost: 'Bassboost 🔊 اتفعّل', nightcore: 'Nightcore ⚡ اتفعّل', vaporwave: 'Vaporwave 🌆 اتفعّل', '8d': '8D 🎧 اتفعّل' };
+      return i.reply({ embeds: [ok(labels[name])] });
+    },
+  },
+  {
+    category,
+    data: cmd('lyrics', 'كلمات الأغنية الشغالة دلوقتي (أو أغنية تكتبها)')
+      .addStringOption((o) => o.setName('query').setDescription('اسم الأغنية (فاضي = الشغالة دلوقتي)')),
+    async execute(i) {
+      await i.deferReply();
+      let title = '', artist = '';
+      const query = i.options.getString('query');
+      try {
+        if (query) {
+          const r = await useMainPlayer().search(query, { requestedBy: i.user }).catch(() => null);
+          const t = r?.tracks?.[0];
+          if (!t) return i.editReply({ embeds: [err('مالقيتش الأغنية دي.')] });
+          title = t.title; artist = t.author;
+        } else {
+          const t = useQueue(i.guild.id)?.currentTrack;
+          if (!t) return i.editReply({ embeds: [err('مفيش حاجة شغالة دلوقتي. شغّل أغنية أو اكتب اسمها في query.')] });
+          title = t.title; artist = t.author;
+        }
+        // عناوين كتير بصيغة "المغني - العنوان" وبزيادات زي (Official Video)
+        let cleanTitle = String(title || '').replace(/\[[^\]]*\]|\([^)]*\)/gi, '').trim();
+        let cleanArtist = String(artist || '').replace(/\s*-\s*Topic$/i, '').trim();
+        const dash = cleanTitle.indexOf(' - ');
+        if (dash > 0) { cleanArtist = cleanTitle.slice(0, dash).trim(); cleanTitle = cleanTitle.slice(dash + 3).trim(); }
+        if (!cleanArtist || !cleanTitle) throw new Error('no artist/title');
+        const ctl = new AbortController();
+        const timer = setTimeout(() => ctl.abort(), 10000);
+        let data = null;
+        try {
+          const res = await fetch(`https://api.lyrics.ovh/v1/${encodeURIComponent(cleanArtist)}/${encodeURIComponent(cleanTitle)}`, { signal: ctl.signal });
+          if (res.ok) data = await res.json();
+        } finally { clearTimeout(timer); }
+        const lyrics = String(data?.lyrics || '').trim();
+        if (!lyrics) return i.editReply({ embeds: [err(`مالقيتش كلمات لـ **${cleanTitle}** — جرّب تكتب اسم الأغنية والمغني في query.`)] });
+        return i.editReply({
+          embeds: [embed(lyrics.slice(0, 3900), `🎤 كلمات: ${cleanTitle} — ${cleanArtist}`)],
+        });
+      } catch (e) {
+        console.error('[lyrics]', e.message);
+        return i.editReply({ embeds: [err('حصلت مشكلة وأنا بدوّر على الكلمات، جرّب تاني.')] });
+      }
+    },
+  },
+  {
     category: '📻 قوائم التشغيل',
     data: cmd('playlist', 'قوائم التشغيل الخاصة بيك')
       .addSubcommand((s) => s.setName('create').setDescription('إنشاء قائمة').addStringOption((o) => o.setName('name').setDescription('الاسم').setRequired(true).setMaxLength(40)))
