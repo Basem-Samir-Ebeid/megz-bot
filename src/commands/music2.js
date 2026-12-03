@@ -31,7 +31,14 @@ module.exports = [
     async execute(i) {
       const g = guard(i); if (g) return deny(i, g);
       await i.deferReply();
-      const r = await useMainPlayer().search(i.options.getString('query'), { requestedBy: i.user }).catch(() => null);
+      const query = i.options.getString('query');
+      // بوابة جاهزية يوتيوب زي /play: البحث أثناء تفعيل المستخرج بيضرب خطأ داخلي في المكتبة
+      const music = require('../music');
+      if (music.queryNeedsYoutube(query) && !(await music.awaitYoutubeReady())) {
+        console.error(`[music] YouTube extractor unavailable — /playnext rejected early (state: ${music.youtubeState()})`);
+        return i.editReply({ embeds: [err(music.YT_UNAVAILABLE_MSG)] });
+      }
+      const r = await useMainPlayer().search(query, { requestedBy: i.user }).catch(() => null);
       const t = r?.tracks?.[0];
       if (!t) return i.editReply({ embeds: [err('مالقيتش نتيجة.')] });
       const mc = await mg.musicCfg(i.guild.id);
@@ -116,7 +123,14 @@ module.exports = [
     async execute(i) {
       const g = guard(i, false); if (g) return deny(i, g);
       await i.deferReply({ flags: EPH });
-      const r = await useMainPlayer().search(i.options.getString('query'), { requestedBy: i.user }).catch(() => null);
+      const query = i.options.getString('query');
+      // بوابة جاهزية يوتيوب زي /play: البحث أثناء تفعيل المستخرج بيضرب خطأ داخلي في المكتبة
+      const music = require('../music');
+      if (music.queryNeedsYoutube(query) && !(await music.awaitYoutubeReady())) {
+        console.error(`[music] YouTube extractor unavailable — /search rejected early (state: ${music.youtubeState()})`);
+        return i.editReply({ embeds: [err(music.YT_UNAVAILABLE_MSG)] });
+      }
+      const r = await useMainPlayer().search(query, { requestedBy: i.user }).catch(() => null);
       const tracks = (r?.tracks || []).slice(0, 10);
       if (!tracks.length) return i.editReply({ embeds: [err('مالقيتش نتائج.')] });
       const menu = new StringSelectMenuBuilder().setCustomId('mps').setPlaceholder('اختار مقطع')

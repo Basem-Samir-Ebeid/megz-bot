@@ -164,6 +164,13 @@ Object.assign(buttons, {
     try {
       const player = useMainPlayer();
       const mc = await mg.musicCfg(i.guild.id);
+      // بوابة جاهزية يوتيوب زي /play: قيمة الاختيار رابط يوتيوب غالبًا، والبحث أثناء
+      // تفعيل المستخرج بيضرب خطأ داخلي في المكتبة
+      const music = require('./music');
+      if (music.queryNeedsYoutube(i.values[0]) && !(await music.awaitYoutubeReady())) {
+        console.error(`[music] YouTube extractor unavailable — search-select rejected early (state: ${music.youtubeState()})`);
+        i.editReply({ content: '⏳ ' + music.YT_UNAVAILABLE_MSG, components: [] }); return;
+      }
       // اختيار نتيجة من /search بيخضع لحدود الحماية زي /play بالظبط
       const r = await player.search(i.values[0], { requestedBy: i.user }).catch(() => null);
       const t = r?.tracks?.[0];
@@ -172,7 +179,7 @@ Object.assign(buttons, {
       if (mg.freeSlots(mc, useQueue(i.guild.id)) < 1) { i.editReply({ content: `❌ القائمة مليانة (آخرها ${mg.limits(mc).maxQueue} مقطع)`, components: [] }); return; }
       await player.play(vc, t, { requestedBy: i.user, nodeOptions: { metadata: { channel: i.channel }, selfDeaf: true } });
       i.editReply({ content: '▶️ اتضاف للتشغيل', components: [] });
-    } catch { i.editReply({ content: '❌ معرفتش أشغّله', components: [] }); }
+    } catch (e) { console.error('[search]', e?.message || e); i.editReply({ content: '❌ معرفتش أشغّله', components: [] }); }
   },
   async tcu(i) {
     const action = i.customId.split(':')[1];

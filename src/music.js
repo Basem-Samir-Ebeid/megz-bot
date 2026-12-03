@@ -20,8 +20,46 @@ const musicReady = new Promise((r) => { resolveMusicReady = r; });
 // فلو التفعيل علّق (شبكة بطيئة/محجوبة من الاستضافة) بنشيل المستخرج من المخزن بعد
 // المهلة عشان التشغيل يكمّل بباقي المصادر وأي مقطع يوتيوب يفشل فشلًا عاديًا ويتخطى
 // بدل ما يوقع العملية، وبنعيد المحاولة مرة واحدة في الخلفية بعد دقيقتين.
+// حالة مصدر يوتيوب الصريحة — الأوامر التفاعلية بتسأل عنها قبل أي بحث بدل ما
+// تستنتج الجاهزية من وجود المستخرج في المخزن (هو بيظهر هناك قبل ما تفعيله يخلّص).
+// idle: لسه مفيش محاولة · activating: أول محاولة تفعيل شغالة · ready: جاهز للبحث
+// والتشغيل · unavailable: التفعيل فشل/علّق ومفيش محاولة شغالة دلوقتي ·
+// retrying: محاولة الخلفية شغالة.
+let ytState = 'idle';
+let ytAttempt = null; // Promise<boolean> لنتيجة محاولة التفعيل الجارية
+const YT_UNAVAILABLE_MSG = 'مصدر يوتيوب لسه بيجهّز أو مش متاح دلوقتي، جرّب تاني بعد ثواني.';
+
+// هل الاستعلام ده محتاج يوتيوب؟ أي حاجة غير رابط SoundCloud مباشر (بحث نصي أو
+// روابط YouTube/Spotify/Apple) بتعدّي على مستخرج يوتيوب بشكل أو بآخر.
+function queryNeedsYoutube(query) {
+  const q = String(query || '').trim();
+  if (!q) return true;
+  if (/^https?:\/\/(www\.)?(soundcloud\.com|snd\.sc)\//i.test(q)) return false;
+  return true;
+}
+
+// انتظار قصير ومحدود لجاهزية يوتيوب للأوامر التفاعلية: لو جاهز بنرجع فورًا، ولو
+// التفعيل لسه شغال بنستنى مهلة قصيرة (ثوانٍ بسيطة — مش هنعلّق المستخدم لحد آخر
+// مهلة التفعيل) وبعدها بنرجع false، ولو مفيش محاولة شغالة أصلًا بنرجع false فورًا.
+async function awaitYoutubeReady(timeoutMs = 3000) {
+  if (ytState === 'ready') return true;
+  if (!ytAttempt || ytState === 'unavailable' || ytState === 'idle') return false;
+  const grace = Math.min(Math.max(Number(timeoutMs) || 0, 0), 10000);
+  if (!grace) return false;
+  let timer;
+  const r = await Promise.race([
+    ytAttempt,
+    new Promise((res) => { timer = setTimeout(() => res('wait'), grace); }),
+  ]);
+  clearTimeout(timer);
+  return r === true;
+}
+
 const YT_ACTIVATE_TIMEOUT_MS = 45000;
 async function registerYoutube(player, YoutubeExtractor, isRetry = false, timeoutMs = YT_ACTIVATE_TIMEOUT_MS) {
+  ytState = isRetry ? 'retrying' : 'activating';
+  let settleAttempt;
+  ytAttempt = new Promise((r) => { settleAttempt = r; });
   let timer;
   const attempt = player.extractors.register(YoutubeExtractor, {}).then(
     (r) => (r ? 'ok' : 'failed'),
@@ -30,7 +68,9 @@ async function registerYoutube(player, YoutubeExtractor, isRetry = false, timeou
   const timeout = new Promise((res) => { timer = setTimeout(() => res('timeout'), timeoutMs); });
   const result = await Promise.race([attempt, timeout]);
   clearTimeout(timer);
-  if (result === 'ok') return true;
+  if (result === 'ok') { ytState = 'ready'; settleAttempt(true); return true; }
+  ytState = 'unavailable';
+  settleAttempt(false);
   if (result === 'timeout') {
     console.error(`[music] تفعيل مصدر YouTube علّق أكتر من ${timeoutMs / 1000} ثانية — هشيله مؤقتًا من المخزن عشان ميعطّلش التشغيل`);
     await player.extractors.unregister(YoutubeExtractor.identifier).catch(() => {});
@@ -98,6 +138,7 @@ async function initMusic(client) {
     const { YoutubeExtractor } = require('discord-player-youtubei');
     await registerYoutube(player, YoutubeExtractor);
   } catch (e) {
+    ytState = 'unavailable';
     console.error('[music] مصدر YouTube مش شغال:', e.message);
   }
   try {
@@ -121,4 +162,11 @@ async function initMusic(client) {
   console.log('🎵 نظام الموسيقى جاهز');
 }
 
-module.exports = { initMusic, ready: musicReady };
+module.exports = {
+  initMusic,
+  ready: musicReady,
+  awaitYoutubeReady,
+  youtubeState: () => ytState,
+  queryNeedsYoutube,
+  YT_UNAVAILABLE_MSG,
+};

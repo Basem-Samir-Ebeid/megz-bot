@@ -30,10 +30,18 @@ module.exports = [
       if (!perms.has(['Connect', 'Speak'])) return deny(i, 'معنديش صلاحية دخول أو تكلم في الروم ده.');
       await i.deferReply();
       const mc = await require('../config').get(i.guild.id, 'music');
+      const query = i.options.getString('query');
+      // بوابة جاهزية يوتيوب: لو المستخرج لسه بيتفعّل أو مش متاح، منبحثش أصلًا —
+      // البحث في الفترة دي بيضرب خطأ داخلي في المكتبة وبيوهِم المستخدم إن الطلب مش موجود
+      const music = require('../music');
+      if (music.queryNeedsYoutube(query) && !(await music.awaitYoutubeReady())) {
+        console.error(`[music] YouTube extractor unavailable — /play rejected early (state: ${music.youtubeState()})`);
+        return i.editReply({ embeds: [err(music.YT_UNAVAILABLE_MSG)] });
+      }
       try {
         const player = useMainPlayer();
         // بندوّر الأول عشان نطبّق حدود الحماية (مدة المقطع + سعة القائمة) قبل ما أي حاجة تتحط في القائمة
-        const result = await player.search(i.options.getString('query'), { requestedBy: i.user });
+        const result = await player.search(query, { requestedBy: i.user });
         if (!result?.tracks?.length) return i.editReply({ embeds: [err('معرفتش ألاقي الطلب ده. جرّب اسم تاني أو رابط مختلف.')] });
         const isPl = !!result.playlist;
         const lim = mg.applyLimits(mc, useQueue(i.guild.id), result.tracks, isPl);

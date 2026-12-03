@@ -260,6 +260,12 @@ function init(client, register) {
     const perms = vc.permissionsFor(guild.members.me);
     if (!perms?.has(['Connect', 'Speak'])) throw new Error('معنديش صلاحية دخول أو تكلّم في الروم ده');
     const mc = await cfg.get(guild.id, 'music').catch(() => ({}));
+    // بوابة جاهزية يوتيوب زي /play بالظبط: البحث أثناء تفعيل المستخرج بيضرب خطأ داخلي في المكتبة
+    const music = require('./music');
+    if (music.queryNeedsYoutube(query) && !(await music.awaitYoutubeReady())) {
+      console.error(`[music] YouTube extractor unavailable — music_play rejected early (state: ${music.youtubeState()})`);
+      throw new Error(music.YT_UNAVAILABLE_MSG);
+    }
     // بندوّر الأول عشان نطبّق حدود الحماية (مدة المقطع + سعة القائمة) زي /play بالظبط
     const player = useMainPlayer();
     const result = await player.search(query, {}).catch(() => null);
