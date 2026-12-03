@@ -3,6 +3,7 @@ const { buttons, modals } = require('../buttons');
 const { err, EPH } = require('../utils');
 const sv = require('../services');
 const access = require('../access');
+const { report } = require('../errors');
 
 const cooldowns = new Map();
 
@@ -66,6 +67,7 @@ module.exports = {
       }
     } catch (e) {
       console.error('[interaction]', e);
+      report('interactionCreate', e);
       const payload = { embeds: [err('حصل خطأ غير متوقع.')], flags: EPH };
       if (i.replied || i.deferred) i.followUp(payload).catch(() => {});
       else i.reply(payload).catch(() => {});

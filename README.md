@@ -36,7 +36,7 @@
 الرد التلقائي · ريأكشن رولز · الألوان · الرومات المؤقتة · التقديمات · الإحصائيات (رومات صوتية بتتحدّث) ·
 الحماية المتقدمة (بوتات، عمر الحساب، هجوم جماعي) · النسخ الاحتياطية · رتب المستويات · أنواع اللوجات.
 - الرومات المؤقتة محتاجة صلاحية **Move Members** و **Manage Channels** للبوت.
-- رابط الدعوة بالصلاحيات الكاملة: `https://discord.com/oauth2/authorize?client_id=CLIENT_ID&permissions=1100336983254&scope=bot%20applications.commands`
+- رابط الدعوة بالصلاحيات الكاملة: `https://discord.com/oauth2/authorize?client_id=CLIENT_ID&permissions=1100337245430&scope=bot%20applications.commands`
 
 - حماية السيرفر (منع حذف الرتب والرومات) محتاجة صلاحية **View Audit Log**.
 - صورة الترحيب بتتولّد بالبوت (مكتبة @napi-rs/canvas) — شغّل `npm install` بعد التحديث.

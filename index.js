@@ -8,6 +8,16 @@ if (!process.env.DISCORD_TOKEN || !process.env.DATABASE_URL) {
   process.exit(1);
 }
 
+// تشغيل بالشاردات (اختياري): SHARDING=1 بيحوّل الإقلاع لـ ShardingManager في shard.js بدل الدخول المباشر.
+// shard.js بيحذف SHARDING من بيئة العمليات الفرعية، فكل شارد بيدخل هنا وبيكمل الإقلاع العادي من غير تكرار.
+// من غير SHARDING السلوك الافتراضي زي ما هو: عملية واحدة `node index.js`.
+if (process.env.SHARDING === '1' && !process.env.SHARDING_MANAGER) {
+  require('./shard');
+  return;
+}
+
+const errors = require('./src/errors');
+
 const client = new Client({
   intents: [
     GatewayIntentBits.Guilds,
@@ -35,14 +45,36 @@ const load = (dir, fn) => {
 load('commands', (c) => client.commands.set(c.data.name, c));
 load('events', (e) => {
   const run = async (...args) => {
-    try { await e.execute(...args); } catch (err) { console.error(`[event:${e.name}]`, err); }
+    try { await e.execute(...args); } catch (err) { console.error(`[event:${e.name}]`, err); errors.report(`event:${e.name}`, err); }
   };
   client[e.once ? 'once' : 'on'](e.name, run);
 });
 
 require('./src/music').initMusic(client).catch((e) => console.error('[music:init]', e));
 
-process.on('unhandledRejection', (e) => console.error('[unhandledRejection]', e));
-process.on('uncaughtException', (e) => console.error('[uncaughtException]', e));
+process.on('unhandledRejection', (e) => { console.error('[unhandledRejection]', e); errors.report('unhandledRejection', e); });
+process.on('uncaughtException', async (e) => {
+  console.error('[uncaughtException]', e);
+  // الحالة الداخلية ممكن تكون فاسدة بعد خطأ غير ملتقط: بنبلّغ ونخرج، والـ service wrapper هيعيد التشغيل.
+  await errors.reportAndWait('uncaughtException', e);
+  process.exit(1);
+});
+
+// إيقاف منظم: نقفل عميل ديسكورد وPool قاعدة البيانات (لو متصدّر من src/db.js) قبل الخروج.
+let shuttingDown = false;
+async function shutdown(signal) {
+  if (shuttingDown) return;
+  shuttingDown = true;
+  console.log(`[${signal}] إيقاف MeGz...`);
+  try { await client.destroy(); } catch { /* */ }
+  try {
+    const db = require('./src/db');
+    if (db.pool && typeof db.pool.end === 'function') await db.pool.end();
+    else if (typeof db.end === 'function') await db.end();
+  } catch { /* */ }
+  process.exit(0);
+}
+process.on('SIGINT', () => shutdown('SIGINT'));
+process.on('SIGTERM', () => shutdown('SIGTERM'));
 
 client.login(process.env.DISCORD_TOKEN);

@@ -85,25 +85,6 @@ module.exports = [
   },
   {
     category,
-    data: new B().setName('poll').setDescription('عمل تصويت')
-      .addStringOption((o) => o.setName('question').setDescription('السؤال').setRequired(true))
-      .addStringOption((o) => o.setName('option1').setDescription('الاختيار 1').setRequired(true))
-      .addStringOption((o) => o.setName('option2').setDescription('الاختيار 2').setRequired(true))
-      .addStringOption((o) => o.setName('option3').setDescription('الاختيار 3'))
-      .addStringOption((o) => o.setName('option4').setDescription('الاختيار 4')),
-    async execute(i) {
-      const icons = ['1️⃣', '2️⃣', '3️⃣', '4️⃣'];
-      const opts = [1, 2, 3, 4].map((n) => i.options.getString(`option${n}`)).filter(Boolean);
-      await i.reply({
-        embeds: [embed(opts.map((o, n) => `${icons[n]} ${o}`).join('\n\n'), `📊 ${i.options.getString('question')}`)
-          .setFooter({ text: `بواسطة ${i.user.tag}` })],
-      });
-      const msg = await i.fetchReply();
-      for (let n = 0; n < opts.length; n++) await msg.react(icons[n]).catch(() => {});
-    },
-  },
-  {
-    category,
     data: new B().setName('say').setDescription('خلي البوت يكتب رسالة')
       .setDefaultMemberPermissions(P.ManageMessages)
       .addStringOption((o) => o.setName('text').setDescription('النص').setRequired(true)),

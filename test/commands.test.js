@@ -14,9 +14,8 @@ for (const f of fs.readdirSync(dir).filter((x) => x.endsWith('.js'))) {
 
 test('commands load and are unique', () => {
   assert.ok(all.length > 50);
-  const KNOWN = new Set(['poll']); // مكرر قديم: آخر ملف بيتحمّل هو اللي بيشتغل
   const names = new Map();
-  for (const [f, c] of all) { const n = c.data.name; assert.ok(!names.has(n) || KNOWN.has(n), `duplicate /${n} in ${f} and ${names.get(n)}`); names.set(n, f); assert.strictEqual(typeof c.execute, 'function', `${f} /${n} has no execute`); }
+  for (const [f, c] of all) { const n = c.data.name; assert.ok(!names.has(n), `duplicate /${n} in ${f} and ${names.get(n)}`); names.set(n, f); assert.strictEqual(typeof c.execute, 'function', `${f} /${n} has no execute`); }
 });
 
 test('command JSON respects Discord limits', () => {
