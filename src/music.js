@@ -19,7 +19,10 @@ const musicReady = new Promise((r) => { resolveMusicReady = r; });
 //   getInnertube() من غير وسيط، ودي بتقرأ options.cookie من غير فحص.
 // فلو التفعيل علّق (شبكة بطيئة/محجوبة من الاستضافة) بنشيل المستخرج من المخزن بعد
 // المهلة عشان التشغيل يكمّل بباقي المصادر وأي مقطع يوتيوب يفشل فشلًا عاديًا ويتخطى
-// بدل ما يوقع العملية، وبنعيد المحاولة مرة واحدة في الخلفية بعد دقيقتين.
+// بدل ما يوقع العملية. ولو التفعيل فشل أو علّق بنفضل نعيد المحاولة في الخلفية
+// بتراجع متزايد (٣٠ ثانية، دقيقة، وبعدين كل دقيقتين) لحد ما تنجح — على بعض
+// الأجهزة/الشبكات التفعيل بيقع بشكل مستمر ومحاولة واحدة مش كفاية — وبنسجّل سبب
+// الفشل الحقيقي (نص الخطأ اللي جاي من المكتبة) مع كل محاولة عشان يبان في الكونسول.
 // حالة مصدر يوتيوب الصريحة — الأوامر التفاعلية بتسأل عنها قبل أي بحث بدل ما
 // تستنتج الجاهزية من وجود المستخرج في المخزن (هو بيظهر هناك قبل ما تفعيله يخلّص).
 // idle: لسه مفيش محاولة · activating: أول محاولة تفعيل شغالة · ready: جاهز للبحث
@@ -56,35 +59,73 @@ async function awaitYoutubeReady(timeoutMs = 3000) {
 }
 
 const YT_ACTIVATE_TIMEOUT_MS = 45000;
+// تراجع محاولات الخلفية: أول محاولة بعد ٣٠ ثانية، التانية بعد دقيقة، وبعدين كل
+// دقيقتين على طول لحد ما التفعيل ينجح. الجدولة متسلسلة: محاولة جديدة مبتتبعتش
+// غير بعد ما اللي قبلها تخلّص (بنجاح أو فشل أو مهلة)، فمفيش محاولتين شغالين سوا.
+const YT_RETRY_DELAYS_MS = [30000, 60000, 120000];
+let ytAttemptNo = 0;    // رقم محاولة التفعيل الحالية (بيتطبع في اللوج)
+let ytRetryCount = 0;   // عدد محاولات الخلفية اللي اتنفذت
+let ytRetryTimer = null;
+
+// وصف خطأ التفعيل الحقيقي زي ما جه من المكتبة: الاسم + الرسالة + الكود لو موجود.
+// من غير الدالة دي الخطأ كان بيضيع في معالج الرفض ومبيبانش منه غير «فشل التفعيل».
+function describeYtError(e) {
+  if (!e) return 'خطأ غير معروف (من غير كائن خطأ)';
+  const head = e.name && e.name !== 'Error' ? `${e.name}: ` : '';
+  const msg = e.message || String(e);
+  return head + msg + (e.code ? ` (code: ${e.code})` : '');
+}
+
+function scheduleYtRetry(player, YoutubeExtractor) {
+  if (ytState === 'ready' || ytRetryTimer) return;
+  const delayMs = YT_RETRY_DELAYS_MS[Math.min(ytRetryCount, YT_RETRY_DELAYS_MS.length - 1)];
+  ytRetryTimer = setTimeout(() => {
+    ytRetryTimer = null;
+    if (ytState === 'ready') return;
+    ytRetryCount++;
+    // محاولات الخلفية بمهلة أطول (٩٠ ثانية): مش بتوقف أي حاجة، فبنسيبها تاخد وقتها.
+    registerYoutube(player, YoutubeExtractor, true, 90000).catch(() => {});
+  }, delayMs);
+  ytRetryTimer.unref?.();
+}
+
 async function registerYoutube(player, YoutubeExtractor, isRetry = false, timeoutMs = YT_ACTIVATE_TIMEOUT_MS) {
   ytState = isRetry ? 'retrying' : 'activating';
+  const myAttempt = ++ytAttemptNo;
   let settleAttempt;
   ytAttempt = new Promise((r) => { settleAttempt = r; });
+  let attemptError = null;
   let timer;
   const attempt = player.extractors.register(YoutubeExtractor, {}).then(
     (r) => (r ? 'ok' : 'failed'),
-    () => 'failed',
+    (e) => { attemptError = e; return 'failed'; },
   );
   const timeout = new Promise((res) => { timer = setTimeout(() => res('timeout'), timeoutMs); });
   const result = await Promise.race([attempt, timeout]);
   clearTimeout(timer);
-  if (result === 'ok') { ytState = 'ready'; settleAttempt(true); return true; }
+  if (result === 'ok') {
+    ytState = 'ready';
+    if (ytRetryTimer) { clearTimeout(ytRetryTimer); ytRetryTimer = null; }
+    settleAttempt(true);
+    if (isRetry) console.log(`[music] مصدر YouTube بقى جاهز (نجحت محاولة الخلفية رقم ${ytRetryCount})`);
+    return true;
+  }
   ytState = 'unavailable';
   settleAttempt(false);
   if (result === 'timeout') {
-    console.error(`[music] تفعيل مصدر YouTube علّق أكتر من ${timeoutMs / 1000} ثانية — هشيله مؤقتًا من المخزن عشان ميعطّلش التشغيل`);
+    console.error(`[music] تفعيل مصدر YouTube علّق أكتر من ${timeoutMs / 1000} ثانية (محاولة ${myAttempt}) — هشيله مؤقتًا من المخزن عشان ميعطّلش التشغيل`);
     await player.extractors.unregister(YoutubeExtractor.identifier).catch(() => {});
+    // لو المحاولة المعلّقة وقعت بخطأ بعد المهلة، سجّله — غالبًا هو ده سبب التعليق.
+    attempt.then((res) => {
+      if (res === 'failed' && attemptError) {
+        console.error(`[music] YouTube activation failed (attempt ${myAttempt}, after timeout): ${describeYtError(attemptError)}`);
+      }
+    });
   } else {
-    console.error('[music] مصدر YouTube فشل تفعيله');
+    console.error(`[music] YouTube activation failed (attempt ${myAttempt}): ${attemptError ? describeYtError(attemptError) : 'register() لم يُرجع مستخرجًا'}`);
   }
-  if (!isRetry) {
-    // محاولة الخلفية بمهلة أطول (٩٠ ثانية): مش بتوقف أي حاجة، فبنسيبها تاخد وقتها.
-    setTimeout(() => {
-      registerYoutube(player, YoutubeExtractor, true, 90000)
-        .then((ok) => { if (ok) console.log('[music] مصدر YouTube اتسجّل في محاولة الخلفية'); })
-        .catch(() => {});
-    }, 120000).unref?.();
-  }
+  // أي فشل (أولي أو خلفية) بيجدول المحاولة اللي بعدها بالتراجع — لحد ما تنجح.
+  scheduleYtRetry(player, YoutubeExtractor);
   return false;
 }
 
