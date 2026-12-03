@@ -2,6 +2,7 @@ const { ChannelType, PermissionFlagsBits: P, ActionRowBuilder, ButtonBuilder, Bu
   ModalBuilder, TextInputBuilder, TextInputStyle } = require('discord.js');
 const cfg = require('./config');
 const access = require('./access');
+const rrq = require('./rrApproval');
 const db = require('./db');
 const { embed, ok, err, EPH } = require('./utils');
 
@@ -68,7 +69,7 @@ async function findPanel(gid, id) {
   for (const svc of ['reactionroles', 'colors']) {
     const c = await cfg.get(gid, svc);
     const p = (c.panels || []).find((x) => x.id === id);
-    if (p) return { ...p, exclusive: svc === 'colors' ? true : !!p.exclusive };
+    if (p) return { ...p, svc, exclusive: svc === 'colors' ? true : !!p.exclusive };
   }
   return null;
 }
@@ -97,6 +98,11 @@ Object.assign(buttons, {
       if (i.member.roles.cache.has(roleId)) {
         await i.member.roles.remove(roleId);
         return i.reply({ embeds: [ok(`تم إزالة <@&${roleId}>`)], flags: EPH });
+      }
+      // موافقة الإدارة (لوحات ريأكشن رولز بس): طلب رتبة جديدة بيروح للإدارة الأول، والإزالة فوق فورية دايمًا
+      if (panel.svc === 'reactionroles') {
+        const rc = await cfg.get(i.guild.id, 'reactionroles');
+        if (rc.rr_require_approval) return rrq.request(i, panel, roleId, rc);
       }
       if (panel.exclusive) {
         const others = panel.roles.filter((r) => r !== roleId && i.member.roles.cache.has(r));
@@ -189,6 +195,7 @@ Object.assign(buttons, {
     return i.update({ content: msg, components: [] });
   },
   ...aps.buttons,
+  ...rrq.buttons,
 });
 Object.assign(modals, {
   async tka_submit(i) { return tk.addUser(i, String(i.fields.getTextInputValue('uid')).replace(/\D/g, '')); },

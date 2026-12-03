@@ -31,7 +31,7 @@ const DEFAULTS = {
   giveaways: { start_msg: null, end_msg: null, winner_msg: null, dm_winners: false, required_roles: [], win_chances: [], emoji: '🎉' },
   embeds: { messages: [] },
   components: { messages: [] },
-  reactionroles: { panels: [] },
+  reactionroles: { panels: [], rr_require_approval: false, rr_approval_channel: null, rr_approver_role: null },
   colors: { panels: [] },
 };
 

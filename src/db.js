@@ -129,6 +129,11 @@ async function init() {
     message_id TEXT, created_at TIMESTAMPTZ DEFAULT NOW()
   )`);
   await q(`CREATE TABLE IF NOT EXISTS app_points (guild_id TEXT, user_id TEXT, points INTEGER DEFAULT 0, PRIMARY KEY (guild_id, user_id))`);
+  await q(`CREATE TABLE IF NOT EXISTS rr_requests (
+    id SERIAL PRIMARY KEY, guild_id TEXT, panel_id TEXT, user_id TEXT, role_id TEXT,
+    status TEXT DEFAULT 'pending', channel_id TEXT, message_id TEXT,
+    created_at TIMESTAMPTZ DEFAULT NOW(), decided_by TEXT, decided_at TIMESTAMPTZ
+  )`);
   await q(`CREATE TABLE IF NOT EXISTS protection_removed (id SERIAL PRIMARY KEY, guild_id TEXT, user_id TEXT, roles TEXT[], created_at TIMESTAMPTZ DEFAULT NOW())`);
   await q(`CREATE TABLE IF NOT EXISTS invite_stats (guild_id TEXT, inviter_id TEXT, joins INTEGER DEFAULT 0, leaves INTEGER DEFAULT 0, PRIMARY KEY (guild_id, inviter_id))`);
   await q(`CREATE TABLE IF NOT EXISTS playlists (id SERIAL PRIMARY KEY, guild_id TEXT, user_id TEXT, name TEXT, tracks JSONB DEFAULT '[]')`);
@@ -151,6 +156,7 @@ async function init() {
   await q(`CREATE INDEX IF NOT EXISTS warnings_guild_user_idx ON warnings (guild_id, user_id)`).catch(() => {});
   await q(`CREATE INDEX IF NOT EXISTS reports_guild_status_idx ON reports (guild_id, status)`).catch(() => {});
   await q(`CREATE INDEX IF NOT EXISTS applications_guild_status_idx ON applications (guild_id, status)`).catch(() => {});
+  await q(`CREATE INDEX IF NOT EXISTS rr_requests_guild_status_idx ON rr_requests (guild_id, status)`).catch(() => {});
   await q(`CREATE INDEX IF NOT EXISTS audit_log_guild_id_idx ON audit_log (guild_id, id DESC)`).catch(() => {});
   await q(`CREATE INDEX IF NOT EXISTS backups_guild_id_idx ON backups (guild_id, id DESC)`).catch(() => {});
   await q(`CREATE INDEX IF NOT EXISTS payment_requests_status_id_idx ON payment_requests (status, id DESC)`).catch(() => {});
