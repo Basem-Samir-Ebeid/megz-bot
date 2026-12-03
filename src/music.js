@@ -4,6 +4,50 @@ const { embed, err } = require('./utils');
 const cfg = require('./config');
 const panel = require('./musicPanel');
 
+// إشارة «جاهزية المصادر»: بتتحلّ لما إعداد المستخرجات يخلّص (بنجاح أو فشل أو مهلة).
+// musicControl بيستناها قبل استرجاع القوائم المحفوظة بدل الاعتماد على حجم مخزن
+// المستخرجات — لأن المستخرج بيظهر في المخزن قبل ما تفعيله يخلّص فعليًا.
+let resolveMusicReady;
+const musicReady = new Promise((r) => { resolveMusicReady = r; });
+
+// تسجيل مستخرج يوتيوب بمهلة أمان.
+// تفعيل مكتبة discord-player-youtubei بيبني جلسة Innertube وبيستنى رد يوتيوب،
+// والمستخرج بيبقى متسجّل وظاهر في مخزن discord-player من أول لحظة — قبل ما الجلسة
+// تجهز. أي محاولة بحث/تشغيل في الفترة دي بتضرب خطأ داخلي في المكتبة نفسها:
+//   TypeError: Cannot read properties of undefined (reading 'cookie')
+//   at getInnertube (discord-player-youtubei) — لأن دوال البحث الداخلية بتنادي
+//   getInnertube() من غير وسيط، ودي بتقرأ options.cookie من غير فحص.
+// فلو التفعيل علّق (شبكة بطيئة/محجوبة من الاستضافة) بنشيل المستخرج من المخزن بعد
+// المهلة عشان التشغيل يكمّل بباقي المصادر وأي مقطع يوتيوب يفشل فشلًا عاديًا ويتخطى
+// بدل ما يوقع العملية، وبنعيد المحاولة مرة واحدة في الخلفية بعد دقيقتين.
+const YT_ACTIVATE_TIMEOUT_MS = 45000;
+async function registerYoutube(player, YoutubeExtractor, isRetry = false, timeoutMs = YT_ACTIVATE_TIMEOUT_MS) {
+  let timer;
+  const attempt = player.extractors.register(YoutubeExtractor, {}).then(
+    (r) => (r ? 'ok' : 'failed'),
+    () => 'failed',
+  );
+  const timeout = new Promise((res) => { timer = setTimeout(() => res('timeout'), timeoutMs); });
+  const result = await Promise.race([attempt, timeout]);
+  clearTimeout(timer);
+  if (result === 'ok') return true;
+  if (result === 'timeout') {
+    console.error(`[music] تفعيل مصدر YouTube علّق أكتر من ${timeoutMs / 1000} ثانية — هشيله مؤقتًا من المخزن عشان ميعطّلش التشغيل`);
+    await player.extractors.unregister(YoutubeExtractor.identifier).catch(() => {});
+  } else {
+    console.error('[music] مصدر YouTube فشل تفعيله');
+  }
+  if (!isRetry) {
+    // محاولة الخلفية بمهلة أطول (٩٠ ثانية): مش بتوقف أي حاجة، فبنسيبها تاخد وقتها.
+    setTimeout(() => {
+      registerYoutube(player, YoutubeExtractor, true, 90000)
+        .then((ok) => { if (ok) console.log('[music] مصدر YouTube اتسجّل في محاولة الخلفية'); })
+        .catch(() => {});
+    }, 120000).unref?.();
+  }
+  return false;
+}
+
 async function initMusic(client) {
   try {
     const fs = require('fs');
@@ -52,7 +96,7 @@ async function initMusic(client) {
 
   try {
     const { YoutubeExtractor } = require('discord-player-youtubei');
-    await player.extractors.register(YoutubeExtractor, {});
+    await registerYoutube(player, YoutubeExtractor);
   } catch (e) {
     console.error('[music] مصدر YouTube مش شغال:', e.message);
   }
@@ -73,7 +117,8 @@ async function initMusic(client) {
       catch (e) { console.error(`[music] مصدر ${label} فشل تسجيله:`, e.message); }
     }
   } catch (e) { console.error('[music] فحص مصادر Spotify/SoundCloud:', e.message); }
+  resolveMusicReady();
   console.log('🎵 نظام الموسيقى جاهز');
 }
 
-module.exports = { initMusic };
+module.exports = { initMusic, ready: musicReady };

@@ -167,9 +167,14 @@ async function mergeDormant(guild, q) {
 
 async function restoreAll(client) {
   try {
-    // بنستنى المصادر (YouTube وغيره) تجهز الأول عشان المقاطع المحفوظة تتحل صح
-    const player = useMainPlayer();
-    for (let n = 0; n < 30 && player.extractors.store.size === 0; n++) await new Promise((r) => setTimeout(r, 1000));
+    // بنستنى المصادر (YouTube وغيره) تجهز الأول عشان المقاطع المحفوظة تتحل صح.
+    // بنستنى إشارة الجاهزية من music.js مش حجم المخزن: المستخرج بيظهر في المخزن
+    // قبل ما تفعيله يخلّص، والتشغيل في الفترة دي بيضرب خطأ داخلي في مكتبة يوتيوب.
+    // سقف الانتظار ٩٠ ثانية — بعدها بنكمّل، وأي مقطع مصدره مش جاهز هيفشل فشلًا عاديًا ويتخطى.
+    await Promise.race([
+      require('./music').ready,
+      new Promise((r) => setTimeout(r, 90000)),
+    ]);
     const { rows } = await db.q('SELECT guild_id, state FROM music_queues');
     for (const row of rows) {
       const guild = client.guilds.cache.get(row.guild_id);
