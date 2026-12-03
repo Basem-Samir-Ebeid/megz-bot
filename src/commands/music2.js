@@ -26,6 +26,7 @@ function guard(i, needQueue = true) {
 }
 async function nodeOpts(i) {
   const mc = await cfg.get(i.guild.id, 'music');
+  vs.setStay247(i.guild.id, mc.stay247); // تحديث علم طبقة الصوت: بيفرّق بين وقوف stay247 وهيكل قائمة ميت
   return { metadata: { channel: i.channel }, volume: Number(mc.default_volume) || 50, selfDeaf: true, leaveOnEmpty: !mc.stay247, leaveOnEmptyCooldown: 60000, leaveOnEnd: !mc.stay247, leaveOnEndCooldown: 60000 };
 }
 
@@ -122,6 +123,7 @@ module.exports = [
     async execute(i) {
       const on = i.options.getBoolean('enabled');
       await cfg.set(i.guild.id, 'music', { stay247: on });
+      vs.setStay247(i.guild.id, on); // علم طبقة الصوت بيتبدّل فورًا مع الإعداد
       const q = useQueue(i.guild.id);
       if (q) { q.options.leaveOnEnd = !on; q.options.leaveOnEmpty = !on; }
       return i.reply({ embeds: [ok(on ? 'هفضل في الروم الصوتي.' : 'هخرج لما أخلّص.')] });

@@ -4,6 +4,10 @@ const pool = new Pool({
   connectionString: process.env.DATABASE_URL,
   ssl: { rejectUnauthorized: false },
   max: 10,
+  // سقوف زمنية صريحة: اتصال أو استعلام عالق على شبكة مهتزة مينفعش يعلّق اللي
+  // بيناديه (أحداث الدخلة مثلًا) لحد مهلة نظام التشغيل
+  connectionTimeoutMillis: 10000,
+  query_timeout: 15000,
 });
 pool.on('error', (e) => console.error('[pg]', e.message));
 

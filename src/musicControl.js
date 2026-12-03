@@ -116,6 +116,7 @@ async function resolveSavedQueue(player, state) {
 
 // استرجاع كامل عند الإقلاع — بيحصل بس لو stay247 شغّال: بندخل الروم ونكمّل من نفس الموضع تقريبًا
 async function restoreGuild(guild, state, mc) {
+  vs.setStay247(guild.id, mc.stay247); // تحديث علم طبقة الصوت: بيفرّق بين وقوف stay247 وهيكل قائمة ميت
   const player = useMainPlayer();
   const vc = state.voice ? guild.channels.cache.get(state.voice) : null;
   if (!vc || !vc.isVoiceBased()) return false;
@@ -263,6 +264,7 @@ function init(client, register) {
     const perms = vc.permissionsFor(guild.members.me);
     if (!perms?.has(['Connect', 'Speak'])) throw new Error('معنديش صلاحية دخول أو تكلّم في الروم ده');
     const mc = await cfg.get(guild.id, 'music').catch(() => ({}));
+    vs.setStay247(guild.id, mc.stay247); // تحديث علم طبقة الصوت: بيفرّق بين وقوف stay247 وهيكل قائمة ميت
     // بوابة جاهزية يوتيوب زي /play بالظبط: البحث أثناء تفعيل المستخرج بيضرب خطأ داخلي في المكتبة
     const music = require('./music');
     if (music.queryNeedsYoutube(query) && !(await music.awaitYoutubeReady())) {

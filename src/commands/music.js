@@ -37,6 +37,7 @@ module.exports = [
       if (!perms.has(['Connect', 'Speak'])) return deny(i, 'معنديش صلاحية دخول أو تكلم في الروم ده.');
       await i.deferReply();
       const mc = await require('../config').get(i.guild.id, 'music');
+      vs.setStay247(i.guild.id, mc.stay247); // تحديث علم طبقة الصوت: بيفرّق بين وقوف stay247 وهيكل قائمة ميت
       const query = i.options.getString('query');
       // بوابة جاهزية يوتيوب: لو المستخرج لسه بيتفعّل أو مش متاح، منبحثش أصلًا —
       // البحث في الفترة دي بيضرب خطأ داخلي في المكتبة وبيوهِم المستخدم إن الطلب مش موجود

@@ -29,30 +29,41 @@ function stopOwn(guildId, userId) {
   if (s && s.owner === 'entrance' && s.userId === userId) vs.stopSession(guildId);
 }
 
-async function play(guild, channel, data, seconds, userId) {
+// سبب تنازل الدخلة لما الموسيقى مالكة الصوت — بيتسجّل في كل نقطة تنازل عشان
+// اللوج يبيّن الدخلة سكتت ليه بدل ما الحدث يضيع في صمت
+const ownsReason = (guild) => (vs.isMusicActive(guild) ? 'musicActive' : 'musicParked');
+
+async function play(guild, channel, data, seconds, userId, t0) {
   const maxMs = Math.min(200, Math.max(10, Number(seconds) || 15)) * 1000 + 15000;
   const v = require('discord-voip');
   // تنازل كامل قبل أي خطوة: جلسة موسيقى قائمة (شغالة أو قاعدة) أو أذان بيشتغل —
   // الدخلة مبتزاحمش الاتنين دول أبدًا.
-  if (vs.musicOwns(guild)) return 'busy';
+  if (vs.musicOwns(guild)) { console.log(`[entrance] تخطي: ${ownsReason(guild)}`); return 'busy'; }
   const sess = vs.getSession(guild.id);
   if (sess) {
-    if (sess.owner === 'adhan') return 'busy';
-    if (sess.owner === 'entrance' && sess.userId !== userId) return 'busy'; // مقطع دخول لشخص تاني لسه شغال
+    if (sess.owner === 'adhan') { console.log('[entrance] تخطي: adhan'); return 'busy'; }
+    if (sess.owner === 'entrance' && sess.userId !== userId) { console.log('[entrance] تخطي: otherEntrance'); return 'busy'; } // مقطع دخول لشخص تاني لسه شغال
   }
   // اتصال موجود بيشتغل عليه صوت من مصدر مباشر تاني (من غير جلسة مسجّلة): منلمسوش
   const existing = vs.getConn(guild);
-  if (existing && !sess && vs.connPlayback(existing) === 'playing') return 'busy';
+  if (existing && !sess && vs.connPlayback(existing) === 'playing') { console.log('[entrance] تخطي: otherEntrance'); return 'busy'; }
+
+  // هيكل قائمة ميت (أغنية خلّصت ولسه في مهلة الخروج): بنشيله قبل الدخول عشان
+  // ميبقاش مربوط باتصال هيتدمّر ولا يسيب قائمة شبح — هو مش جلسة موسيقى أصلًا
+  vs.dropHuskQueue(guild);
 
   const session = { owner: 'entrance', userId, channelId: channel.id, conn: null, player: null, stopped: false, keepConn: false };
   let conn;
+  const tJoin = Date.now();
   try {
-    // دخول موثوق: انتظار Ready + إعادة محاولة واحدة باتصال نضيف لو الأولى وقعت
-    conn = await vs.ensureJoin(guild, channel);
+    // دخول موثوق بمهلات الدخلة: ٦ ثواني سقف Ready، واستسلام بدري بعد ٣.٥ ثانية
+    // لو المصافحة علّقت (Connecting/Signalling) — اتصال جديد أسرع من استناها
+    conn = await vs.ensureJoin(guild, channel, { timeoutMs: 6000, stuckMs: 3500 });
   } catch (e) {
     console.error('[entrance] مقدرتش أدخل الروم:', e.message);
     return 'fail';
   }
+  const joinMs = Date.now() - tJoin;
   session.conn = conn;
   vs.startSession(guild.id, session);
   const player = v.createAudioPlayer();
@@ -61,6 +72,11 @@ async function play(guild, channel, data, seconds, userId) {
     if (session.stopped) return 'ok'; // صاحب المقطع بدّل روم/خرج أثناء ما كنا بنتصل
     conn.subscribe(player);
     player.play(v.createAudioResource(Readable.from([data])));
+    // سطر توقيت واحد لكل دخلة اشتغلت: من الحدث لحد أول صوت فعلي، عشان أي بطء
+    // جاي يبان مكانه (حدث/قاعدة بيانات ولا دخول الروم ولا بدء المقطع)
+    v.entersState(player, v.AudioPlayerStatus.Playing, 8000)
+      .then(() => console.log(`[entrance] ${userId} event→clip ${Date.now() - (t0 || tJoin)}ms (join ${joinMs}ms)`))
+      .catch(() => {});
     try {
       await Promise.race([
         v.entersState(player, v.AudioPlayerStatus.Playing, 8000).then(() => v.entersState(player, v.AudioPlayerStatus.Idle, maxMs)),
@@ -82,14 +98,14 @@ async function play(guild, channel, data, seconds, userId) {
   }
 }
 
-async function run(guild, member, channel, track) {
-  if (vs.musicOwns(guild)) return;
+async function run(guild, member, channel, track, t0) {
+  if (vs.musicOwns(guild)) { console.log(`[entrance] تخطي: ${ownsReason(guild)}`); return; }
   const me = guild.members.me;
   const perms = channel.permissionsFor(me);
   if (!perms?.has(['ViewChannel', 'Connect', 'Speak'])) return;
   // لو الشخص خرج قبل ما نبدأ، منشغّلش
   if (member.voice?.channelId !== channel.id) return;
-  try { await play(guild, channel, track.data, track.seconds, member.id); } catch (e) { console.error('[entrance]', e.message); }
+  try { await play(guild, channel, track.data, track.seconds, member.id, t0); } catch (e) { console.error('[entrance]', e.message); }
 }
 
 module.exports = {
@@ -108,21 +124,28 @@ module.exports = {
       if (n.channelId === o.channelId) return; // دخول أو انتقال لروم جديد بس
       const member = n.member;
       if (!member || member.user.bot) return;
+      const t0 = Date.now(); // بداية الحدث — أساس سطر توقيت الدخلة (event→clip)
       await ensure();
-      const c = await cfg.get(guild.id, 'entrance').catch(() => ({}));
+      // الإعدادات وجلب المقطع بيحصلوا بالتوازي مش ورا بعض: كل واحدة فيهم رايحة
+      // راجعة لقاعدة البيانات، وتسلسلهم كان بيضيف زمن انتظار على كل دخلة
+      const [c, { rows: [row] }] = await Promise.all([
+        cfg.get(guild.id, 'entrance').catch(() => ({})),
+        db.q('SELECT t.data, t.name, t.seconds FROM entrance_users u JOIN entrance_tracks t ON t.id=u.track_id AND t.guild_id=u.guild_id WHERE u.guild_id=$1 AND u.user_id=$2 AND t.done IS NOT FALSE', [guild.id, member.id]),
+      ]);
       if (c && c.enabled === false) return;
-      const { rows: [row] } = await db.q('SELECT t.data, t.name, t.seconds FROM entrance_users u JOIN entrance_tracks t ON t.id=u.track_id AND t.guild_id=u.guild_id WHERE u.guild_id=$1 AND u.user_id=$2 AND t.done IS NOT FALSE', [guild.id, member.id]);
       if (!row) return;
       // تبديل روم أثناء ما مقطع الشخص نفسه شغال في الروم القديمة: بنقطع التشغيل
       // الحالي فورًا (مش بنستنى المقطع يخلص) عشان الطابور يتحرك وندخل وراه الروم
-      // الجديدة على طول. ولو موسيقى شغالة فالقطع مش بيحصل أصلًا لأن run بتتنازل.
+      // الجديدة على طول. إيقاف مقطعنا إحنا دايمًا صح لما صاحبه يتنقّل — حتى لو في
+      // هيكل قائمة موسيقى في مهلة خروج — فمفيش شرط موسيقى على القطع؛ و run
+      // الجديدة هي اللي بتقرر تتنازل أو تشتغل في الروم الجديدة.
       const cur = vs.getSession(guild.id);
-      if (cur && cur.owner === 'entrance' && cur.userId === member.id && cur.channelId !== n.channelId && !vs.musicOwns(guild)) stopOwn(guild.id, member.id);
+      if (cur && cur.owner === 'entrance' && cur.userId === member.id && cur.channelId !== n.channelId) stopOwn(guild.id, member.id);
       const st = chain.get(guild.id) || { p: Promise.resolve(), n: 0 };
       if (st.n >= 3) return; // طابور قصير عشان ميتراكمش
       st.n++;
       const channel = n.channel;
-      st.p = st.p.then(() => run(guild, member, channel, row)).catch(() => {}).then(() => { st.n--; });
+      st.p = st.p.then(() => run(guild, member, channel, row, t0)).catch(() => {}).then(() => { st.n--; });
       chain.set(guild.id, st);
     } catch (e) { console.error('[entrance]', e.message); }
   },

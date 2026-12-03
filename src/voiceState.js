@@ -53,11 +53,36 @@ function isMusicActive(guild) {
   return !!(q && (q.currentTrack || q.tracks.size > 0 || (q.isPlaying && q.isPlaying())));
 }
 
-// البوت قاعد في روم بجلسة موسيقى (stay247 أو قائمة فاضية بعد /join): الجلسة موجودة
-// حتى لو مفيش حاجة بتتردد دلوقتي، فالدخلة مبتزاحمهاش
+// آخر قيمة معروفة لإعداد stay247 لكل سيرفر — بتتحدّث من كل مكان بيبني خيارات
+// القائمة من إعدادات الموسيقى (music.js و music2.js و musicControl.js). طبقة
+// الصوت محتاجاها عشان تميّز بين «قائمة واقفة قصدًا بـ stay247» (جلسة موسيقى
+// حقيقية) و«هيكل قائمة ميت في مهلة ما بعد انتهاء التشغيل» (مش جلسة).
+const stay247ByGuild = new Map();
+function setStay247(guildId, on) { stay247ByGuild.set(guildId, !!on); }
+function stay247Of(guildId) { return !!stay247ByGuild.get(guildId); }
+
+// البوت قاعد في روم بجلسة موسيقى حقيقية: في محتوى (مقطع حالي/منتظر) أو إيقاف
+// مؤقت أو وقوف مقصود بـ stay247. هيكل القائمة الفاضي اللي لسه في مهلة الخروج
+// بعد انتهاء آخر أغنية (leaveOnEnd/leaveOnEmptyCooldown) مش جلسة — كان بيتحسب
+// جلسة قبل كده فالدخلة كانت بتتنازل في صمت لحد ما المهلة تخلّص (٦٠ ثانية)،
+// وأحداث الدخول/التنقّل في الفترة دي كانت بتضيع بدل ما تتعالج.
 function isMusicParked(guild) {
   const q = queueOf(guild);
-  return !!(q && q.channel);
+  if (!q || !q.channel) return false;
+  let paused = false;
+  try { paused = !!(q.node && q.node.isPaused && q.node.isPaused()); } catch { paused = false; }
+  return !!(q.currentTrack || q.tracks.size > 0 || paused || stay247Of(guild.id));
+}
+
+// بيشيل هيكل قائمة ميت (روم محفوظة بس مفيش محتوى ولا إيقاف مؤقت ولا stay247):
+// الهيكل ده لو فضل، اتصاله هيتدمّر من تنضيف الدخلة والقائمة الشبح هتفضل معلّقة.
+// بيرجع true لو شال هيكل فعلًا. مبيتندهش إلا بعد ما كل فحوصات التنازل تعدّي،
+// فمفيش أي جلسة حقيقية (موسيقى/أذان/دخلة) بتتلمس.
+function dropHuskQueue(guild) {
+  const q = queueOf(guild);
+  if (!q || !q.channel || isMusicActive(guild) || isMusicParked(guild)) return false;
+  try { q.delete(); } catch { /* ignore */ }
+  return true;
 }
 
 function musicOwns(guild) { return isMusicActive(guild) || isMusicParked(guild); }
@@ -86,8 +111,11 @@ function stopSession(guildId) {
 
 // بيستنى اتصال بعينه يبقى Ready: بيستسلم بدري لو الاتصال اتدمّر، أو لو فضل
 // Disconnected أكتر من ثانيتين (دي حالة فشل اكتشاف الـIP المشهورة: الاتصال مش
-// هيجهز من نفسه، والاستسلام بدري بيدّي محاولة الإعادة فرصة أسرع)
-async function waitReady(conn, timeoutMs) {
+// هيجهز من نفسه، والاستسلام بدري بيدّي محاولة الإعادة فرصة أسرع). ولو stuckMs
+// متظبطة (مسار الدخلة) بيستسلم بدري كمان لو الاتصال علّق في المصافحة
+// (Connecting/Signalling) من غير ما يوصل Ready — على شبكات معيّنة المصافحة
+// العالقة عمرها ما بتكمل، واتصال جديد نضيف أسرع من استناها لآخر المهلة.
+async function waitReady(conn, timeoutMs, stuckMs) {
   const v = voip();
   const t0 = Date.now();
   let discAt = null;
@@ -99,6 +127,9 @@ async function waitReady(conn, timeoutMs) {
       discAt = discAt || Date.now();
       if (Date.now() - discAt > 2000) throw new Error('الاتصال انقطع أثناء الدخول (اكتشاف IP فشل غالبًا)');
     } else discAt = null;
+    if (stuckMs && (st === v.VoiceConnectionStatus.Connecting || st === v.VoiceConnectionStatus.Signalling) && Date.now() - t0 >= stuckMs) {
+      throw new Error('الاتصال علّق في المصافحة (Connecting/Signalling) من غير ما يجهز');
+    }
     if (Date.now() - t0 >= timeoutMs) throw new Error('مهلة دخول الروم الصوتية خلصت والاتصال لسه مش جاهز');
     await wait(100);
   }
@@ -111,6 +142,7 @@ async function waitReady(conn, timeoutMs) {
 // بيرجع الاتصال الجاهز أو بيرمي خطأ آخر محاولة.
 async function ensureJoin(guild, channel, opts = {}) {
   const timeoutMs = opts.timeoutMs || 10000;
+  const stuckMs = opts.stuckMs || 0;
   let lastErr = null;
   for (let attempt = 1; attempt <= 2; attempt++) {
     let conn = getConn(guild);
@@ -122,7 +154,7 @@ async function ensureJoin(guild, channel, opts = {}) {
       conn = voip().joinVoiceChannel({ channelId: channel.id, guildId: guild.id, adapterCreator: guild.voiceAdapterCreator, selfDeaf: true, group: group(guild) });
     }
     try {
-      await waitReady(conn, timeoutMs);
+      await waitReady(conn, timeoutMs, stuckMs);
       return conn;
     } catch (e) {
       lastErr = e;
@@ -149,6 +181,10 @@ async function waitConnReady(guild, channelId, timeoutMs = 6000) {
   for (;;) {
     const conn = getConn(guild);
     if (conn && conn.state.status === v.VoiceConnectionStatus.Ready && String(conn.joinConfig.channelId) === String(channelId)) return conn;
+    // الصوت بيتدفق فعليًا من مشغّل الاتصال (Playing/Buffering) في الروم المطلوبة
+    // حتى لو حالة الاتصال لسه مبلغتش Ready عند البولينج: ده نجاح فعلي مش فشل —
+    // رفضه كان بيعتبر تشغيل شغال «فشل دخول» فيمسح القائمة ويعيد من الصفر
+    if (conn && String(conn.joinConfig.channelId) === String(channelId) && connPlayback(conn) === 'playing') return conn;
     if (conn && conn.state.status === v.VoiceConnectionStatus.Disconnected) {
       discAt = discAt || Date.now();
       if (Date.now() - discAt > 2000) return null;
@@ -176,7 +212,9 @@ async function playViaPlayer(guild, channel, playFn) {
     let res = null;
     try { res = await playFn(); } catch (e) { lastErr = e; }
     if (res) {
-      const conn = await waitConnReady(guild, channel.id, 6000);
+      // أول محاولة بتاخد مهلة أطول (١٠ ثواني): على شبكة بطيئة المصافحة ممكن
+      // تتأخر، وقطعها بدري كان بيدمّر اتصال كان هيجهز وبيعتب التشغيل فشل
+      const conn = await waitConnReady(guild, channel.id, attempt === 1 ? 10000 : 6000);
       if (conn) return res;
       console.error(`[voice] التشغيل اتضاف بس الاتصال مجهزش في سيرفر ${guild.id} (محاولة ${attempt}/2)`);
     } else if (lastErr) {
@@ -200,6 +238,7 @@ async function playViaPlayer(guild, channel, playFn) {
 module.exports = {
   group, getConn, connChannelId, botChannelId,
   queueOf, isMusicActive, isMusicParked, musicOwns, connPlayback,
+  setStay247, stay247Of, dropHuskQueue,
   startSession, getSession, endSession, stopSession,
   ensureJoin, destroyConn, waitConnReady, playViaPlayer, JOIN_FAIL_MSG, wait,
 };
