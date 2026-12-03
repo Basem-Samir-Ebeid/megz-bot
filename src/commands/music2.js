@@ -3,10 +3,11 @@ const { useMainPlayer, useQueue } = require('discord-player');
 const db = require('../db');
 const cfg = require('../config');
 const { embed, ok, err, EPH } = require('../utils');
+const mg = require('../musicGuard');
 
 const category = '🎵 الموسيقى';
 const cmd = (n, d) => new B().setName(n).setDescription(d).setContexts(InteractionContextType.Guild);
-const q0 = (o) => o.setName('query').setDescription('اسم الأغنية أو الرابط').setRequired(true);
+const q0 = (o) => o.setName('query').setDescription('اسم الأغنية أو الرابط').setRequired(true).setAutocomplete(true);
 const deny = (i, m) => i.reply({ embeds: [err(m)], flags: EPH });
 
 function guard(i, needQueue = true) {
@@ -26,13 +27,18 @@ module.exports = [
   {
     category,
     data: cmd('playnext', 'إضافة مقطع ليتشغّل بعد الحالي').addStringOption(q0),
+    autocomplete: (i) => mg.autocomplete(i),
     async execute(i) {
       const g = guard(i); if (g) return deny(i, g);
       await i.deferReply();
       const r = await useMainPlayer().search(i.options.getString('query'), { requestedBy: i.user }).catch(() => null);
       const t = r?.tracks?.[0];
       if (!t) return i.editReply({ embeds: [err('مالقيتش نتيجة.')] });
-      useQueue(i.guild.id).insertTrack(t, 0);
+      const mc = await mg.musicCfg(i.guild.id);
+      if (mg.tooLong(t, mc)) return i.editReply({ embeds: [err(`المقطع ده أطول من حد ${mg.limits(mc).maxMinutes} دقيقة المسموح في السيرفر.`)] });
+      const q = useQueue(i.guild.id);
+      if (mg.freeSlots(mc, q) < 1) return i.editReply({ embeds: [err(`القائمة مليانة (آخرها ${mg.limits(mc).maxQueue} مقطع).`)] });
+      q.insertTrack(t, 0);
       return i.editReply({ embeds: [ok(`➡️ هيتشغّل بعد الحالي: **${t.title}**`)] });
     },
   },
@@ -61,6 +67,8 @@ module.exports = [
     data: cmd('skipto', 'الانتقال لمقطع معين في القائمة').addIntegerOption((o) => o.setName('position').setDescription('رقمه في القائمة').setMinValue(1).setRequired(true)),
     async execute(i) {
       const g = guard(i); if (g) return deny(i, g);
+      const de = mg.djError(i.member, await mg.musicCfg(i.guild.id), 'control');
+      if (de) return deny(i, de);
       const q = useQueue(i.guild.id), pos = i.options.getInteger('position') - 1;
       if (pos >= q.tracks.size) return deny(i, 'الرقم ده برا القائمة.');
       q.node.skipTo(pos);
@@ -81,6 +89,8 @@ module.exports = [
     data: cmd('remove', 'إزالة مقطع من القائمة').addIntegerOption((o) => o.setName('position').setDescription('رقمه').setMinValue(1).setRequired(true)),
     async execute(i) {
       const g = guard(i); if (g) return deny(i, g);
+      const de = mg.djError(i.member, await mg.musicCfg(i.guild.id), 'control');
+      if (de) return deny(i, de);
       const q = useQueue(i.guild.id), pos = i.options.getInteger('position') - 1;
       const t = q.tracks.toArray()[pos];
       if (!t) return deny(i, 'الرقم ده برا القائمة.');
@@ -102,6 +112,7 @@ module.exports = [
   {
     category,
     data: cmd('search', 'البحث عن مقطع واختياره').addStringOption(q0),
+    autocomplete: (i) => mg.autocomplete(i),
     async execute(i) {
       const g = guard(i, false); if (g) return deny(i, g);
       await i.deferReply({ flags: EPH });
@@ -234,15 +245,28 @@ module.exports = [
         const r = { embeds: [ok(`➕ اتضافت **${t.title}** لـ ${pl.name}`)] };
         return i.deferred ? i.editReply(r) : i.reply({ ...r, flags: EPH });
       }
-      // play
+      // play — بنحمّل أول 50 مقطع بحد أقصى، مع تطبيق حدود الحماية (المدة + سعة قائمة الانتظار)
       const g = guard(i, false); if (g) return deny(i, g);
       if (!pl.tracks.length) return deny(i, 'القائمة فاضية.');
+      const mc = await mg.musicCfg(gid);
+      let droppedLong = 0;
+      const batch = pl.tracks.slice(0, 50).filter((t) => {
+        if (mg.tooLong({ duration: t.duration }, mc)) { droppedLong++; return false; }
+        return true;
+      });
+      const take = batch.slice(0, mg.freeSlots(mc, useQueue(gid)));
+      const lim = { droppedLong, droppedCap: batch.length - take.length };
+      if (!take.length) {
+        return deny(i, droppedLong
+          ? `كل مقاطع القائمة أطول من حد ${mg.limits(mc).maxMinutes} دقيقة المسموح في السيرفر.`
+          : `قائمة الانتظار مليانة (آخرها ${mg.limits(mc).maxQueue} مقطع).`);
+      }
       await i.deferReply();
       try {
         const player = useMainPlayer();
-        const res = await player.play(i.member.voice.channel, pl.tracks[0].url, { requestedBy: i.user, nodeOptions: await nodeOpts(i) });
-        for (const t of pl.tracks.slice(1, 50)) { const r = await player.search(t.url, { requestedBy: i.user }).catch(() => null); if (r?.tracks?.[0]) res.queue.addTrack(r.tracks[0]); }
-        return i.editReply({ embeds: [ok(`▶️ تشغيل قائمة **${pl.name}** (${pl.tracks.length} مقطع)`)] });
+        const res = await player.play(i.member.voice.channel, take[0].url, { requestedBy: i.user, nodeOptions: await nodeOpts(i) });
+        for (const t of take.slice(1)) { const r = await player.search(t.url, { requestedBy: i.user }).catch(() => null); if (r?.tracks?.[0]) res.queue.addTrack(r.tracks[0]); }
+        return i.editReply({ embeds: [ok(`▶️ تشغيل قائمة **${pl.name}** (${take.length} مقطع)${mg.trimNote(lim, mc)}`)] });
       } catch { return i.editReply({ embeds: [err('معرفتش أشغّل القائمة.')] }); }
     },
   },

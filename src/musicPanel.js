@@ -3,6 +3,7 @@ const { ActionRowBuilder, ButtonBuilder, ButtonStyle } = require('discord.js');
 const db = require('./db');
 const cfg = require('./config');
 const { embed, ok, err, EPH } = require('./utils');
+const mg = require('./musicGuard');
 
 const B = (id, label, style = ButtonStyle.Secondary) => new ButtonBuilder().setCustomId(`mp:${id}`).setLabel(label).setStyle(style);
 const rows = () => [
@@ -24,6 +25,11 @@ async function onButton(i) {
   if (!vc || vc.id !== i.guild.members.me.voice.channelId) return i.reply({ embeds: [err('لازم تكون معايا في نفس الروم الصوتي.')], flags: EPH });
   const mc = await cfg.get(i.guild.id, 'music');
   const action = i.customId.split(':')[1];
+  // زرار التخطي في اللوحة بيخضع لنفس قاعدة DJ بتاعة أمر /skip
+  if (action === 'skip') {
+    const de = mg.djError(i.member, mc, 'skip', q.currentTrack?.requestedBy?.id);
+    if (de) return i.reply({ embeds: [err(de)], flags: EPH });
+  }
   const step = (Number(mc.seek_step) || 10) * 1000;
   switch (action) {
     case 'toggle': q.node.isPaused() ? q.node.resume() : q.node.pause(); return i.reply({ embeds: [ok(q.node.isPaused() ? '⏸️ إيقاف مؤقت' : '▶️ كملنا')], flags: EPH });

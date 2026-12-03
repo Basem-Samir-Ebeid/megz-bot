@@ -1,6 +1,7 @@
 const { SlashCommandBuilder: B, InteractionContextType } = require('discord.js');
 const { useMainPlayer, useQueue, QueueRepeatMode } = require('discord-player');
 const { embed, ok, err, EPH } = require('../utils');
+const mg = require('../musicGuard');
 
 const category = '🎵 الموسيقى';
 const cmd = (n, d) => new B().setName(n).setDescription(d).setContexts(InteractionContextType.Guild);
@@ -19,7 +20,8 @@ module.exports = [
   {
     category, cooldown: 3,
     data: cmd('play', 'تشغيل أغنية (اسم أو رابط YouTube / SoundCloud / Spotify)')
-      .addStringOption((o) => o.setName('query').setDescription('اسم الأغنية أو الرابط').setRequired(true)),
+      .addStringOption((o) => o.setName('query').setDescription('اسم الأغنية أو الرابط').setRequired(true).setAutocomplete(true)),
+    autocomplete: (i) => mg.autocomplete(i),
     async execute(i) {
       const g = guard(i, false);
       if (g) return deny(i, g);
@@ -29,7 +31,21 @@ module.exports = [
       await i.deferReply();
       const mc = await require('../config').get(i.guild.id, 'music');
       try {
-        const res = await useMainPlayer().play(vc, i.options.getString('query'), {
+        const player = useMainPlayer();
+        // بندوّر الأول عشان نطبّق حدود الحماية (مدة المقطع + سعة القائمة) قبل ما أي حاجة تتحط في القائمة
+        const result = await player.search(i.options.getString('query'), { requestedBy: i.user });
+        if (!result?.tracks?.length) return i.editReply({ embeds: [err('معرفتش ألاقي الطلب ده. جرّب اسم تاني أو رابط مختلف.')] });
+        const isPl = !!result.playlist;
+        const lim = mg.applyLimits(mc, useQueue(i.guild.id), result.tracks, isPl);
+        if (!lim.tracks.length) {
+          return i.editReply({
+            embeds: [err(lim.droppedLong
+              ? `المقطع ده أطول من حد ${mg.limits(mc).maxMinutes} دقيقة المسموح في السيرفر.`
+              : `القائمة مليانة (آخرها ${mg.limits(mc).maxQueue} مقطع).`)],
+          });
+        }
+        if (isPl) result.setTracks(lim.tracks);
+        const res = await player.play(vc, isPl ? result : lim.tracks[0], {
           requestedBy: i.user,
           nodeOptions: {
             metadata: { channel: i.channel },
@@ -40,8 +56,8 @@ module.exports = [
           },
         });
         const pl = res.searchResult?.playlist;
-        const text = pl ? `📃 أُضيفت قائمة **${pl.title}** (${pl.tracks.length} مقطع)` : `🎶 أُضيف: **${res.track.title}**\n${res.track.author} · ${res.track.duration}`;
-        return i.editReply({ embeds: [embed(text)] });
+        const text = pl ? `📃 أُضيفت قائمة **${pl.title}** (${lim.tracks.length} مقطع)` : `🎶 أُضيف: **${res.track.title}**\n${res.track.author} · ${res.track.duration}`;
+        return i.editReply({ embeds: [embed(text + mg.trimNote(lim, mc))] });
       } catch (e) {
         console.error('[play]', e.message);
         return i.editReply({ embeds: [err('معرفتش أشغّل الطلب ده. جرّب اسم تاني أو رابط مختلف.')] });
@@ -72,6 +88,8 @@ module.exports = [
     async execute(i) {
       const g = guard(i); if (g) return deny(i, g);
       const q = useQueue(i.guild.id);
+      const de = mg.djError(i.member, await mg.musicCfg(i.guild.id), 'skip', q.currentTrack?.requestedBy?.id);
+      if (de) return deny(i, de);
       const t = q.currentTrack;
       q.node.skip();
       return i.reply({ embeds: [ok(`⏭️ تم تخطي **${t?.title || 'المقطع'}**`)] });
@@ -82,6 +100,8 @@ module.exports = [
     data: cmd('stop', 'إيقاف الموسيقى ومسح القائمة'),
     async execute(i) {
       const g = guard(i); if (g) return deny(i, g);
+      const de = mg.djError(i.member, await mg.musicCfg(i.guild.id), 'control');
+      if (de) return deny(i, de);
       useQueue(i.guild.id).delete();
       return i.reply({ embeds: [ok('⏹️ تم الإيقاف وخروج من الروم')] });
     },
@@ -126,13 +146,13 @@ module.exports = [
     category,
     data: cmd('loop', 'تكرار')
       .addStringOption((o) => o.setName('mode').setDescription('النمط').setRequired(true)
-        .addChoices({ name: 'إيقاف', value: 'off' }, { name: 'الأغنية', value: 'track' }, { name: 'القائمة كلها', value: 'queue' })),
+        .addChoices({ name: 'إيقاف', value: 'off' }, { name: 'الأغنية', value: 'track' }, { name: 'القائمة كلها', value: 'queue' }, { name: 'تشغيل تلقائي (أغاني مشابهة)', value: 'autoplay' })),
     async execute(i) {
       const g = guard(i); if (g) return deny(i, g);
       const mode = i.options.getString('mode');
-      const map = { off: QueueRepeatMode.OFF, track: QueueRepeatMode.TRACK, queue: QueueRepeatMode.QUEUE };
+      const map = { off: QueueRepeatMode.OFF, track: QueueRepeatMode.TRACK, queue: QueueRepeatMode.QUEUE, autoplay: QueueRepeatMode.AUTOPLAY };
       useQueue(i.guild.id).setRepeatMode(map[mode]);
-      return i.reply({ embeds: [ok(`🔁 التكرار: ${{ off: 'مقفول', track: 'الأغنية', queue: 'القائمة' }[mode]}`)] });
+      return i.reply({ embeds: [ok(`🔁 التكرار: ${{ off: 'مقفول', track: 'الأغنية', queue: 'القائمة', autoplay: 'تشغيل تلقائي — هكمّل بأغاني مشابهة لما القائمة تخلص' }[mode]}`)] });
     },
   },
   {

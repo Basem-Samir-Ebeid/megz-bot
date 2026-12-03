@@ -8,7 +8,7 @@ const DEFAULTS = {
   occasions: { enabled: false, channel: null, hour: 8, seasonal_mode: false, seasonal_welcome_text: '', seasonal_quiz: false },
   levels: { card_bg: '', card_color: '#7c5cff', xp_min: 15, xp_max: 25, announce: true, announce_channel: null, levelup_channel: null, levelup_msg: null, voice_levelup_msg: null, reward_msg: null, voice_xp: 10, ignore_channels: [], ignore_roles: [], multipliers: [], rewards: [], voice_rewards: [] },
   economy: { daily_min: 200, daily_max: 300, work_min: 50, work_max: 150 },
-  music: { default_volume: 50, vol_step: 10, seek_step: 10, auto_panel: true, stay247: false },
+  music: { default_volume: 50, vol_step: 10, seek_step: 10, auto_panel: true, stay247: false, dj_mode: false, dj_role_id: null, max_queue: 200, max_track_minutes: 60 },
   fun: { win_bg: '', show_username: true, points_per_win: 1, tweet_name: '', event_minutes: 30 },
   adhkar: { channel: null, interval_minutes: 30, mention_role: null, color: '#17b7ad', webhook_name: '', webhook_avatar: '' },
   duas: { channel: null, interval_minutes: 30, mention_role: null, color: '#17b7ad', webhook_name: '', webhook_avatar: '' },

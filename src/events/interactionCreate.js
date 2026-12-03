@@ -58,6 +58,10 @@ module.exports = {
         cooldowns.set(key, now + (cmd.cooldown ?? 2) * 1000);
         setTimeout(() => cooldowns.delete(key), 10000).unref();
         await cmd.execute(i);
+      } else if (i.isAutocomplete()) {
+        // اقتراحات أثناء الكتابة (حاليًا أوامر الموسيقى): بتعدّي من غير فحوصات الاشتراك/الصيانة، وأي خطأ فيها بيعدّي بصمت
+        const cmd = i.client.commands.get(i.commandName);
+        if (cmd?.autocomplete) { try { await cmd.autocomplete(i); } catch { /* ignore */ } }
       } else if (i.isButton() || i.isStringSelectMenu() || i.isUserSelectMenu()) {
         const handler = buttons[i.customId.split(':')[0]];
         if (handler) await handler(i);

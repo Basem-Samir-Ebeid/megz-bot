@@ -156,11 +156,23 @@ Object.assign(buttons, {
   tc: tvc.onButton,
   mp: require('./musicPanel').onButton,
   async mps(i) {
-    const { useMainPlayer } = require('discord-player');
+    const { useMainPlayer, useQueue } = require('discord-player');
+    const mg = require('./musicGuard');
     const vc = i.member.voice.channel;
     if (!vc) return i.reply({ embeds: [err('ادخل روم صوتي الأول.')], flags: EPH });
     await i.deferUpdate();
-    try { await useMainPlayer().play(vc, i.values[0], { requestedBy: i.user, nodeOptions: { metadata: { channel: i.channel }, selfDeaf: true } }); i.editReply({ content: '▶️ اتضاف للتشغيل', components: [] }); } catch { i.editReply({ content: '❌ معرفتش أشغّله', components: [] }); }
+    try {
+      const player = useMainPlayer();
+      const mc = await mg.musicCfg(i.guild.id);
+      // اختيار نتيجة من /search بيخضع لحدود الحماية زي /play بالظبط
+      const r = await player.search(i.values[0], { requestedBy: i.user }).catch(() => null);
+      const t = r?.tracks?.[0];
+      if (!t) { i.editReply({ content: '❌ معرفتش أجيب المقطع ده', components: [] }); return; }
+      if (mg.tooLong(t, mc)) { i.editReply({ content: `❌ المقطع ده أطول من حد ${mg.limits(mc).maxMinutes} دقيقة المسموح في السيرفر`, components: [] }); return; }
+      if (mg.freeSlots(mc, useQueue(i.guild.id)) < 1) { i.editReply({ content: `❌ القائمة مليانة (آخرها ${mg.limits(mc).maxQueue} مقطع)`, components: [] }); return; }
+      await player.play(vc, t, { requestedBy: i.user, nodeOptions: { metadata: { channel: i.channel }, selfDeaf: true } });
+      i.editReply({ content: '▶️ اتضاف للتشغيل', components: [] });
+    } catch { i.editReply({ content: '❌ معرفتش أشغّله', components: [] }); }
   },
   async tcu(i) {
     const action = i.customId.split(':')[1];
