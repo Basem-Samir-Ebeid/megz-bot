@@ -183,9 +183,13 @@ Object.assign(buttons, {
       if (!t) { i.editReply({ content: '❌ معرفتش أجيب المقطع ده', components: [] }); return; }
       if (mg.tooLong(t, mc)) { i.editReply({ content: `❌ المقطع ده أطول من حد ${mg.limits(mc).maxMinutes} دقيقة المسموح في السيرفر`, components: [] }); return; }
       if (mg.freeSlots(mc, useQueue(i.guild.id)) < 1) { i.editReply({ content: `❌ القائمة مليانة (آخرها ${mg.limits(mc).maxQueue} مقطع)`, components: [] }); return; }
-      await player.play(vc, t, { requestedBy: i.user, nodeOptions: { metadata: { channel: i.channel }, selfDeaf: true } });
+      const vs = require('./voiceState');
+      await vs.playViaPlayer(i.guild, vc, () => player.play(vc, t, { requestedBy: i.user, nodeOptions: { metadata: { channel: i.channel }, selfDeaf: true } }));
       i.editReply({ content: '▶️ اتضاف للتشغيل', components: [] });
-    } catch (e) { console.error('[search]', e?.message || e); i.editReply({ content: '❌ معرفتش أشغّله', components: [] }); }
+    } catch (e) {
+      console.error('[search]', e?.message || e);
+      i.editReply({ content: e.code === 'VOICE_JOIN_FAILED' ? '❌ مقدرتش أدخل الروم الصوتية — جرّب تاني' : '❌ معرفتش أشغّله', components: [] });
+    }
   },
   async tcu(i) {
     const action = i.customId.split(':')[1];

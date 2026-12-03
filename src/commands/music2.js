@@ -4,6 +4,7 @@ const db = require('../db');
 const cfg = require('../config');
 const { embed, ok, err, EPH } = require('../utils');
 const mg = require('../musicGuard');
+const vs = require('../voiceState');
 
 const category = '🎵 الموسيقى';
 const cmd = (n, d) => new B().setName(n).setDescription(d).setContexts(InteractionContextType.Guild);
@@ -14,7 +15,12 @@ function guard(i, needQueue = true) {
   const vc = i.member.voice.channel;
   if (!vc) return 'لازم تدخل روم صوتي الأول 🎧';
   const mine = i.guild.members.me.voice.channelId;
-  if (mine && mine !== vc.id) return 'لازم تكون معايا في نفس الروم الصوتي.';
+  if (mine && mine !== vc.id) {
+    // نفس استثناء الدخلة اللي في music.js: وجود البوت في روم تانية عشان مقطع
+    // دخلة بس مش بيمنع الاستيلاء، وجلسات الموسيقى القائمة محميّة
+    const s = vs.getSession(i.guild.id);
+    if (!(s && s.owner === 'entrance' && !vs.musicOwns(i.guild))) return 'لازم تكون معايا في نفس الروم الصوتي.';
+  }
   if (needQueue && !useQueue(i.guild.id)) return 'مفيش حاجة شغالة دلوقتي.';
   return null;
 }
@@ -56,7 +62,12 @@ module.exports = [
       const g = guard(i, false); if (g) return deny(i, g);
       const vc = i.member.voice.channel;
       const queue = useMainPlayer().nodes.create(i.guild, { metadata: { channel: i.channel }, ...(await nodeOpts(i)) });
-      if (!queue.connection) await queue.connect(vc);
+      // دخول موثوق من طبقة الصوت الموحّدة (انتظار Ready + إعادة محاولة)، وبعدين
+      // ربط القائمة بنفس الاتصال — وبنتأكد في الآخر إن البوت دخل فعليًا قبل الرد
+      await vs.ensureJoin(i.guild, vc).catch(() => null);
+      if (!queue.connection) await queue.connect(vc).catch(() => {});
+      const ready = await vs.waitConnReady(i.guild, vc.id, 5000);
+      if (!ready) { try { queue.delete(); } catch { /* ignore */ } return deny(i, vs.JOIN_FAIL_MSG); }
       return i.reply({ embeds: [ok(`🎧 انضممت إلى ${vc}`)] });
     },
   },
@@ -278,10 +289,14 @@ module.exports = [
       await i.deferReply();
       try {
         const player = useMainPlayer();
-        const res = await player.play(i.member.voice.channel, take[0].url, { requestedBy: i.user, nodeOptions: await nodeOpts(i) });
+        const vc = i.member.voice.channel;
+        const res = await vs.playViaPlayer(i.guild, vc, async () => player.play(vc, take[0].url, { requestedBy: i.user, nodeOptions: await nodeOpts(i) }));
         for (const t of take.slice(1)) { const r = await player.search(t.url, { requestedBy: i.user }).catch(() => null); if (r?.tracks?.[0]) res.queue.addTrack(r.tracks[0]); }
         return i.editReply({ embeds: [ok(`▶️ تشغيل قائمة **${pl.name}** (${take.length} مقطع)${mg.trimNote(lim, mc)}`)] });
-      } catch { return i.editReply({ embeds: [err('معرفتش أشغّل القائمة.')] }); }
+      } catch (e) {
+        if (e.code === 'VOICE_JOIN_FAILED') return i.editReply({ embeds: [err(vs.JOIN_FAIL_MSG)] });
+        return i.editReply({ embeds: [err('معرفتش أشغّل القائمة.')] });
+      }
     },
   },
 ];

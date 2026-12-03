@@ -2,6 +2,7 @@ const { useMainPlayer, useQueue, QueueRepeatMode, Track } = require('discord-pla
 const db = require('./db');
 const cfg = require('./config');
 const mg = require('./musicGuard');
+const vs = require('./voiceState');
 
 // تحكم الموسيقى من الداشبورد: handlers على جسر bot_commands + نشر حالة التشغيل في music_state.
 // وكمان حفظ قوائم الانتظار في music_queues عشان ترجع بعد إعادة تشغيل البوت (تفاصيل الاسترجاع تحت).
@@ -125,7 +126,9 @@ async function restoreGuild(guild, state, mc) {
   if (!lim.tracks.length) return false;
   const [first, ...rest] = lim.tracks;
   const textCh = state.text ? guild.channels.cache.get(state.text) : null;
-  const res = await player.play(vc, first, {
+  // الاسترجاع بيعدّي على طبقة الصوت الموحّدة: لو الاتصال مجهزش فالمحاولة بتفشل
+  // والقائمة بتفضل محفوظة للدمج بدل ما ترجع في اتصال ميت وتضيع
+  const res = await vs.playViaPlayer(guild, vc, () => player.play(vc, first, {
     nodeOptions: {
       metadata: { channel: textCh || null },
       volume: Number(state.volume) || Number(mc.default_volume) || 50,
@@ -133,7 +136,7 @@ async function restoreGuild(guild, state, mc) {
       leaveOnEmpty: !mc.stay247, leaveOnEmptyCooldown: 60000,
       leaveOnEnd: !mc.stay247, leaveOnEndCooldown: 60000,
     },
-  });
+  }));
   const q = res.queue;
   for (const t of rest) q.addTrack(t);
   if (Number.isInteger(state.repeat)) { try { q.setRepeatMode(state.repeat); } catch { /* ignore */ } }
@@ -274,7 +277,7 @@ function init(client, register) {
     const lim = mg.applyLimits(mc, useQueue(guild.id), result.tracks, isPl);
     if (!lim.tracks.length) throw new Error(lim.droppedLong ? `المقطع أطول من حد ${mg.limits(mc).maxMinutes} دقيقة المسموح في السيرفر` : 'القائمة مليانة (وصلت للحد الأقصى)');
     if (isPl) result.setTracks(lim.tracks);
-    const res = await player.play(vc, isPl ? result : lim.tracks[0], {
+    const res = await vs.playViaPlayer(guild, vc, () => player.play(vc, isPl ? result : lim.tracks[0], {
       nodeOptions: {
         metadata: { channel: null },
         volume: Number(mc.default_volume) || 50,
@@ -282,7 +285,7 @@ function init(client, register) {
         leaveOnEmpty: !mc.stay247, leaveOnEmptyCooldown: 60000,
         leaveOnEnd: !mc.stay247, leaveOnEndCooldown: 60000,
       },
-    });
+    }));
     await publish(c, guild).catch(() => {});
     const pl = res.searchResult?.playlist;
     const note = mg.trimNote(lim, mc).replace(/^\n/, ' ');

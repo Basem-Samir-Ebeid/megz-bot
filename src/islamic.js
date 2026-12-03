@@ -141,43 +141,60 @@ async function dayTimings(s, dateKey) {
   return v;
 }
 
-// الأذان الافتراضي: بحث في نظام الموسيقى
+// الأذان الافتراضي: بحث في نظام الموسيقى (باتصال متحقَّق منه زي أي تشغيل موسيقى)
 async function playSearch(vc, s) {
   const { useMainPlayer } = require('discord-player');
-  await useMainPlayer().play(vc, s.adhan_query || 'أذان مكة المكرمة', { nodeOptions: { leaveOnEnd: true, leaveOnEndCooldown: 5000, selfDeaf: true, volume: 70 } });
+  const vs = require('./voiceState');
+  await vs.playViaPlayer(vc.guild, vc, () => useMainPlayer().play(vc, s.adhan_query || 'أذان مكة المكرمة', { nodeOptions: { leaveOnEnd: true, leaveOnEndCooldown: 5000, selfDeaf: true, volume: 70 } }));
 }
 
-// أذان مخصوص مرفوع من الداشبورد (جدول adhan_audio): تشغيل مباشر من قاعدة البيانات من غير بحث. لو البوت مشغول بنرجع للافتراضي
+// أذان مخصوص مرفوع من الداشبورد (جدول adhan_audio): تشغيل مباشر من قاعدة البيانات من غير بحث.
+// بيعدّي على طبقة الصوت الموحّدة (voiceState): نفس مجموعة اتصالات الموسيقى، وجلسة
+// مسجّلة باسم الأذان فالدخلة مبتلمسوش أبدًا. لو الموسيقى صاحبة الجلسة أو في صوت
+// مباشر شغال من مصدر تاني بنرجع للأذان الافتراضي، ومقطع دخلة شغال بيتنازل للأذان.
 async function playCustom(g, vc, data, seconds) {
   const v = require('discord-voip');
-  let conn = v.getVoiceConnection(g.id);
-  let own = false;
-  if (conn) {
-    const sub = conn.state && conn.state.subscription;
-    const busy = sub && sub.player && sub.player.state.status === v.AudioPlayerStatus.Playing;
-    const sameChan = String(conn.joinConfig && conn.joinConfig.channelId) === String(vc.id);
-    if (busy || !sameChan) {
-      console.log('[adhan:custom] voice busy or in another channel, using default search instead');
-      return playSearch(vc, {});
-    }
-  } else {
-    conn = v.joinVoiceChannel({ channelId: vc.id, guildId: g.id, adapterCreator: g.voiceAdapterCreator, selfDeaf: true });
-    own = true;
+  const vs = require('./voiceState');
+  if (vs.musicOwns(g)) {
+    console.log('[adhan:custom] music session owns voice, using default search instead');
+    return playSearch(vc, {});
   }
+  const sess = vs.getSession(g.id);
+  if (sess && sess.owner === 'adhan') { console.log('[adhan:custom] adhan already playing, skipping custom'); return; }
+  const conn0 = vs.getConn(g);
+  if (conn0 && !sess && vs.connPlayback(conn0) === 'playing') {
+    console.log('[adhan:custom] voice busy, using default search instead');
+    return playSearch(vc, {});
+  }
+  // مقطع دخلة شغال: الأذان أولى — بنوقّفه وبنحتفظ بالاتصال نفسه للأذان
+  if (sess && sess.owner === 'entrance') { sess.keepConn = true; vs.stopSession(g.id); }
+  let conn;
+  try {
+    conn = await vs.ensureJoin(g, vc);
+  } catch (e) {
+    console.error('[adhan:custom] مقدرتش أدخل الروم:', e.message);
+    return playSearch(vc, {});
+  }
+  const session = { owner: 'adhan', conn, player: null, stopped: false, keepConn: false };
+  vs.startSession(g.id, session);
   const maxMs = Math.min(360, Math.max(10, Number(seconds) || 240)) * 1000 + 15000;
   console.log(`[adhan:custom] playing uploaded adhan (${data.length} bytes, ${seconds || '?'}s) in ${vc.name || vc.id}`);
   try {
-    await v.entersState(conn, v.VoiceConnectionStatus.Ready, 10000);
     const player = v.createAudioPlayer();
+    session.player = player;
     conn.subscribe(player);
     player.play(v.createAudioResource(Readable.from([data])));
     await Promise.race([
       v.entersState(player, v.AudioPlayerStatus.Playing, 8000).then(() => v.entersState(player, v.AudioPlayerStatus.Idle, maxMs)),
       new Promise((r) => setTimeout(r, maxMs + 10000)),
     ]);
-    player.stop(true);
+    try { player.stop(true); } catch { /* ignore */ }
   } finally {
-    if (own) { try { conn.destroy(); } catch { /* ignore */ } }
+    vs.endSession(g.id, session);
+    // بنخرج بس لو الاتصال لسه بتاعنا ومفيش جلسة موسيقى أخدته في النص
+    if (!session.keepConn && vs.getConn(g) === conn && !vs.musicOwns(g)) {
+      try { conn.destroy(); } catch { /* ignore */ }
+    }
   }
 }
 
@@ -231,3 +248,4 @@ async function prayerJob(client) {
 }
 
 module.exports = { periodic, prayerJob };
+module.exports._t = { playCustom, playSearch };

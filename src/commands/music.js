@@ -2,6 +2,7 @@ const { SlashCommandBuilder: B, InteractionContextType } = require('discord.js')
 const { useMainPlayer, useQueue, QueueRepeatMode } = require('discord-player');
 const { embed, ok, err, EPH } = require('../utils');
 const mg = require('../musicGuard');
+const vs = require('../voiceState');
 
 const category = '🎵 الموسيقى';
 const cmd = (n, d) => new B().setName(n).setDescription(d).setContexts(InteractionContextType.Guild);
@@ -10,7 +11,13 @@ function guard(i, needQueue = true) {
   const vc = i.member.voice.channel;
   if (!vc) return 'لازم تدخل روم صوتي الأول 🎧';
   const mine = i.guild.members.me.voice.channelId;
-  if (mine && mine !== vc.id) return 'لازم تكون معايا في نفس الروم الصوتي.';
+  if (mine && mine !== vc.id) {
+    // استثناء وحيد: لو وجود البوت في الروم التانية مجرد مقطع دخلة شغال، فالموسيقى
+    // بتستولي على الجلسة (المقطع بيقف والاتصال بيتنقل) — لكن أي جلسة موسيقى
+    // قائمة (قائمة/قاعدة) بتفضل محميّة من الخطف من روم تانية
+    const s = vs.getSession(i.guild.id);
+    if (!(s && s.owner === 'entrance' && !vs.musicOwns(i.guild))) return 'لازم تكون معايا في نفس الروم الصوتي.';
+  }
   if (needQueue && !useQueue(i.guild.id)) return 'مفيش حاجة شغالة دلوقتي.';
   return null;
 }
@@ -53,7 +60,10 @@ module.exports = [
           });
         }
         if (isPl) result.setTracks(lim.tracks);
-        const res = await player.play(vc, isPl ? result : lim.tracks[0], {
+        // التشغيل بيعدّي على طبقة الصوت الموحّدة: بتتحقق إن البوت دخل الروم فعليًا
+        // (المشغّل بيعتبر الإضافة نجاح حتى لو الاتصال ميت) وبتعيد المحاولة مرة قبل
+        // ما تستسلم — والفشل النهائي بيوصّل للمستخدم رسالة صادقة بدل قائمة وهمية
+        const res = await vs.playViaPlayer(i.guild, vc, () => player.play(vc, isPl ? result : lim.tracks[0], {
           requestedBy: i.user,
           nodeOptions: {
             metadata: { channel: i.channel },
@@ -62,11 +72,12 @@ module.exports = [
             leaveOnEmpty: !mc.stay247, leaveOnEmptyCooldown: 60000,
             leaveOnEnd: !mc.stay247, leaveOnEndCooldown: 60000,
           },
-        });
+        }));
         const pl = res.searchResult?.playlist;
         const text = pl ? `📃 أُضيفت قائمة **${pl.title}** (${lim.tracks.length} مقطع)` : `🎶 أُضيف: **${res.track.title}**\n${res.track.author} · ${res.track.duration}`;
         return i.editReply({ embeds: [embed(text + mg.trimNote(lim, mc))] });
       } catch (e) {
+        if (e.code === 'VOICE_JOIN_FAILED') return i.editReply({ embeds: [err(vs.JOIN_FAIL_MSG)] });
         console.error('[play]', e.message);
         return i.editReply({ embeds: [err('معرفتش أشغّل الطلب ده. جرّب اسم تاني أو رابط مختلف.')] });
       }
