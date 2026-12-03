@@ -20,11 +20,18 @@ register('send_message', async (client, cmd) => {
     const e = new EmbedBuilder().setColor(parseInt(String(p.embed.color || '6c63ff').replace('#', ''), 16) || 0x6c63ff);
     if (p.embed.title) e.setTitle(String(p.embed.title).slice(0, 256));
     if (p.embed.description) e.setDescription(String(p.embed.description).slice(0, 4000));
+    if (p.embed.footer) e.setFooter({ text: String(p.embed.footer).slice(0, 2048) });
     opts.embeds = [e];
   }
   if (!opts.content && !opts.embeds) throw new Error('الرسالة فاضية');
-  await ch.send(opts);
-  return `تم الإرسال في #${ch.name}`;
+  const sent = await ch.send(opts);
+  let out = `تم الإرسال في #${ch.name} · رسالة ${sent.id}`;
+  // التثبيت اختياري: فشله مبيفشلش النشر نفسه، بيتدوّن كملحوظة في النتيجة
+  if (p.pin) {
+    try { await sent.pin(); out += ' · اتثبتت 📌'; }
+    catch { out += ' · (التثبيت فشل — البوت محتاج صلاحية إدارة الرسائل في الروم دي)'; }
+  }
+  return out;
 });
 
 async function tick(client) {
