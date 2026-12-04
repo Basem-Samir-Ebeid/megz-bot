@@ -34,6 +34,15 @@ register('send_message', async (client, cmd) => {
   return out;
 });
 
+register('restart_bot', async (client, cmd) => {
+  // إعادة تشغيل من لوحة الأدمن: بنعلّم الأمر «تم» بنفسنا الأول (لأن العملية
+  // هتموت بعد الخروج)، وبعدين خروج نضيف — megz-service (الواتش دوج) بيرجّع
+  // البوت تلقائيًا خلال ~15 ثانية، وده هو مسار الريستارت المقصود.
+  await db.q("UPDATE bot_commands SET status='done', result='جارٍ إعادة التشغيل', done_at=NOW() WHERE id=$1", [cmd.id]).catch(() => {});
+  setTimeout(() => process.exit(0), 1500);
+  return 'جارٍ إعادة التشغيل — البوت هيرجع خلال ثواني';
+});
+
 async function tick(client) {
   const { rows } = await db.q(
     `UPDATE bot_commands SET status='running' WHERE id IN (

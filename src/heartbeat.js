@@ -5,9 +5,10 @@ const started = new Date();
 async function beat(client) {
   const gs = [...client.guilds.cache.values()];
   await db.q(
-    `INSERT INTO bot_status(id,last_heartbeat,guild_count,ping,started_at,tag) VALUES(1,NOW(),$1,$2,$3,$4)
-     ON CONFLICT (id) DO UPDATE SET last_heartbeat=NOW(), guild_count=$1, ping=$2, started_at=$3, tag=$4`,
-    [gs.length, Math.max(0, Math.round(client.ws.ping)), started, client.user.tag]);
+    `INSERT INTO bot_status(id,last_heartbeat,guild_count,ping,started_at,tag,uptime_s,mem_mb) VALUES(1,NOW(),$1,$2,$3,$4,$5,$6)
+     ON CONFLICT (id) DO UPDATE SET last_heartbeat=NOW(), guild_count=$1, ping=$2, started_at=$3, tag=$4, uptime_s=$5, mem_mb=$6`,
+    [gs.length, Math.max(0, Math.round(client.ws.ping)), started, client.user.tag,
+     Math.floor(process.uptime()), Math.round(process.memoryUsage().rss / 1048576)]);
   // كاش فاضي (بداية تشغيل/خلل مؤقت): بنمسح من غير تسجيل churn عشان منسجّلش خروج وهمي
   if (!gs.length) return db.q('DELETE FROM bot_guilds');
   await db.q(
@@ -27,7 +28,12 @@ async function beat(client) {
 function startHeartbeat(client) {
   db.q(`CREATE TABLE IF NOT EXISTS guild_churn (
     id SERIAL PRIMARY KEY, guild_id TEXT, name TEXT, member_count INTEGER, left_at TIMESTAMPTZ DEFAULT NOW())`).catch(() => {});
-  const run = () => beat(client).catch((e) => console.error('[heartbeat]', e.message));
+  // أعمدة مدة التشغيل والذاكرة لقسم «تشغيل البوت» في لوحة الأدمن — بتتضاف قبل أول نبضة
+  const ready = (async () => {
+    await db.q('ALTER TABLE bot_status ADD COLUMN IF NOT EXISTS uptime_s INTEGER').catch(() => {});
+    await db.q('ALTER TABLE bot_status ADD COLUMN IF NOT EXISTS mem_mb INTEGER').catch(() => {});
+  })();
+  const run = () => { ready.then(() => beat(client)).catch((e) => console.error('[heartbeat]', e.message)); };
   run();
   setInterval(run, 30000);
 }
