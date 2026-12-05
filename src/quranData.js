@@ -7,6 +7,15 @@ const RECITERS = {
   minshawi: { name: 'محمد صديق المنشاوي', server: 'https://cdn.mp3quran.net/audio/muhammad-minshawi/r1/' },
   maher: { name: 'ماهر المعيقلي', server: 'https://cdn.mp3quran.net/audio/maher-muaiqly/r1/' },
   ghamdi: { name: 'سعد الغامدي', server: 'https://cdn.mp3quran.net/audio/saad-ghamdi/r1/' },
+  faresabbad: { name: 'فارس عباد', server: 'https://cdn.mp3quran.net/audio/fares-abbad/r1/' },
+  qatami: { name: 'ناصر القطامي', server: 'https://cdn.mp3quran.net/audio/nasser-qatami/r1/' },
+  dosari: { name: 'ياسر الدوسري', server: 'https://cdn.mp3quran.net/audio/yasser-dosari/r1/' },
+  sudais: { name: 'عبد الرحمن السديس', server: 'https://cdn.mp3quran.net/audio/abdulrahman-sudais/r1/' },
+  shuraim: { name: 'سعود الشريم', server: 'https://cdn.mp3quran.net/audio/saud-shuraim/r1/' },
+  ajmi: { name: 'أحمد بن علي العجمي', server: 'https://cdn.mp3quran.net/audio/ahmad-ajmi/r1/' },
+  jalil: { name: 'خالد الجليل', server: 'https://cdn.mp3quran.net/audio/khalid-jalil/r1/' },
+  abkar: { name: 'إدريس أبكر', server: 'https://cdn.mp3quran.net/audio/idrees-abkar/r1/' },
+  sobhi: { name: 'إسلام صبحي', server: 'https://cdn.mp3quran.net/audio/islam-sobhi/r1/' },
 };
 
 const SURAHS = [
