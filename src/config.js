@@ -13,6 +13,7 @@ const DEFAULTS = {
   adhkar: { channel: null, interval_minutes: 30, mention_role: null, color: '#17b7ad', webhook_name: '', webhook_avatar: '' },
   duas: { channel: null, interval_minutes: 30, mention_role: null, color: '#17b7ad', webhook_name: '', webhook_avatar: '' },
   quran: { channel: null, interval_minutes: 30, mention_role: null, color: '#17b7ad', webhook_name: '', webhook_avatar: '' },
+  quranradio: { channel: null, reciter: 'alafasy', autoplay: true, loop: true, volume: 80 },
   learnverse: { channel: null, interval_minutes: 30, mention_role: null, color: '#17b7ad', webhook_name: '', webhook_avatar: '' },
   prayer: { schedules: [] },
   welcome: { dm_enabled: false, dm_message: '', dm_msg: null, welcome_msg: null, leave_msg: null, autorole_bots: null, image_enabled: false, image_bg: '', image_title: 'أهلاً بك في {serverName}', image_subtitle: 'أنت العضو رقم {memberCount}', image_text_color: '#ffffff', image_accent: '#7c5cff', image_avatar: true, image_shape: 'circle' },

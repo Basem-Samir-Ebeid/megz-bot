@@ -99,6 +99,7 @@ function startJobs(client) {
   safe('prune', pruneLogs, 24 * 3600000, 90000);
   safe('islamic', (c) => require('./islamic').periodic(c), 60000, 55000);
   safe('prayer', (c) => require('./islamic').prayerJob(c), 60000, 50000);
+  safe('quranradio', (c) => require('./quranRadio').tick(c), 30000, 25000);
   safe('stats', statsJob, 10 * 60000, 30000);
   safe('voiceonline', voiceOnlineJob, 10 * 60000, 40000);
   safe('voice', (c) => require('./levels').voiceTick(c), 60000, 45000);
