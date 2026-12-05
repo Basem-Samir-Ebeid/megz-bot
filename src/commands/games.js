@@ -1,6 +1,7 @@
 const { SlashCommandBuilder: B, PermissionFlagsBits: P, InteractionContextType, ActionRowBuilder, ButtonBuilder, ButtonStyle } = require('discord.js');
 const { createCanvas, loadImage } = require('@napi-rs/canvas');
 const db = require('../db');
+const deck = require('../gameDeck');
 const cfg = require('../config');
 const { embed, ok, err, EPH } = require('../utils');
 require('../welcomeImage'); // تسجيل الخط
@@ -11,10 +12,144 @@ const rnd = (a) => a[Math.floor(Math.random() * a.length)];
 const shuffle = (a) => { const x = [...a]; for (let i = x.length - 1; i > 0; i--) { const j = Math.floor(Math.random() * (i + 1)); [x[i], x[j]] = [x[j], x[i]]; } return x; };
 const norm = (s) => String(s).toLowerCase().trim().replace(/[أإآ]/g, 'ا').replace(/ة/g, 'ه').replace(/ى/g, 'ي').replace(/\s+/g, ' ');
 
-const SENTENCES = ['الصبر مفتاح الفرج', 'العلم نور والجهل ظلام', 'من جد وجد ومن زرع حصد', 'خير الكلام ما قل ودل', 'the quick brown fox jumps over the lazy dog', 'discord bots are awesome'];
-const WORDS = ['مدرسة', 'سيارة', 'طائرة', 'حاسوب', 'مكتبة', 'شجرة', 'فنجان', 'برمجة', 'مطار', 'سفينة'];
-const FLAGS = [['🇪🇬', 'مصر', 'egypt'], ['🇸🇦', 'السعودية', 'saudi arabia'], ['🇦🇪', 'الامارات', 'uae'], ['🇲🇦', 'المغرب', 'morocco'], ['🇯🇴', 'الاردن', 'jordan'], ['🇰🇼', 'الكويت', 'kuwait'], ['🇶🇦', 'قطر', 'qatar'], ['🇱🇧', 'لبنان', 'lebanon'], ['🇹🇷', 'تركيا', 'turkey'], ['🇫🇷', 'فرنسا', 'france'], ['🇩🇪', 'المانيا', 'germany'], ['🇯🇵', 'اليابان', 'japan'], ['🇧🇷', 'البرازيل', 'brazil'], ['🇮🇹', 'ايطاليا', 'italy'], ['🇪🇸', 'اسبانيا', 'spain']];
-const EMOJI_PAIRS = [['😀', '😃'], ['🙂', '🙃'], ['🍎', '🍏'], ['🐶', '🐕'], ['🌕', '🌖'], ['⭐', '🌟'], ['🔴', '🟠'], ['🐱', '🐈']];
+const SENTENCES = [
+"الصبر مفتاح الفرج",
+"العلم نور والجهل ظلام",
+"من جد وجد ومن زرع حصد",
+"خير الكلام ما قل ودل",
+"the quick brown fox jumps over the lazy dog",
+"discord bots are awesome",
+"الوقت كالسيف ان لم تقطعه قطعك",
+"العقل زينة الانسان",
+"خير رفيق في الزمان كتاب",
+"الصديق وقت الضيق",
+"من حفر حفرة لاخيه وقع فيها",
+"العلم في الصغر كالنقش على الحجر",
+"اتق شر من احسنت اليه",
+"الجار قبل الدار",
+"في التاني السلامة وفي العجلة الندامة",
+"يد واحدة لا تصفق",
+"practice makes perfect",
+"actions speak louder than words",
+"better late than never",
+"knowledge is power",
+"time is money",
+"every cloud has a silver lining",
+"الدنيا دولاب يوم لك ويوم عليك",
+"حب الوطن من الايمان"
+];
+const WORDS = [
+"مدرسة",
+"سيارة",
+"طائرة",
+"حاسوب",
+"مكتبة",
+"شجرة",
+"فنجان",
+"برمجة",
+"مطار",
+"سفينة",
+"كرسي",
+"طاولة",
+"نافذة",
+"هاتف",
+"ساعة",
+"قمر",
+"نجمة",
+"بحر",
+"جبل",
+"وردة",
+"كتاب",
+"قلم",
+"مفتاح",
+"حديقة",
+"مطبخ",
+"غرفة",
+"سرير",
+"مرآة",
+"حقيبة",
+"نظارة",
+"قبعة",
+"حذاء",
+"قميص",
+"تفاحة",
+"برتقالة",
+"موزة",
+"عنب",
+"فراولة",
+"بطيخ",
+"جزر"
+];
+const FLAGS = [
+["🇪🇬","مصر","egypt"],
+["🇸🇦","السعودية","saudi arabia"],
+["🇦🇪","الامارات","uae"],
+["🇲🇦","المغرب","morocco"],
+["🇯🇴","الاردن","jordan"],
+["🇰🇼","الكويت","kuwait"],
+["🇶🇦","قطر","qatar"],
+["🇱🇧","لبنان","lebanon"],
+["🇹🇷","تركيا","turkey"],
+["🇫🇷","فرنسا","france"],
+["🇩🇪","المانيا","germany"],
+["🇯🇵","اليابان","japan"],
+["🇧🇷","البرازيل","brazil"],
+["🇮🇹","ايطاليا","italy"],
+["🇪🇸","اسبانيا","spain"],
+["🇵🇸","فلسطين","palestine"],
+["🇮🇶","العراق","iraq"],
+["🇸🇾","سوريا","syria"],
+["🇾🇪","اليمن","yemen"],
+["🇱🇾","ليبيا","libya"],
+["🇹🇳","تونس","tunisia"],
+["🇩🇿","الجزائر","algeria"],
+["🇸🇩","السودان","sudan"],
+["🇴🇲","عمان","oman"],
+["🇧🇭","البحرين","bahrain"],
+["🇺🇸","امريكا","usa"],
+["🇬🇧","بريطانيا","uk"],
+["🇨🇳","الصين","china"],
+["🇮🇳","الهند","india"],
+["🇷🇺","روسيا","russia"],
+["🇰🇷","كوريا الجنوبية","south korea"],
+["🇲🇽","المكسيك","mexico"],
+["🇦🇷","الارجنتين","argentina"],
+["🇵🇹","البرتغال","portugal"],
+["🇳🇱","هولندا","netherlands"],
+["🇸🇪","السويد","sweden"],
+["🇨🇭","سويسرا","switzerland"],
+["🇬🇷","اليونان","greece"],
+["🇦🇹","النمسا","austria"],
+["🇵🇱","بولندا","poland"],
+["🇺🇦","اوكرانيا","ukraine"],
+["🇿🇦","جنوب افريقيا","south africa"]
+];
+const EMOJI_PAIRS = [
+["😀","😃"],
+["🙂","🙃"],
+["🍎","🍏"],
+["🐶","🐕"],
+["🌕","🌖"],
+["⭐","🌟"],
+["🔴","🟠"],
+["🐱","🐈"],
+["😊","😌"],
+["🤔","🤨"],
+["😴","🥱"],
+["🌞","🌝"],
+["🦁","🐯"],
+["🐴","🦄"],
+["🌹","🌷"],
+["😂","🤣"],
+["🥺","😢"],
+["🍓","🍒"],
+["🐝","🐞"],
+["🚗","🚕"],
+["✈️","🛩️"],
+["🍕","🥧"],
+["🐢","🐌"],
+["🌵","🌴"]
+];
 
 async function award(guild, user) {
   const c = await cfg.get(guild.id, 'fun');
@@ -42,16 +177,16 @@ async function announce(channel, guild, user, title) {
 }
 
 const RACES = {
-  'fast-type': () => { const s = rnd(SENTENCES); return { title: '⌨️ اكتب بسرعة', text: `اكتب الجملة دي بالظبط:\n**${s}**`, check: (m) => norm(m.content) === norm(s) }; },
-  'split-text': () => { const w = rnd(WORDS); return { title: '🔤 جمّع الكلمة', text: `الحروف متفرقة، اكتب الكلمة:\n**${[...w].join(' . ')}**`, check: (m) => norm(m.content) === norm(w) }; },
-  'merge-text': () => { const w = rnd(WORDS); let s = w; for (let k = 0; k < 5 && s === w; k++) s = shuffle([...w]).join(''); return { title: '🧩 رتّب الحروف', text: `رتّب الحروف لتكوين كلمة:\n**${[...s].join(' ')}**`, check: (m) => norm(m.content) === norm(w) }; },
-  'guess-flag': () => { const f = rnd(FLAGS); return { title: '🚩 خمّن العلم', text: `دي علم أنهي دولة؟\n# ${f[0]}`, check: (m) => [norm(f[1]), norm(f[2])].includes(norm(m.content)) }; },
-  'sort-numbers': () => { const n = shuffle([...Array(30).keys()].map((x) => x + 1)).slice(0, 6); const sorted = [...n].sort((a, b) => a - b).join(' '); return { title: '🔢 رتّب الأرقام', text: `رتّبها من الأصغر للأكبر (بينهم مسافة):\n**${n.join('  ')}**`, check: (m) => m.content.trim().replace(/[\s,،]+/g, ' ') === sorted }; },
-  'find-emoji': () => { const [a, b] = rnd(EMOJI_PAIRS); const odd = Math.floor(Math.random() * 16); const grid = Array.from({ length: 16 }, (_, k) => (k === odd ? b : a)); const rows = [0, 4, 8, 12].map((r) => grid.slice(r, r + 4).join(' ')).join('\n'); return { title: '🔍 لاقي المختلف', text: `اكتب الإيموجي المختلف:\n${rows}`, check: (m) => m.content.trim() === b }; },
+  'fast-type': async (gid) => { const s = await deck.draw(gid, 'race-type', SENTENCES); return { title: '⌨️ اكتب بسرعة', text: `اكتب الجملة دي بالظبط:\n**${s}**`, check: (m) => norm(m.content) === norm(s) }; },
+  'split-text': async (gid) => { const w = await deck.draw(gid, 'race-words', WORDS); return { title: '🔤 جمّع الكلمة', text: `الحروف متفرقة، اكتب الكلمة:\n**${[...w].join(' . ')}**`, check: (m) => norm(m.content) === norm(w) }; },
+  'merge-text': async (gid) => { const w = await deck.draw(gid, 'race-words', WORDS); let s = w; for (let k = 0; k < 5 && s === w; k++) s = shuffle([...w]).join(''); return { title: '🧩 رتّب الحروف', text: `رتّب الحروف لتكوين كلمة:\n**${[...s].join(' ')}**`, check: (m) => norm(m.content) === norm(w) }; },
+  'guess-flag': async (gid) => { const fk = await deck.draw(gid, 'race-flags', FLAGS.map((x) => x[0])); const f = FLAGS.find((x) => x[0] === fk); return { title: '🚩 خمّن العلم', text: `دي علم أنهي دولة؟\n# ${f[0]}`, check: (m) => [norm(f[1]), norm(f[2])].includes(norm(m.content)) }; },
+  'sort-numbers': async () => { const n = shuffle([...Array(30).keys()].map((x) => x + 1)).slice(0, 6); const sorted = [...n].sort((a, b) => a - b).join(' '); return { title: '🔢 رتّب الأرقام', text: `رتّبها من الأصغر للأكبر (بينهم مسافة):\n**${n.join('  ')}**`, check: (m) => m.content.trim().replace(/[\s,،]+/g, ' ') === sorted }; },
+  'find-emoji': async (gid) => { const pk = await deck.draw(gid, 'race-emoji', EMOJI_PAIRS.map((p) => p.join('|'))); const [a, b] = pk.split('|'); const odd = Math.floor(Math.random() * 16); const grid = Array.from({ length: 16 }, (_, k) => (k === odd ? b : a)); const rows = [0, 4, 8, 12].map((r) => grid.slice(r, r + 4).join(' ')).join('\n'); return { title: '🔍 لاقي المختلف', text: `اكتب الإيموجي المختلف:\n${rows}`, check: (m) => m.content.trim() === b }; },
 };
 
 async function playRace(channel, guild, kind, reply) {
-  const g = RACES[kind]();
+  const g = await RACES[kind](guild.id);
   const e = embed(`${g.text}\n\n⏱️ عندك 30 ثانية`, g.title);
   await (reply ? reply(e) : channel.send({ embeds: [e] }));
   const col = await channel.awaitMessages({ filter: (m) => !m.author.bot && g.check(m), max: 1, time: 30000 }).catch(() => null);
@@ -200,7 +335,7 @@ async function contInit() {
   for (const r of rows) contStopped.add(`${r.guild_id}:${r.channel_id}`);
 }
 async function contRound(channel, guild, secs, n) {
-  const g = RACES[rnd(Object.keys(RACES))]();
+  const g = await RACES[rnd(Object.keys(RACES))](guild.id);
   await channel.send({ embeds: [embed(`${g.text}\n\n⏱️ عندك ${secs} ثانية\n🛑 للإيقاف: \`/game-stop\``, `${g.title} • جولة ${n}`)] });
   const col = await channel.awaitMessages({ filter: (m) => !m.author.bot && g.check(m), max: 1, time: secs * 1000 }).catch(() => null);
   const w = col?.first();
