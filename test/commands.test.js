@@ -29,8 +29,12 @@ test('command JSON respects Discord limits', () => {
 });
 
 test('info/welcome/vote files expose what they should', () => {
+  // /info بقى أمر مجمّع: الأوامر الستة القديمة فروع تحته بنفس الأسماء
   const info = require(path.join(dir, 'info.js'));
-  assert.deepStrictEqual([].concat(info).map((c) => c.data.name).sort(), ['docs', 'forgetme', 'privacy', 'status', 'support', 'terms']);
+  const grp = [].concat(info)[0];
+  assert.strictEqual(grp.data.name, 'info');
+  assert.deepStrictEqual(grp.listing().map((e) => e.path).sort(),
+    ['info docs', 'info forgetme', 'info privacy', 'info status', 'info support', 'info terms']);
   const w = require('../src/events/zwelcome.js');
   assert.ok(w[0].name && typeof w[0].execute === 'function');
 });

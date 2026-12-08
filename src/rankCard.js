@@ -23,7 +23,7 @@ function rr(ctx, x, y, w, h, r) {
   ctx.arcTo(x, y + h, x, y, r); ctx.arcTo(x, y, x + w, y, r); ctx.closePath();
 }
 
-async function rankCard({ username, avatarUrl, level, xp, need, rank, vlevel, bg, color }) {
+async function rankCard({ username, avatarUrl, level, xp, need, rank, vlevel, bg, color, prestige }) {
   fonts();
   const W = 900, H = 260;
   const c = createCanvas(W, H), ctx = c.getContext('2d');
@@ -43,7 +43,7 @@ async function rankCard({ username, avatarUrl, level, xp, need, rank, vlevel, bg
   ctx.textAlign = 'left'; ctx.fillStyle = '#fff';
   ctx.font = `700 38px ${FONT}`; ctx.fillText(String(username || '').slice(0, 22), 250, 95);
   ctx.font = `400 24px ${FONT}`; ctx.fillStyle = '#cfcfe6';
-  ctx.fillText(`Rank #${rank}   ·   Level ${level}   ·   Voice ${vlevel || 0}`, 250, 135);
+  ctx.fillText(`Rank #${rank}   ·   Level ${level}   ·   Voice ${vlevel || 0}${prestige ? `   ·   ✦${prestige}` : ''}`, 250, 135);
   const bx = 250, by = 165, bw = 600, bh = 28, pct = Math.min(1, xp / need);
   ctx.fillStyle = 'rgba(255,255,255,.15)'; rr(ctx, bx, by, bw, bh, 14); ctx.fill();
   ctx.fillStyle = accent; rr(ctx, bx, by, Math.max(bh, bw * pct), bh, 14); ctx.fill();

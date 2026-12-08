@@ -2,6 +2,8 @@
 // البث من mp3quran CDN (بيانات القرّاء في quranData.js)، وآخر سورة بتتحفظ في جدول quran_radio_state.
 // الإذاعة بتفسح الطريق للموسيقى: لو نظام الموسيقى اشتغل في السيرفر، الإذاعة بتخرج وبترجع لوحدها لما الموسيقى تخلص.
 const { Readable } = require('stream');
+const fs = require('fs');
+const path = require('path');
 const db = require('./db');
 const cfg = require('./config');
 const access = require('./access');
@@ -19,6 +21,7 @@ function newState(gid) {
     manualStop: false,   // إيقاف صريح بـ /quran stop — التيك بيحترمه لحد /quran play
     finishedKhatma: false, // ختمنا المصحف و loop مقفول: منرجعش نشتغل تلقائيًا
     yielded: false,      // خارجة مؤقتًا عشان الموسيقى
+    schedBlocked: false, // خارجة عشان بره نافذة الجدولة
     guard: false,        // تجاهُل Idle الناتج عن إيقاف/تبديل مقصود
     busy: false, retries: 0, failChain: 0, retryAfter: 0,
   };
@@ -65,6 +68,54 @@ function musicActive(guild) {
     if (qu && (qu.isPlaying() || qu.tracks.size > 0 || qu.currentTrack)) return true;
   } catch { /* مفيش discord-player */ }
   return false;
+}
+
+// ===== المصدر المحلي + جدولة التشغيل =====
+const BOT_ROOT = path.resolve(__dirname, '..'); // فولدر البوت (أب src/)
+
+// 'HH:MM' → دقائق من منتصف الليل، أو null لو الصيغة غلط
+function parseHHMM(s) {
+  const m = /^(\d{1,2}):(\d{2})$/.exec(String(s ?? '').trim());
+  if (!m) return null;
+  const h = Number(m[1]), min = Number(m[2]);
+  if (h > 23 || min > 59) return null;
+  return h * 60 + min;
+}
+
+// دقائق دلوقتي بتوقيت القاهرة — بغض النظر عن توقيت جهاز البوت
+function cairoMinutes(now = new Date()) {
+  const parts = new Intl.DateTimeFormat('en-GB', { timeZone: 'Africa/Cairo', hour: '2-digit', minute: '2-digit', hour12: false }).formatToParts(now);
+  let h = 0, min = 0;
+  for (const p of parts) {
+    if (p.type === 'hour') h = Number(p.value) % 24;
+    if (p.type === 'minute') min = Number(p.value);
+  }
+  return h * 60 + min;
+}
+
+// هل إحنا جوه نافذة [start, end)؟ النوافذ اللي بتعدّي نص الليل (start > end) مدعومة.
+// صيغة غلط أو بداية = نهاية → بنعتبرها «من غير تقييد» (true) عشان الإذاعة متتعطلش بخطأ كتابة
+function inScheduleWindow(start, end, nowMin) {
+  const s = parseHHMM(start), e = parseHHMM(end);
+  if (s === null || e === null || s === e) return true;
+  if (s < e) return nowMin >= s && nowMin < e;
+  return nowMin >= s || nowMin < e;
+}
+function scheduleAllows(c, now = new Date()) {
+  if (!c || !c.schedule_enabled) return true;
+  return inScheduleWindow(c.schedule_start, c.schedule_end, cairoMinutes(now));
+}
+
+// مسار ملف السورة محليًا: <local_dir>/<reciter>/<NNN>.mp3 (أو <N>.mp3) — بيرجع المسار لو الملف موجود، وإلا null
+function localSurahPath(c, reciter, surah) {
+  const dirRaw = String(c?.local_dir || 'quran').trim() || 'quran';
+  const base = path.isAbsolute(dirRaw) ? dirRaw : path.resolve(BOT_ROOT, dirRaw);
+  const n = Math.min(114, Math.max(1, Number(surah) || 1));
+  for (const name of [`${String(n).padStart(3, '0')}.mp3`, `${n}.mp3`]) {
+    const p = path.join(base, String(reciter || 'alafasy'), name);
+    try { if (fs.existsSync(p) && fs.statSync(p).isFile()) return p; } catch { /* ignore */ }
+  }
+  return null;
 }
 
 // ===== المشغّل =====
@@ -180,10 +231,20 @@ async function startSurah(guild, st) {
   st.busy = true;
   try {
     if (!st.conn) { if (!(await joinRoom(guild, st))) return false; }
-    const url = urlFor(st.reciter, st.surah);
-    const res = await fetch(url, { signal: AbortSignal.timeout(20000) });
-    if (!res.ok || !res.body) throw new Error(`بث السورة رجع HTTP ${res.status}`);
-    const resource = V().createAudioResource(Readable.fromWeb(res.body), { inlineVolume: true });
+    // المصدر: ملف محلي لو الإعداد «local» والملف موجود — وإلا بث CDN (وغياب الملف المحلي بيتلجّ)
+    const c = await cfg.get(guild.id, 'quranradio').catch(() => ({}));
+    let resource;
+    const localPath = c.source === 'local' ? localSurahPath(c, st.reciter, st.surah) : null;
+    if (c.source === 'local' && !localPath)
+      console.log(`[quranradio] local miss → CDN: ${st.reciter}/${st.surah} (الملف المحلي مش موجود)`);
+    if (localPath) {
+      resource = V().createAudioResource(localPath, { inlineVolume: true });
+    } else {
+      const url = urlFor(st.reciter, st.surah);
+      const res = await fetch(url, { signal: AbortSignal.timeout(20000) });
+      if (!res.ok || !res.body) throw new Error(`بث السورة رجع HTTP ${res.status}`);
+      resource = V().createAudioResource(Readable.fromWeb(res.body), { inlineVolume: true });
+    }
     if (resource.volume) resource.volume.setVolume(Math.min(100, Math.max(10, Number(st.volume) || 80)) / 100);
     st.guard = true; // أي Idle من المورد القديم أثناء التبديل بيتجاهل
     setTimeout(() => { st.guard = false; }, 100);
@@ -241,6 +302,24 @@ async function reconcile(guild) {
   const channelChanged = !!st.channelId && st.channelId !== String(c.channel);
   st.channelId = String(c.channel);
 
+  // بوابة الجدولة: بره النافذة الإذاعة بتخرج من الروم وبتفضل فاكرة نية التشغيل (active زي ما هي)
+  if (!scheduleAllows(c)) {
+    if (!st.schedBlocked)
+      console.log(`[quranradio] ${guild.name || guild.id}: بره وقت الجدولة (${c.schedule_start}–${c.schedule_end} بتوقيت القاهرة) — الإذاعة واقفة`);
+    st.schedBlocked = true;
+    if (st.conn) {
+      st.guard = true;
+      try { st.player?.stop(true); } catch { /* ignore */ }
+      try { st.conn.destroy(); } catch { /* ignore */ }
+      st.conn = null;
+    }
+    return;
+  }
+  if (st.schedBlocked) {
+    st.schedBlocked = false;
+    console.log(`[quranradio] ${guild.name || guild.id}: دخلنا وقت الجدولة (${c.schedule_start}–${c.schedule_end})`);
+  }
+
   if (musicActive(guild)) {
     if (st.conn) await yieldToMusic(guild, st);
     return;
@@ -279,6 +358,8 @@ async function tick(client) {
 async function playCmd(guild) {
   const c = await cfg.get(guild.id, 'quranradio');
   if (!c.channel) return { error: 'لسه مفيش روم صوتية للإذاعة — حددها من الداشبورد (إذاعة القرآن الكريم).' };
+  if (!scheduleAllows(c))
+    return { error: `الإذاعة مجدولة: بتشتغل من ${c.schedule_start} لـ ${c.schedule_end} بس (توقيت القاهرة)، وإحنا بره الوقت دلوقتي — هتشتغل لوحدها أول ما النافذة تفتح.`, scheduled: true, schedule_start: c.schedule_start, schedule_end: c.schedule_end };
   const st = await ensureState(guild);
   if (RECITERS[c.reciter]) st.reciter = c.reciter;
   st.volume = Math.min(100, Math.max(10, Number(c.volume) || 80));
@@ -336,7 +417,10 @@ async function statusCmd(guild) {
     reciter: RECITERS[c.reciter] ? c.reciter : st.reciter,
     channelId: c.channel || null,
     autoplay: c.autoplay !== false,
+    source: c.source === 'local' ? 'local' : 'online',
+    localFile: c.source === 'local' ? localSurahPath(c, RECITERS[c.reciter] ? c.reciter : st.reciter, st.surah) : null,
+    schedule: c.schedule_enabled ? { start: c.schedule_start, end: c.schedule_end, inside: scheduleAllows(c) } : null,
   };
 }
 
-module.exports = { tick, playCmd, stopCmd, skipCmd, jumpCmd, statusCmd, musicActive, RECITERS, surahName };
+module.exports = { tick, playCmd, stopCmd, skipCmd, jumpCmd, statusCmd, musicActive, RECITERS, surahName, parseHHMM, cairoMinutes, inScheduleWindow, scheduleAllows, localSurahPath };
