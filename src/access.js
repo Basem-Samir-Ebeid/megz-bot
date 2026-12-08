@@ -8,12 +8,12 @@ const LABELS = {
   tempvoice: 'الرومات المؤقتة', levels: 'المستويات', reactionroles: 'ريأكشن رولز', colors: 'الألوان',
   giveaways: 'السحوبات', applications: 'التقديمات', fun: 'التسلية', economy: 'الاقتصاد', music: 'الموسيقى',
   stats: 'الإحصائيات', general: 'العامة', reports: 'نظام البلاغات', automod: 'الرقابة التلقائية', boosts: 'البوستات',
-  voiceonline: 'فويس أونلاين', adhkar: 'الأذكار التلقائية', duas: 'الأدعية الدورية', quran: 'ريلز الآيات القرآنية', quranradio: 'إذاعة القرآن الكريم', learnverse: 'علمني آية وتفسير', prayer: 'مواقيت الصلاة والأذان', autoactions: 'الإجراءات الآلية', components: 'رسائل المكونات', appearance: 'مظهر البوت',
+  voiceonline: 'فويس أونلاين', imagine: 'توليد الصور', activity: 'تتبّع النشاط', islamiclib: 'المكتبة الإسلامية', roleshop: 'متجر الرتب', aichat: 'شات الذكاء الاصطناعي', rss: 'خلاصات RSS', cards: 'تجميع الكروت', events: 'الأحداث', highlights: 'الهايلايتس', reminders: 'التذكيرات', reputation: 'السمعة', quests: 'المهام', adhkar: 'الأذكار التلقائية', duas: 'الأدعية الدورية', quran: 'ريلز الآيات القرآنية', quranradio: 'إذاعة القرآن الكريم', learnverse: 'علمني آية وتفسير', prayer: 'مواقيت الصلاة والأذان', autoactions: 'الإجراءات الآلية', components: 'رسائل المكونات', appearance: 'مظهر البوت',
 };
 // فئة الأمر → مفتاح الخدمة
 const CATEGORY_FEATURE = {
   '🛡️ الإدارة': 'moderation', '🎵 الموسيقى': 'music', '💰 الاقتصاد': 'economy', '⭐ المستويات': 'levels',
-  '🎮 ترفيه': 'fun', '🧰 أدوات': 'general', '🎫 التذاكر': 'tickets', '🎁 السحوبات': 'giveaways', '🚨 البلاغات': 'reports', '🕹️ الألعاب': 'fun', '📻 قوائم التشغيل': 'music', '🛡️ الحماية': 'protection', '🎙️ الرومات المؤقتة': 'tempvoice', '📋 التقديمات': 'applications',
+  '🎮 ترفيه': 'fun', '🧰 أدوات': 'general', '🎫 التذاكر': 'tickets', '🎁 السحوبات': 'giveaways', '🚨 البلاغات': 'reports', '🕹️ الألعاب': 'fun', '📻 قوائم التشغيل': 'music', '🛡️ الحماية': 'protection', '🎙️ الرومات المؤقتة': 'tempvoice', '📋 التقديمات': 'applications', '🤖 الذكاء الاصطناعي': 'aichat', '🛒 متجر الرتب': 'roleshop', '📅 الأحداث': 'events', '🔔 الهايلايتس': 'highlights', '⏰ التذكيرات': 'reminders', '⭐ السمعة': 'reputation', '🗺️ المهام': 'quests',
 };
 
 const TTL = 30000;

@@ -2,7 +2,6 @@ const { ChannelType, PermissionFlagsBits: P, ActionRowBuilder, ButtonBuilder, Bu
   ModalBuilder, TextInputBuilder, TextInputStyle } = require('discord.js');
 const cfg = require('./config');
 const access = require('./access');
-const rrq = require('./rrApproval');
 const db = require('./db');
 const { embed, ok, err, EPH } = require('./utils');
 
@@ -52,15 +51,31 @@ const buttons = {
   },
 
   async gw_join(i) {
+    // الرد المؤجل أول حاجة خالص: ديسكورد بيدي 3 ثواني بس للرد الأول، وشغل الداتابيز
+    // اللي تحت (استعلامات Neon متتابعة) كان بيعدّي المهلة فتظهر «didn't respond in time».
+    await i.deferReply({ flags: EPH }).catch(() => {});
     const id = Number(i.customId.split(':')[1]);
     const { rows } = await db.q('SELECT * FROM giveaways WHERE id=$1', [id]);
-    if (!rows[0] || rows[0].ended) return i.reply({ embeds: [err('السحب ده انتهى.')], flags: EPH });
+    const g = rows[0];
+    if (!g || g.ended) return i.editReply({ embeds: [err('السحب ده انتهى.')] });
     const gc = await cfg.get(i.guild.id, 'giveaways');
-    if ((gc.required_roles || []).length && !gc.required_roles.some((r) => i.member.roles.cache.has(r))) return i.reply({ embeds: [err('مش عندك الرتبة المطلوبة للمشاركة.')], flags: EPH });
-    const del = await db.q('DELETE FROM giveaway_entries WHERE giveaway_id=$1 AND user_id=$2', [id, i.user.id]);
-    if (del.rowCount) return i.reply({ embeds: [ok('اتشال اشتراكك من السحب.')], flags: EPH });
-    await db.q('INSERT INTO giveaway_entries(giveaway_id,user_id) VALUES($1,$2)', [id, i.user.id]);
-    return i.reply({ embeds: [ok('اتسجل اشتراكك في السحب 🎉 بالتوفيق!')], flags: EPH });
+    const { effectiveSettings, checkEligibility, refreshCounter } = require('./giveaway');
+    const s = effectiveSettings(g, gc);
+    const chk = checkEligibility(
+      { roleIds: [...(i.member?.roles?.cache?.keys?.() || [])], createdTimestamp: i.user?.createdTimestamp || 0 }, s);
+    if (!chk.ok) return i.editReply({ embeds: [err(chk.msg)] });
+    // تبديل دخول/خروج ذرّي في استعلام واحد: حذف لو موجود، إضافة لو مش موجود.
+    // ضغطة مزدوجة أو ضغطتين متزامنين مستحيل يعملوا صف مكرر أو خطأ مفتاح أساسي
+    // (اللي كان بيقتل المعالج قبل الرد)، والحالة النهائية دايمًا متّسقة.
+    const { rows: t } = await db.q(
+      `WITH del AS (DELETE FROM giveaway_entries WHERE giveaway_id=$1 AND user_id=$2 RETURNING 1),
+            ins AS (INSERT INTO giveaway_entries(giveaway_id,user_id)
+                    SELECT $1,$2 WHERE NOT EXISTS (SELECT 1 FROM del) ON CONFLICT DO NOTHING RETURNING 1)
+       SELECT (SELECT COUNT(*)::int FROM del) AS removed, (SELECT COUNT(*)::int FROM ins) AS added`,
+      [id, i.user.id]);
+    const entered = (t[0]?.added || 0) > 0;
+    refreshCounter(i.client, g).catch(() => {}); // برّه مسار الرد: مش بيأخّر حاجة
+    return i.editReply({ embeds: [entered ? ok('اتسجل اشتراكك في السحب 🎉 بالتوفيق!') : ok('اتشال اشتراكك من السحب.')] });
   },
 };
 
@@ -69,7 +84,7 @@ async function findPanel(gid, id) {
   for (const svc of ['reactionroles', 'colors']) {
     const c = await cfg.get(gid, svc);
     const p = (c.panels || []).find((x) => x.id === id);
-    if (p) return { ...p, svc, exclusive: svc === 'colors' ? true : !!p.exclusive };
+    if (p) return { ...p, exclusive: svc === 'colors' ? true : !!p.exclusive };
   }
   return null;
 }
@@ -91,29 +106,7 @@ const decide = (accept) => async (i) => {
 
 Object.assign(buttons, {
   async rr(i) {
-    const [, panelId, roleId] = i.customId.split(':');
-    const panel = await findPanel(i.guild.id, panelId);
-    if (!panel || !panel.roles.includes(roleId) || !(await access.ok(i.guild.id, panel.exclusive ? 'colors' : 'reactionroles', i.user.id))) return i.reply({ embeds: [err('اللوحة دي اتغيّرت أو اتحذفت.')], flags: EPH });
-    try {
-      if (i.member.roles.cache.has(roleId)) {
-        await i.member.roles.remove(roleId);
-        return i.reply({ embeds: [ok(`تم إزالة <@&${roleId}>`)], flags: EPH });
-      }
-      // موافقة الإدارة (لوحات ريأكشن رولز بس): طلب رتبة جديدة بيروح للإدارة الأول، والإزالة فوق فورية دايمًا
-      if (panel.svc === 'reactionroles') {
-        const rc = await cfg.get(i.guild.id, 'reactionroles');
-        if (rc.rr_require_approval) return rrq.request(i, panel, roleId, rc);
-      }
-      if (panel.exclusive) {
-        const others = panel.roles.filter((r) => r !== roleId && i.member.roles.cache.has(r));
-        if (others.length) await i.member.roles.remove(others);
-      }
-      if (!access.guardRoleGrant(i.guild, roleId, 'reaction-role-panel')) return i.reply({ embeds: [err('الرتبة دي خطرة ومش هتتمنح.')], flags: EPH });
-      await i.member.roles.add(roleId);
-      return i.reply({ embeds: [ok(`تم إعطاؤك <@&${roleId}>`)], flags: EPH });
-    } catch {
-      return i.reply({ embeds: [err('معرفتش أعدّل الرتب — رتبتي لازم تكون أعلى من الرتبة دي.')], flags: EPH });
-    }
+    return require('./features/reactionRoles').handlePanelClick(i);
   },
 
   async app_open(i) {
@@ -129,6 +122,21 @@ Object.assign(buttons, {
   },
   app_ok: decide(true),
   app_no: decide(false),
+});
+
+// ===== فك الحجر بزر واحد (من رسالة تأكيد /protection quarantine) =====
+Object.assign(buttons, {
+  async quar(i) {
+    if (!i.member.permissions.has(P.ManageRoles) && !i.member.permissions.has(P.ManageGuild)) {
+      return i.reply({ embeds: [err('فك الحجر للإدارة بس.')], flags: EPH });
+    }
+    const uid = i.customId.split(':')[1];
+    const plus = require('./protectionPlus');
+    const m = await i.guild.members.fetch(uid).catch(() => null);
+    const r = await plus.releaseQuarantine(i.guild, m, { byId: i.user.id });
+    if (!r.ok) return i.reply({ embeds: [err(r.why)], flags: EPH });
+    return i.update({ embeds: [ok(`🔓 اتفك حجر <@${uid}> واترجعت ${r.restored.length} رتبة.`)], components: [] });
+  },
 });
 
 const modals = {
@@ -158,38 +166,18 @@ Object.assign(buttons, {
   tko: (i) => tk.open(i, i.customId.split(':')[1], Number(i.customId.split(':')[2]) || 0),
   tkm: (i) => tk.open(i, i.customId.split(':')[1], Number(i.values?.[0]) || 0),
   tkc: tk.close, tkr: tk.reopen, tkd: tk.del, tkcl: (i) => tk.claim(i),
+  tkt: (i) => tk.transferMenu(i), tktp: (i) => tk.transfer(i, i.values?.[0]),
   tka: (i) => i.showModal(tk.addModal()),
   tc: tvc.onButton,
+  tvp: tvc.onPanelButton,
+  tvpu: tvc.onPanelUser,
   mp: require('./musicPanel').onButton,
   async mps(i) {
-    const { useMainPlayer, useQueue } = require('discord-player');
-    const mg = require('./musicGuard');
+    const { useMainPlayer } = require('discord-player');
     const vc = i.member.voice.channel;
     if (!vc) return i.reply({ embeds: [err('ادخل روم صوتي الأول.')], flags: EPH });
     await i.deferUpdate();
-    try {
-      const player = useMainPlayer();
-      const mc = await mg.musicCfg(i.guild.id);
-      // بوابة جاهزية يوتيوب زي /play: قيمة الاختيار رابط يوتيوب غالبًا، والبحث أثناء
-      // تفعيل المستخرج بيضرب خطأ داخلي في المكتبة
-      const music = require('./music');
-      if (music.queryNeedsYoutube(i.values[0]) && !(await music.awaitYoutubeReady())) {
-        console.error(`[music] YouTube extractor unavailable — search-select rejected early (state: ${music.youtubeState()})`);
-        i.editReply({ content: '⏳ ' + music.YT_UNAVAILABLE_MSG, components: [] }); return;
-      }
-      // اختيار نتيجة من /search بيخضع لحدود الحماية زي /play بالظبط
-      const r = await player.search(i.values[0], { requestedBy: i.user }).catch(() => null);
-      const t = r?.tracks?.[0];
-      if (!t) { i.editReply({ content: '❌ معرفتش أجيب المقطع ده', components: [] }); return; }
-      if (mg.tooLong(t, mc)) { i.editReply({ content: `❌ المقطع ده أطول من حد ${mg.limits(mc).maxMinutes} دقيقة المسموح في السيرفر`, components: [] }); return; }
-      if (mg.freeSlots(mc, useQueue(i.guild.id)) < 1) { i.editReply({ content: `❌ القائمة مليانة (آخرها ${mg.limits(mc).maxQueue} مقطع)`, components: [] }); return; }
-      const vs = require('./voiceState');
-      await vs.playViaPlayer(i.guild, vc, () => player.play(vc, t, { requestedBy: i.user, nodeOptions: { metadata: { channel: i.channel }, selfDeaf: true } }));
-      i.editReply({ content: '▶️ اتضاف للتشغيل', components: [] });
-    } catch (e) {
-      console.error('[search]', e?.message || e);
-      i.editReply({ content: e.code === 'VOICE_JOIN_FAILED' ? '❌ مقدرتش أدخل الروم الصوتية — جرّب تاني' : '❌ معرفتش أشغّله', components: [] });
-    }
+    try { await useMainPlayer().play(vc, i.values[0], { requestedBy: i.user, nodeOptions: { metadata: { channel: i.channel }, selfDeaf: true } }); i.editReply({ content: '▶️ اتضاف للتشغيل', components: [] }); } catch { i.editReply({ content: '❌ معرفتش أشغّله', components: [] }); }
   },
   async tcu(i) {
     const action = i.customId.split(':')[1];
@@ -199,10 +187,11 @@ Object.assign(buttons, {
     return i.update({ content: msg, components: [] });
   },
   ...aps.buttons,
-  ...rrq.buttons,
 });
 Object.assign(modals, {
   async tka_submit(i) { return tk.addUser(i, String(i.fields.getTextInputValue('uid')).replace(/\D/g, '')); },
+  tkform: (i) => tk.submitForm(i),
+  tvpm: tvc.onPanelModal,
   async tcm(i) {
     const action = i.customId.split(':')[1];
     const row = await tvc.rowOf(i.channelId);
@@ -218,5 +207,11 @@ Object.assign(buttons, require('./commands/games').buttons);
 const extra = require('./extraHandlers');
 Object.assign(buttons, extra.buttons);
 Object.assign(modals, extra.modals);
+
+Object.assign(buttons, require('./commands/cards').buttons);
+Object.assign(buttons, require('./commands/events').buttons);
+Object.assign(buttons, require('./events/reminders').buttons);
+Object.assign(buttons, require('./commands/quests').buttons);
+Object.assign(buttons, require('./commands/partner').buttons);
 
 module.exports = { buttons, modals };
