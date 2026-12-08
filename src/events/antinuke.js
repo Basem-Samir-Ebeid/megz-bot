@@ -16,8 +16,22 @@ async function plog(guild, p, title, text) {
 async function punish(guild, p, uid, action, why) {
   const member = await guild.members.fetch(uid).catch(() => null);
   let done = 'لم يتم تنفيذ إجراء (صلاحيات البوت ناقصة)';
+  // تصعيد العقوبات: كل عقوبة بتتسجل كمخالفة (بتضمحل بعد escalation_decay_hours)
+  const plus = require('../protectionPlus');
+  const offenses = await plus.recordOffense(guild.id, uid, 'antinuke').catch(() => 1);
   if (member) {
-    if (action === 'remove_admin') {
+    if (action === 'quarantine') {
+      const r = await plus.quarantineMember(guild, member, { reason: `مضاد التدمير: ${why}` }).catch((e) => ({ ok: false, why: e.message }));
+      done = r.ok ? `حجر (المخالفة رقم ${offenses})` : `الحجر فشل: ${r.why}`;
+    } else if (action === 'timeout') {
+      const base = Number(p.antinuke_timeout_minutes) || 60;
+      const mins = plus.escalatedTimeout(base, offenses, p.escalation_max_multiplier);
+      if (member.moderatable) { await member.timeout(mins * 60000, `MeGz: ${why}`).catch(() => {}); done = `تايم أوت ${mins} دقيقة (أساسي ${base} × ${plus.multiplierFor(offenses, p.escalation_max_multiplier)} — المخالفة رقم ${offenses})`; }
+    } else if (action === 'panic') {
+      const r = await plus.startPanic(guild, { reason: `تشغيل تلقائي: ${why}`, attackerId: uid }).catch((e) => ({ ok: false, why: e.message }));
+      done = r.ok || r.already ? 'تفعيل وضع الذعر + قفل السيرفر' : `وضع الذعر فشل: ${r.why}`;
+      if (member.bannable) { await member.ban({ reason: `MeGz: ${why}` }).catch(() => {}); done += ' + حظر المهاجم'; }
+    } else if (action === 'remove_admin') {
       const admin = member.roles.cache.filter((r) => r.permissions.has(P.Administrator) && r.editable);
       if (admin.size && (await member.roles.remove(admin).then(() => true, () => false))) {
         done = 'إزالة رتب الإدارة';
@@ -52,9 +66,55 @@ async function check(guild, type, key, label, targetId) {
   } catch (e) { console.error('[antinuke]', e.message); }
 }
 
+// ===== كشف الـ Prune: مفيش حدث Gateway للبرون — بنسحب سجل التدقيق دوريًا =====
+// حدود صريحة: محتاج صلاحية View Audit Log، والكشف متأخر لحد دورة السحب (دقيقتين)،
+// وبيانات العدد من extraData بتاعة سجل التدقيق (days/removed) زي ما ديسكورد بيبعتها.
+const pruneSeen = new Map(); // guild_id -> آخر entry id اتشاف
+async function pruneSweep(client) {
+  for (const guild of client.guilds.cache.values()) {
+    try {
+      if (!(await access.ok(guild.id, 'protection'))) continue;
+      const p = await cfg.get(guild.id, 'protection');
+      const limit = Number(p.prune_limit) || 0, action = p.prune_action;
+      if (!limit || !action || action === 'none') continue;
+      const logs = await guild.fetchAuditLogs({ type: AuditLogEvent.MemberPrune, limit: 5 }).catch(() => null);
+      if (!logs) continue;
+      const entries = [...logs.entries.values()];
+      const lastSeen = pruneSeen.get(guild.id);
+      pruneSeen.set(guild.id, entries[0]?.id || lastSeen);
+      if (!lastSeen) continue; // أول دورة: بنعلّم بس من غير عقاب على التاريخ القديم
+      for (const e of entries) {
+        try { if (BigInt(e.id) <= BigInt(lastSeen)) break; } catch { if (e.id <= lastSeen) break; }
+        const removed = Number(e.extraData?.removed ?? e.extra?.removed) || 0;
+        if (removed < limit) continue;
+        const uid = e.executorId;
+        if (!uid || uid === guild.client.user.id || uid === guild.ownerId) continue;
+        if (String(p.whitelist || '').split(/[,\s]+/).includes(uid)) continue;
+        await punish(guild, p, uid, action, `برون جماعي (${removed} عضو خلال ${e.extraData?.days ?? e.extra?.days ?? '?'} يوم)`);
+      }
+    } catch (e) { console.error('[antinuke:prune]', e.message); }
+  }
+}
+
 module.exports = [
   { name: Events.GuildRoleDelete, async execute(r) { await check(r.guild, AuditLogEvent.RoleDelete, 'roles', 'حذف رتب', r.id); } },
   { name: Events.ChannelDelete, async execute(c) { if (c.guild) await check(c.guild, AuditLogEvent.ChannelDelete, 'channels', 'حذف رومات', c.id); } },
+  { name: Events.ChannelCreate, async execute(c) { if (c.guild) await check(c.guild, AuditLogEvent.ChannelCreate, 'channels_create', 'إنشاء رومات', c.id); } },
+  { name: Events.GuildRoleCreate, async execute(r) { await check(r.guild, AuditLogEvent.RoleCreate, 'roles_create', 'إنشاء رتب', r.id); } },
+  {
+    // WebhooksUpdate بييجي مع أي تغيير ويبهوك في روم — بنفرّق إنشاء/حذف من سجل التدقيق.
+    // حد: الحدث مش بيقول مين عمل إيه؛ الاعتماد كله على سجل التدقيق وصلاحية View Audit Log.
+    name: Events.WebhooksUpdate,
+    async execute(c) {
+      if (!c.guild) return;
+      await check(c.guild, AuditLogEvent.WebhookCreate, 'webhook_create', 'إنشاء ويبهوك');
+      await check(c.guild, AuditLogEvent.WebhookDelete, 'webhook_delete', 'حذف ويبهوك');
+    },
+  },
+  {
+    name: Events.ClientReady, once: true,
+    async execute(client) { setInterval(() => pruneSweep(client).catch(() => {}), 120000).unref(); },
+  },
   { name: Events.GuildBanAdd, async execute(b) { await check(b.guild, AuditLogEvent.MemberBanAdd, 'bans', 'حظر أعضاء', b.user.id); } },
   { name: Events.GuildEmojiDelete, async execute(e) { await check(e.guild, AuditLogEvent.EmojiDelete, 'emojis', 'حذف إيموجي', e.id); } },
   {

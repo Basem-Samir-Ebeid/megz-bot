@@ -1,0 +1,496 @@
+{
+  "themes": {
+    "islamic": "التاريخ الإسلامي",
+    "geography": "جغرافيا وعواصم",
+    "science": "علوم واختراعات",
+    "football": "أساطير كرة القدم",
+    "nature": "طبيعة وفضاء"
+  },
+  "rarities": {
+    "common": "عادية",
+    "rare": "نادرة",
+    "legendary": "أسطورية"
+  },
+  "cards": [
+    {
+      "id": "islamic-01",
+      "name": "صلاح الدين الأيوبي",
+      "theme": "islamic",
+      "rarity": "legendary",
+      "emoji": "⚔️",
+      "description": "القائد الذي حرّر القدس عام 1187م بعد انتصاره في معركة حطين."
+    },
+    {
+      "id": "islamic-02",
+      "name": "خالد بن الوليد",
+      "theme": "islamic",
+      "rarity": "legendary",
+      "emoji": "🛡️",
+      "description": "سيف الله المسلول، قائد عسكري لم يُهزم في معركة قط."
+    },
+    {
+      "id": "islamic-03",
+      "name": "عمر بن الخطاب",
+      "theme": "islamic",
+      "rarity": "rare",
+      "emoji": "📜",
+      "description": "ثاني الخلفاء الراشدين، في عهده اتسعت الدولة الإسلامية ونُظّمت دواوينها."
+    },
+    {
+      "id": "islamic-04",
+      "name": "معركة عين جالوت",
+      "theme": "islamic",
+      "rarity": "rare",
+      "emoji": "🏰",
+      "description": "انتصار المظفر قطز على المغول عام 1260م، نقطة تحوّل في التاريخ."
+    },
+    {
+      "id": "islamic-05",
+      "name": "بيت الحكمة",
+      "theme": "islamic",
+      "rarity": "rare",
+      "emoji": "📚",
+      "description": "مكتبة ومركز ترجمة في بغداد نقل علوم العالم إلى العربية."
+    },
+    {
+      "id": "islamic-06",
+      "name": "ابن بطوطة",
+      "theme": "islamic",
+      "rarity": "common",
+      "emoji": "🧭",
+      "description": "رحّالة مغربي جاب العالم الإسلامي ودوّن رحلاته في كتاب مشهور."
+    },
+    {
+      "id": "islamic-07",
+      "name": "الإدريسي",
+      "theme": "islamic",
+      "rarity": "common",
+      "emoji": "🗺️",
+      "description": "جغرافي رسم من أدق خرائط العالم في عصره."
+    },
+    {
+      "id": "islamic-08",
+      "name": "معركة اليرموك",
+      "theme": "islamic",
+      "rarity": "common",
+      "emoji": "🏯",
+      "description": "معركة فاصلة عام 636م فتحت أبواب الشام."
+    },
+    {
+      "id": "islamic-09",
+      "name": "الأندلس وقرطبة",
+      "theme": "islamic",
+      "rarity": "common",
+      "emoji": "🕌",
+      "description": "قرطبة كانت من أكبر مدن العالم علمًا وحضارة في القرن العاشر."
+    },
+    {
+      "id": "islamic-10",
+      "name": "هارون الرشيد",
+      "theme": "islamic",
+      "rarity": "common",
+      "emoji": "👑",
+      "description": "خليفة عباسي ازدهرت في عهده بغداد علمًا وأدبًا."
+    },
+    {
+      "id": "islamic-11",
+      "name": "فتح القسطنطينية",
+      "theme": "islamic",
+      "rarity": "common",
+      "emoji": "⛵",
+      "description": "دخلها محمد الفاتح عام 1453م فصارت عاصمة للدولة العثمانية."
+    },
+    {
+      "id": "islamic-12",
+      "name": "المسجد النبوي",
+      "theme": "islamic",
+      "rarity": "common",
+      "emoji": "🌙",
+      "description": "ثاني أقدس مسجد في الإسلام، بُني في المدينة المنورة عند الهجرة."
+    },
+    {
+      "id": "geography-01",
+      "name": "نهر النيل",
+      "theme": "geography",
+      "rarity": "legendary",
+      "emoji": "🌊",
+      "description": "من أطول أنهار العالم، يمر بعشر دول أفريقية ويصب في البحر المتوسط."
+    },
+    {
+      "id": "geography-02",
+      "name": "جبل إفرست",
+      "theme": "geography",
+      "rarity": "legendary",
+      "emoji": "🏔️",
+      "description": "أعلى قمة في العالم بارتفاع يقارب 8849 مترًا في جبال الهيمالايا."
+    },
+    {
+      "id": "geography-03",
+      "name": "القاهرة – مصر",
+      "theme": "geography",
+      "rarity": "rare",
+      "emoji": "🇪🇬",
+      "description": "عاصمة مصر، مدينة الألف مئذنة وأكبر مدن العالم العربي."
+    },
+    {
+      "id": "geography-04",
+      "name": "طوكيو – اليابان",
+      "theme": "geography",
+      "rarity": "rare",
+      "emoji": "🇯🇵",
+      "description": "عاصمة اليابان ومن أكبر المناطق الحضرية سكانًا في العالم."
+    },
+    {
+      "id": "geography-05",
+      "name": "الصحراء الكبرى",
+      "theme": "geography",
+      "rarity": "rare",
+      "emoji": "🏜️",
+      "description": "أكبر صحراء حارة في العالم، تمتد عبر شمال أفريقيا."
+    },
+    {
+      "id": "geography-06",
+      "name": "باريس – فرنسا",
+      "theme": "geography",
+      "rarity": "common",
+      "emoji": "🇫🇷",
+      "description": "عاصمة فرنسا، تشتهر ببرج إيفل ونهر السين."
+    },
+    {
+      "id": "geography-07",
+      "name": "الرياض – السعودية",
+      "theme": "geography",
+      "rarity": "common",
+      "emoji": "🇸🇦",
+      "description": "عاصمة المملكة العربية السعودية وقلبها الإداري."
+    },
+    {
+      "id": "geography-08",
+      "name": "لندن – بريطانيا",
+      "theme": "geography",
+      "rarity": "common",
+      "emoji": "🇬🇧",
+      "description": "عاصمة بريطانيا، يمر بها نهر التايمز وتعلوها ساعة بيغ بن."
+    },
+    {
+      "id": "geography-09",
+      "name": "الأمازون",
+      "theme": "geography",
+      "rarity": "common",
+      "emoji": "🌳",
+      "description": "أكبر غابة مطيرة في العالم وتسمى رئة الأرض."
+    },
+    {
+      "id": "geography-10",
+      "name": "سيدني – أستراليا",
+      "theme": "geography",
+      "rarity": "common",
+      "emoji": "🇦🇺",
+      "description": "أشهر مدن أستراليا بدار الأوبرا ذات الأشرعة البيضاء."
+    },
+    {
+      "id": "geography-11",
+      "name": "قناة السويس",
+      "theme": "geography",
+      "rarity": "common",
+      "emoji": "🚢",
+      "description": "ممر مائي مصري يصل البحر الأحمر بالمتوسط ويختصر رحلة السفن."
+    },
+    {
+      "id": "geography-12",
+      "name": "البحر الميت",
+      "theme": "geography",
+      "rarity": "common",
+      "emoji": "🧂",
+      "description": "أخفض نقطة على سطح الأرض ومن أكثر مياه العالم ملوحة."
+    },
+    {
+      "id": "science-01",
+      "name": "ابن الهيثم",
+      "theme": "science",
+      "rarity": "legendary",
+      "emoji": "🔭",
+      "description": "مؤسس علم البصريات وصاحب منهج التجربة والملاحظة في البحث العلمي."
+    },
+    {
+      "id": "science-02",
+      "name": "الخوارزمي",
+      "theme": "science",
+      "rarity": "legendary",
+      "emoji": "➗",
+      "description": "عالم رياضيات وضع أسس علم الجبر، ومن اسمه جاءت كلمة خوارزمية."
+    },
+    {
+      "id": "science-03",
+      "name": "ماري كوري",
+      "theme": "science",
+      "rarity": "rare",
+      "emoji": "☢️",
+      "description": "عالمة فيزياء وكيمياء، أول من فاز بجائزة نوبل في علمين مختلفين."
+    },
+    {
+      "id": "science-04",
+      "name": "إسحاق نيوتن",
+      "theme": "science",
+      "rarity": "rare",
+      "emoji": "🍎",
+      "description": "صاحب قوانين الحركة والجاذبية التي غيّرت فهم الإنسان للكون."
+    },
+    {
+      "id": "science-05",
+      "name": "المصباح الكهربائي",
+      "theme": "science",
+      "rarity": "rare",
+      "emoji": "💡",
+      "description": "اختراع ارتبط بتوماس إديسون وغيّر حياة البشر ليلًا ونهارًا."
+    },
+    {
+      "id": "science-06",
+      "name": "ابن سينا",
+      "theme": "science",
+      "rarity": "common",
+      "emoji": "🩺",
+      "description": "طبيب وفيلسوف، كتابه القانون في الطب ظل مرجعًا لقرون."
+    },
+    {
+      "id": "science-07",
+      "name": "الطائرة",
+      "theme": "science",
+      "rarity": "common",
+      "emoji": "✈️",
+      "description": "حقق الأخوان رايت أول طيران ناجح بمحرك عام 1903م."
+    },
+    {
+      "id": "science-08",
+      "name": "التلسكوب",
+      "theme": "science",
+      "rarity": "common",
+      "emoji": "🔭",
+      "description": "أداة قربت النجوم والكواكب وكشفت أسرار السماء."
+    },
+    {
+      "id": "science-09",
+      "name": "البنسلين",
+      "theme": "science",
+      "rarity": "common",
+      "emoji": "💊",
+      "description": "أول مضاد حيوي اكتشفه ألكسندر فلمنج وأنقذ ملايين الأرواح."
+    },
+    {
+      "id": "science-10",
+      "name": "الإنترنت",
+      "theme": "science",
+      "rarity": "common",
+      "emoji": "🌐",
+      "description": "شبكة عالمية ربطت البشر والمعلومات في كل مكان."
+    },
+    {
+      "id": "science-11",
+      "name": "عباس بن فرناس",
+      "theme": "science",
+      "rarity": "common",
+      "emoji": "🕊️",
+      "description": "عالم أندلسي من أوائل من حاولوا الطيران بأجنحة صنعها بنفسه."
+    },
+    {
+      "id": "science-12",
+      "name": "الروبوت",
+      "theme": "science",
+      "rarity": "common",
+      "emoji": "🤖",
+      "description": "آلات ذكية تساعد الإنسان في الصناعة والطب واستكشاف الفضاء."
+    },
+    {
+      "id": "football-01",
+      "name": "بيليه",
+      "theme": "football",
+      "rarity": "legendary",
+      "emoji": "👟",
+      "description": "الجوهرة البرازيلية، الوحيد الفائز بكأس العالم ثلاث مرات."
+    },
+    {
+      "id": "football-02",
+      "name": "ليونيل ميسي",
+      "theme": "football",
+      "rarity": "legendary",
+      "emoji": "🐐",
+      "description": "نجم الأرجنتين الفائز بكأس العالم 2022 وصاحب أرقام قياسية تاريخية."
+    },
+    {
+      "id": "football-03",
+      "name": "كريستيانو رونالدو",
+      "theme": "football",
+      "rarity": "rare",
+      "emoji": "⚽",
+      "description": "هداف البرتغال التاريخي وأحد أكثر اللاعبين تسجيلًا في التاريخ."
+    },
+    {
+      "id": "football-04",
+      "name": "دييغو مارادونا",
+      "theme": "football",
+      "rarity": "rare",
+      "emoji": "🇦🇷",
+      "description": "أسطورة الأرجنتين وقائدها للقب كأس العالم 1986م."
+    },
+    {
+      "id": "football-05",
+      "name": "محمد صلاح",
+      "theme": "football",
+      "rarity": "rare",
+      "emoji": "🇪🇬",
+      "description": "نجم مصر وليفربول، من أفضل لاعبي العالم في جيله."
+    },
+    {
+      "id": "football-06",
+      "name": "زين الدين زيدان",
+      "theme": "football",
+      "rarity": "common",
+      "emoji": "🇫🇷",
+      "description": "مايسترو فرنسا الفائز بكأس العالم 1998م ونجم ريال مدريد."
+    },
+    {
+      "id": "football-07",
+      "name": "رونالدينيو",
+      "theme": "football",
+      "rarity": "common",
+      "emoji": "😄",
+      "description": "ساحر البرازيل الذي أمتع العالم بمهاراته وابتسامته."
+    },
+    {
+      "id": "football-08",
+      "name": "كأس العالم",
+      "theme": "football",
+      "rarity": "common",
+      "emoji": "🏆",
+      "description": "أغلى بطولات كرة القدم، تُقام كل أربع سنوات منذ 1930م."
+    },
+    {
+      "id": "football-09",
+      "name": "الأهلي والزمالك",
+      "theme": "football",
+      "rarity": "common",
+      "emoji": "🔴",
+      "description": "قطبا الكرة المصرية وأشهر ديربي في العالم العربي."
+    },
+    {
+      "id": "football-10",
+      "name": "الملعب الأولمبي",
+      "theme": "football",
+      "rarity": "common",
+      "emoji": "🏟️",
+      "description": "الملاعب الكبرى مسرح لأجمل لحظات كرة القدم وذكريات جماهيرها."
+    },
+    {
+      "id": "football-11",
+      "name": "حارس المرمى",
+      "theme": "football",
+      "rarity": "common",
+      "emoji": "🧤",
+      "description": "آخر خطوط الدفاع وصاحب التصديات التي تصنع البطولات."
+    },
+    {
+      "id": "football-12",
+      "name": "كرة القدم النسائية",
+      "theme": "football",
+      "rarity": "common",
+      "emoji": "🌟",
+      "description": "رياضة تنمو بسرعة حول العالم وبطولاتها تجذب ملايين المشجعين."
+    },
+    {
+      "id": "nature-01",
+      "name": "كوكب زحل",
+      "theme": "nature",
+      "rarity": "legendary",
+      "emoji": "🪐",
+      "description": "عملاق غازي تحيط به حلقات مبهرة من الجليد والصخور."
+    },
+    {
+      "id": "nature-02",
+      "name": "الشفق القطبي",
+      "theme": "nature",
+      "rarity": "legendary",
+      "emoji": "🌌",
+      "description": "أضواء ملونة ترقص في سماء القطبين بفعل الرياح الشمسية."
+    },
+    {
+      "id": "nature-03",
+      "name": "الباندا العملاقة",
+      "theme": "nature",
+      "rarity": "rare",
+      "emoji": "🐼",
+      "description": "دب صيني محبوب يعيش على الخيزران ورمز لحماية الطبيعة."
+    },
+    {
+      "id": "nature-04",
+      "name": "شلالات نياجرا",
+      "theme": "nature",
+      "rarity": "rare",
+      "emoji": "💦",
+      "description": "من أشهر شلالات العالم على الحدود بين أمريكا وكندا."
+    },
+    {
+      "id": "nature-05",
+      "name": "المريخ",
+      "theme": "nature",
+      "rarity": "rare",
+      "emoji": "🔴",
+      "description": "الكوكب الأحمر، هدف رحلات الاستكشاف وربما بيوت البشر يومًا."
+    },
+    {
+      "id": "nature-06",
+      "name": "النسر الذهبي",
+      "theme": "nature",
+      "rarity": "common",
+      "emoji": "🦅",
+      "description": "طائر جارح قوي البصر يصطاد في الجبال والسهول."
+    },
+    {
+      "id": "nature-07",
+      "name": "القمر",
+      "theme": "nature",
+      "rarity": "common",
+      "emoji": "🌕",
+      "description": "تابع الأرض الوحيد، ينير ليالينا ويدور حولنا كل شهر تقريبًا."
+    },
+    {
+      "id": "nature-08",
+      "name": "الشعاب المرجانية",
+      "theme": "nature",
+      "rarity": "common",
+      "emoji": "🪸",
+      "description": "مدن بحرية ملونة تعيش فيها ربع كائنات البحر."
+    },
+    {
+      "id": "nature-09",
+      "name": "الفيل الأفريقي",
+      "theme": "nature",
+      "rarity": "common",
+      "emoji": "🐘",
+      "description": "أكبر حيوان بري على الأرض ويتميز بذاكرة قوية."
+    },
+    {
+      "id": "nature-10",
+      "name": "البراكين",
+      "theme": "nature",
+      "rarity": "common",
+      "emoji": "🌋",
+      "description": "جبال تقذف الحمم وتبني جزرًا وأراضي جديدة عبر الزمن."
+    },
+    {
+      "id": "nature-11",
+      "name": "محطة الفضاء الدولية",
+      "theme": "nature",
+      "rarity": "common",
+      "emoji": "🛰️",
+      "description": "مختبر يدور حول الأرض يعيش فيه رواد فضاء من دول كثيرة."
+    },
+    {
+      "id": "nature-12",
+      "name": "قوس قزح",
+      "theme": "nature",
+      "rarity": "common",
+      "emoji": "🌈",
+      "description": "يظهر عندما ينكسر ضوء الشمس في قطرات المطر بألوانه السبعة."
+    }
+  ]
+}

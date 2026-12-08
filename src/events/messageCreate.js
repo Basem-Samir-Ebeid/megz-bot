@@ -49,6 +49,9 @@ module.exports = {
     // وضع الصيانة: الأوامر المخصصة بتتوقف برسالة الصيانة
     if (await maintenanceGate(msg).catch(() => false)) return;
 
+    // ألياسات الأوامر المخصصة (بريفكس)
+    if (await require('../aliases').handle(msg).catch((e) => { console.error('[aliases]', e.message); return false; })) return;
+
     // الأوامر المخصصة (بريفكس)
     if (await customCmds.handle(msg).catch((e) => { console.error('[customcmds]', e.message); return false; })) return;
 

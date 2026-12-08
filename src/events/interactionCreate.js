@@ -7,6 +7,10 @@ const { report } = require('../errors');
 
 const cooldowns = new Map();
 
+// أوامر كانت فروع ورجعت مستقلة بأمر المالك (play رجع /play لوحده 2026-12-08):
+// التعطيل المحفوظ من الداشبورد بمسارها أيام الدمج يفضل شغال عليها
+const LEGACY_PATHS = { play: ['music play', 'music.play'] };
+
 module.exports = {
   name: Events.InteractionCreate,
   async execute(i) {
@@ -14,8 +18,16 @@ module.exports = {
       if (i.isChatInputCommand() || i.isContextMenuCommand()) {
         const cmd = i.client.commands.get(i.commandName);
         if (!cmd) return;
+        // أوامر مجمّعة (/music play): بنحل الفرع لعنصره الأصلي عشان الفئة والكولداون
+        // والتعطيل من الداشبورد يفضلوا شغالين باسم الأمر القديم وفئته زي ما هما
+        let eff = cmd; let effPath = null;
+        if (cmd.grouped && i.isChatInputCommand()) {
+          try { const r = cmd.resolve(i); if (r) { eff = r.item; effPath = r.path; } } catch { /* */ }
+        }
+        const effName = eff.data?.name || cmd.data.name;
+        const allowedAlways = sv.ALWAYS_ALLOWED.has(cmd.data.name) || sv.ALWAYS_ALLOWED.has(effName);
         // وضع الصيانة (من لوحة المالك): الأوامر بتتوقف برسالة الصيانة — ما عدا help/ping ومالك البوت
-        if (i.guild && !sv.ALWAYS_ALLOWED.has(cmd.data.name)) {
+        if (i.guild && !allowedAlways) {
           const mp = await access.platform().catch(() => null);
           if (mp?.maintenance_on) {
             const bypass = String(mp.notify_user_id || '') === i.user.id
@@ -24,8 +36,8 @@ module.exports = {
           }
         }
         // الاشتراك + توقف الخدمة + الأوامر المعطّلة (من الداشبورد)
-        const feature = access.CATEGORY_FEATURE[cmd.category];
-        if (feature && i.guild && !sv.ALWAYS_ALLOWED.has(cmd.data.name)) {
+        const feature = access.CATEGORY_FEATURE[eff.category];
+        if (feature && i.guild && !allowedAlways) {
           const label = access.LABELS[feature];
           // Kill switch المنصة: الخدمة معطّلة عالميًا من إدارة المنصة (من غير أي استثناء)
           if (await access.isGloballyDisabled(feature)) {
@@ -37,11 +49,14 @@ module.exports = {
           }
           const st = (await access.state(i.guild.id))[feature];
           if (st?.enabled === false) return i.reply({ embeds: [err(`خدمة **${label}** متوقفة حاليًا من لوحة التحكم.`)], flags: EPH });
-          if (st?.disabled_commands?.includes(cmd.data.name)) return i.reply({ embeds: [err('الأمر ده معطّل من لوحة التحكم.')], flags: EPH });
+          const disabled = st?.disabled_commands || [];
+          if (disabled.includes(cmd.data.name) || disabled.includes(effName)
+            || (effPath && (disabled.includes(`${cmd.data.name} ${effPath}`) || disabled.includes(`${cmd.data.name}.${effPath.replace(/ /g, '.')}`)))
+            || (LEGACY_PATHS[cmd.data.name] || []).some((p) => disabled.includes(p))) return i.reply({ embeds: [err('الأمر ده معطّل من لوحة التحكم.')], flags: EPH });
         }
         // الخدمة لازم تكون مفعّلة في الروم ده
-        const service = sv.CATEGORY_SERVICE[cmd.category];
-        if (service && i.guild && !sv.ALWAYS_ALLOWED.has(cmd.data.name)) {
+        const service = sv.CATEGORY_SERVICE[eff.category];
+        if (service && i.guild && !allowedAlways) {
           const cid = sv.chanId(i.channel, i.channelId);
           if (!(await sv.isEnabled(i.guild.id, cid, service))) {
             const where = (await sv.enabledChannels(i.guild, service)).slice(0, 5).map((c) => `<#${c.id}>`).join(' ');
@@ -51,17 +66,13 @@ module.exports = {
             });
           }
         }
-        const key = `${i.commandName}:${i.user.id}`;
+        const key = `${effName}:${i.user.id}`;
         const now = Date.now();
         if ((cooldowns.get(key) || 0) > now)
           return i.reply({ embeds: [err('استنى شوية قبل ما تستخدم الأمر تاني.')], flags: EPH });
-        cooldowns.set(key, now + (cmd.cooldown ?? 2) * 1000);
+        cooldowns.set(key, now + (eff.cooldown ?? cmd.cooldown ?? 2) * 1000);
         setTimeout(() => cooldowns.delete(key), 10000).unref();
         await cmd.execute(i);
-      } else if (i.isAutocomplete()) {
-        // اقتراحات أثناء الكتابة (حاليًا أوامر الموسيقى): بتعدّي من غير فحوصات الاشتراك/الصيانة، وأي خطأ فيها بيعدّي بصمت
-        const cmd = i.client.commands.get(i.commandName);
-        if (cmd?.autocomplete) { try { await cmd.autocomplete(i); } catch { /* ignore */ } }
       } else if (i.isButton() || i.isStringSelectMenu() || i.isUserSelectMenu()) {
         const handler = buttons[i.customId.split(':')[0]];
         if (handler) await handler(i);
