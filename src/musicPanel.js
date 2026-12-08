@@ -3,12 +3,12 @@ const { ActionRowBuilder, ButtonBuilder, ButtonStyle } = require('discord.js');
 const db = require('./db');
 const cfg = require('./config');
 const { embed, ok, err, EPH } = require('./utils');
-const mg = require('./musicGuard');
 
 const B = (id, label, style = ButtonStyle.Secondary) => new ButtonBuilder().setCustomId(`mp:${id}`).setLabel(label).setStyle(style);
 const rows = () => [
   new ActionRowBuilder().addComponents(B('rewind', '⏪'), B('prev', '⏮️'), B('toggle', '⏯️', ButtonStyle.Primary), B('skip', '⏭️'), B('forward', '⏩')),
   new ActionRowBuilder().addComponents(B('queue', '📃'), B('voldown', '🔉'), B('like', '❤️'), B('volup', '🔊'), B('repeat', '🔁')),
+  new ActionRowBuilder().addComponents(B('f_bassboost', '🔊 Bass'), B('f_nightcore', '⚡ Night'), B('f_8d', '🎧 8D'), B('f_karaoke', '🎤 Karaoke'), B('f_off', '🚫 فلتر')),
 ];
 
 async function addLiked(gid, uid, t) {
@@ -25,15 +25,28 @@ async function onButton(i) {
   if (!vc || vc.id !== i.guild.members.me.voice.channelId) return i.reply({ embeds: [err('لازم تكون معايا في نفس الروم الصوتي.')], flags: EPH });
   const mc = await cfg.get(i.guild.id, 'music');
   const action = i.customId.split(':')[1];
-  // زرار التخطي في اللوحة بيخضع لنفس قاعدة DJ بتاعة أمر /skip
-  if (action === 'skip') {
-    const de = mg.djError(i.member, mc, 'skip', q.currentTrack?.requestedBy?.id);
-    if (de) return i.reply({ embeds: [err(de)], flags: EPH });
-  }
   const step = (Number(mc.seek_step) || 10) * 1000;
+  const session = require('./musicSession');
+  // أزرار التحكم (غير العرض/الإعجاب) بتخضع لوضع DJ لو مفعّل
+  const CONTROL = ['toggle', 'skip', 'prev', 'rewind', 'forward', 'voldown', 'volup', 'repeat'];
+  if ((CONTROL.includes(action) || action.startsWith('f_')) && !session.canControl(i.member, q, mc)) {
+    // زر التخطي بالذات بيتحوّل لتصويت بدل الرفض الكامل
+    if (action !== 'skip') return i.reply({ embeds: [err(session.DJ_DENY_MSG)], flags: EPH });
+  }
+  if (action.startsWith('f_')) {
+    const key = action.slice(2);
+    try {
+      const active = await session.applyFilter(q, key === 'off' ? 'off' : key);
+      return i.reply({ embeds: [ok(active.length ? `🎚️ الفلاتر الشغالة: ${active.join('، ')}` : '🚫 اتقفلت كل الفلاتر')], flags: EPH });
+    } catch (e) { return i.reply({ embeds: [err(e.message)], flags: EPH }); }
+  }
   switch (action) {
-    case 'toggle': q.node.isPaused() ? q.node.resume() : q.node.pause(); return i.reply({ embeds: [ok(q.node.isPaused() ? '⏸️ إيقاف مؤقت' : '▶️ كملنا')], flags: EPH });
-    case 'skip': q.node.skip(); return i.reply({ embeds: [ok('⏭️ تخطّي')], flags: EPH });
+    case 'toggle': q.node.isPaused() ? q.node.resume() : q.node.pause(); session.scheduleSave(i.guild.id); return i.reply({ embeds: [ok(q.node.isPaused() ? '⏸️ إيقاف مؤقت' : '▶️ كملنا')], flags: EPH });
+    case 'skip': {
+      const r = await session.requestSkip(q, i.member, mc);
+      if (r.skipped) return i.reply({ embeds: [ok('⏭️ تخطّي')], flags: EPH });
+      return i.reply({ embeds: [embed(`🗳️ تصويت التخطي: ${r.votes}/${r.needed} — محتاجين ${r.needed - r.votes} صوت كمان.`, 'تصويت التخطي')], flags: EPH });
+    }
     case 'prev': await q.history.previous().catch(() => {}); return i.reply({ embeds: [ok('⏮️ السابق')], flags: EPH });
     case 'rewind': await q.node.seek(Math.max(0, q.node.streamTime - step)); return i.reply({ embeds: [ok(`⏪ -${step / 1000}ث`)], flags: EPH });
     case 'forward': await q.node.seek(q.node.streamTime + step); return i.reply({ embeds: [ok(`⏩ +${step / 1000}ث`)], flags: EPH });
@@ -43,7 +56,7 @@ async function onButton(i) {
     }
     case 'repeat': {
       const next = q.repeatMode === QueueRepeatMode.OFF ? QueueRepeatMode.TRACK : q.repeatMode === QueueRepeatMode.TRACK ? QueueRepeatMode.QUEUE : QueueRepeatMode.OFF;
-      q.setRepeatMode(next); return i.reply({ embeds: [ok(`🔁 ${['مقفول', 'الأغنية', 'القائمة'][next]}`)], flags: EPH });
+      q.setRepeatMode(next); session.scheduleSave(i.guild.id); return i.reply({ embeds: [ok(`🔁 ${['مقفول', 'الأغنية', 'القائمة'][next]}`)], flags: EPH });
     }
     case 'like': await addLiked(i.guild.id, i.user.id, q.currentTrack); return i.reply({ embeds: [ok('❤️ اتضافت لقائمتك المفضلة (liked)')], flags: EPH });
     case 'queue': {

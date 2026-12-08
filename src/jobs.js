@@ -9,6 +9,7 @@ async function makeBackup(client, guild, kind = 'auto') {
     client.rest.get(Routes.guildRoles(guild.id)),
   ]);
   const data = { guild: { id: guild.id, name: guild.name }, roles, channels, createdAt: new Date().toISOString() };
+  try { const rich = await require('./features/backupRestore').buildSnapshot(guild); data.bans = rich.bans; data.emojis = rich.emojis; data.members = rich.members; data.guild = { ...data.guild, ...rich.guild }; data.v = 2; } catch { /* keep v1 */ }
   // لقطة الإعدادات: لو فشلت، النسخة بتتبنى من غيرها (settings: null) ومتوقفش النسخ
   try {
     const [sc, gs, ss] = await Promise.all([
@@ -90,9 +91,19 @@ async function pruneLogs() {
   await db.q("DELETE FROM member_daily_stats WHERE day < CURRENT_DATE - 90").catch(() => {});
 }
 
+// تشغيل مهمة مجدولة بأمان تام: الخطأ المتزامن، والوعد المرفوض، وقيمة الرجوع اللي مش وعد أصلًا
+// (دالة متزامنة بترجع undefined زي automod.start قديمًا) — كلها بتتلقط وبتتسجل، وعمرها ما توقّع البوت.
+// النسخة القديمة كانت بتعمل fn(client).catch(...) مباشرة: أي دالة ترجع undefined كانت بتضرب
+// TypeError جوه التايمر → uncaughtException → خروج وكراش لوب مع كل إقلاع.
+function runJob(name, fn, client) {
+  return Promise.resolve()
+    .then(() => fn(client))
+    .catch((e) => console.error(`[job:${name}]`, e.message));
+}
+
 function startJobs(client) {
   const safe = (name, fn, every, first) => {
-    const run = () => fn(client).catch((e) => console.error(`[job:${name}]`, e.message));
+    const run = () => { runJob(name, fn, client); };
     setTimeout(run, first);
     setInterval(run, every);
   };
@@ -105,6 +116,10 @@ function startJobs(client) {
   safe('voice', (c) => require('./levels').voiceTick(c), 60000, 45000);
   safe('tempvoice', tempVoiceCleanup, 5 * 60000, 20000);
   safe('backups', autoBackups, 30 * 60000, 60000);
+  safe('autopurge', (c) => require('./purge').sweep(c), 5 * 60000, 70000);
+  safe('phishing', (c) => require('./automod').start(c), 12 * 3600000, 15000);
+  safe('events', (c) => require('./eventsCore').tick(c), 60000, 35000);
+  safe('counting-champion', (c) => require('./events/chatgames')._t.championSweep(c), 6 * 3600000, 120000);
 }
 
-module.exports = { startJobs, makeBackup };
+module.exports = { startJobs, makeBackup, _t: { runJob } };

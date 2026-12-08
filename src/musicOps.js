@@ -1,0 +1,187 @@
+'use strict';
+// منطق موسيقى نقي (من غير أي require خارجي) — بيُستخدم من الأوامر والجلسات،
+// وقابل للاختبار مباشرة في harness/music.test.js.
+//
+// ملاحظة عن الفلاتر: مسار الصوت في البوت هو discord-player 7.2، وهو اللي بيبني
+// بث ffmpeg فعليًا (FFmpegStream) وبيطبّق الفلاتر كـ ffmpeg audio filters (-af)
+// عن طريق q.filters.ffmpeg.toggle(name). أسماء الفلاتر هنا هي أسماء مكتبة
+// discord-player نفسها (QueueFilters) — لاحظ إن 8D بحرف كبير في المكتبة.
+// تبديل الفلتر في discord-player بيعيد إنشاء البث من نفس موضع التشغيل الحالي
+// (filtersUpdate) فالموضع بيتحفظ تلقائيًا؛ applyFilter في musicSession بيتأكد
+// من الموضع قبل/بعد وبيعمل seek تصحيحي لو الموضع رجع لورا بشكل واضح.
+
+// خريطة الفلاتر المعروضة للمستخدم: مفتاح واجهة → اسم مكتبة discord-player + وصف عربي.
+// af = معادل ffmpeg التقريبي للتوثيق (المكتبة بتستخدم تمثيلها الداخلي).
+const FILTERS = {
+  bassboost: { dp: 'bassboost', label: 'Bassboost 🔊', af: 'bass=g=20,dynaudnorm=f=200' },
+  nightcore: { dp: 'nightcore', label: 'Nightcore ⚡', af: 'aresample=48000,asetrate=48000*1.25' },
+  '8d': { dp: '8D', label: '8D 🎧', af: 'apulsator=hz=0.09' },
+  karaoke: { dp: 'karaoke', label: 'Karaoke 🎤', af: 'stereotools=mlev=0.03' },
+  vaporwave: { dp: 'vaporwave', label: 'Vaporwave 🌆', af: 'aresample=48000,asetrate=48000*0.8' },
+  lofi: { dp: 'lofi', label: 'Lo-Fi 📻', af: 'aresample=48000,asetrate=48000*0.9,lowpass=f=1200' },
+};
+const FILTER_KEYS = Object.keys(FILTERS);
+
+// خطة تبديل نقية: من المفعّل حاليًا (أسماء مكتبة) والمطلوب (مفتاح واجهة أو 'off')
+// → { disable: [...dpNames], enable: [...dpNames] } — فلتر واحد بس في المرة (سلوك /filter الحالي).
+function planFilterToggle(enabledDpNames, requestedKey) {
+  const enabled = Array.isArray(enabledDpNames) ? enabledDpNames : [];
+  if (!requestedKey || requestedKey === 'off') return { disable: [...enabled], enable: [] };
+  const def = FILTERS[requestedKey];
+  if (!def) return { disable: [], enable: [], invalid: true };
+  return {
+    disable: enabled.filter((n) => n !== def.dp),
+    enable: enabled.includes(def.dp) ? [] : [def.dp],
+  };
+}
+
+// بناء وسيط -af من قائمة مفاتيح واجهة (للتوثيق/الاختبار — المسار الفعلي بيمر بالمكتبة).
+function buildFilterArg(keys) {
+  const graphs = (keys || []).map((k) => FILTERS[k]?.af).filter(Boolean);
+  return graphs.length ? ['-af', graphs.join(',')] : [];
+}
+
+// ---------- عمليات القائمة (نقية، بتشتغل على arrays من كائنات شبه المقطع) ----------
+const clampIdx = (i, len) => Number.isInteger(i) && i >= 0 && i < len;
+
+function moveTrack(tracks, from, to) {
+  const a = [...tracks];
+  if (!clampIdx(from, a.length) || !clampIdx(to, a.length) || from === to) return a;
+  const [t] = a.splice(from, 1);
+  a.splice(to, 0, t);
+  return a;
+}
+
+function swapTracks(tracks, i, j) {
+  const a = [...tracks];
+  if (!clampIdx(i, a.length) || !clampIdx(j, a.length)) return a;
+  [a[i], a[j]] = [a[j], a[i]];
+  return a;
+}
+
+// مدة المقطع في discord-player بتيجي كنص "3:45" أو "1:02:03" — نحوّلها لثواني للفرز.
+function durationSeconds(d) {
+  if (typeof d === 'number') return d;
+  const parts = String(d || '').split(':').map((x) => Number(x));
+  if (parts.some((x) => Number.isNaN(x)) || !parts.length) return 0;
+  return parts.reduce((acc, x) => acc * 60 + x, 0);
+}
+
+function sortTracks(tracks, key) {
+  const a = [...tracks];
+  const byTitle = (x, y) => String(x.title || '').localeCompare(String(y.title || ''), 'ar');
+  const byReq = (x, y) => String(x.requestedBy?.username || x.requestedBy?.id || '').localeCompare(String(y.requestedBy?.username || y.requestedBy?.id || ''));
+  if (key === 'title') a.sort(byTitle);
+  else if (key === 'duration') a.sort((x, y) => durationSeconds(x.durationMs ?? x.duration) - durationSeconds(y.durationMs ?? y.duration));
+  else if (key === 'duration-desc') a.sort((x, y) => durationSeconds(y.durationMs ?? y.duration) - durationSeconds(x.durationMs ?? x.duration));
+  else if (key === 'requester') a.sort(byReq);
+  return a;
+}
+
+function reverseTracks(tracks) { return [...tracks].reverse(); }
+
+// حذف مدى شامل الطرفين (0-based). بيرجع { tracks, removed }.
+function removeRange(tracks, from, to) {
+  const a = [...tracks];
+  if (!clampIdx(from, a.length)) return { tracks: a, removed: [] };
+  const end = Math.min(to, a.length - 1);
+  if (end < from) return { tracks: a, removed: [] };
+  const removed = a.splice(from, end - from + 1);
+  return { tracks: a, removed };
+}
+
+// Fisher-Yates مع rng قابل للحقن عشان الاختبار يبقى حتميًا.
+function shuffleTracks(tracks, rng = Math.random) {
+  const a = [...tracks];
+  for (let i = a.length - 1; i > 0; i--) {
+    const j = Math.floor(rng() * (i + 1));
+    [a[i], a[j]] = [a[j], a[i]];
+  }
+  return a;
+}
+
+// تقسيم أي قائمة لصفحات عرض.
+function paginate(items, page = 0, perPage = 10) {
+  const total = items.length;
+  const pages = Math.max(1, Math.ceil(total / perPage));
+  const p = Math.min(Math.max(0, page), pages - 1);
+  return { items: items.slice(p * perPage, p * perPage + perPage), page: p, pages, total };
+}
+
+// ---------- الكلمات ----------
+function cleanTrackTitle(rawTitle, rawAuthor) {
+  let title = String(rawTitle || '').replace(/\[[^\]]*\]|\([^)]*\)/gi, '').trim();
+  let artist = String(rawAuthor || '').replace(/\s*-\s*Topic$/i, '').trim();
+  const dash = title.indexOf(' - ');
+  if (dash > 0) { artist = title.slice(0, dash).trim(); title = title.slice(dash + 3).trim(); }
+  return { artist, title };
+}
+
+// تقسيم نص الكلمات لصفحات ≤ limit حرف من غير قطع سطر في النص.
+function splitLyrics(text, limit = 3900) {
+  const clean = String(text || '').replace(/\r\n/g, '\n').trim();
+  if (!clean) return [];
+  if (clean.length <= limit) return [clean];
+  const pages = [];
+  let rest = clean;
+  while (rest.length > limit) {
+    let cut = rest.lastIndexOf('\n', limit);
+    if (cut < limit * 0.4) cut = limit;
+    pages.push(rest.slice(0, cut).trim());
+    rest = rest.slice(cut).trim();
+  }
+  if (rest) pages.push(rest);
+  return pages;
+}
+
+// ---------- التصويت على التخطي ----------
+// أغلبية المستمعين (غير البوتات) في الروم: floor(n/2)+1، وبحد أدنى 1.
+function voteSkipNeeded(listenerCount) {
+  const n = Math.max(1, Number(listenerCount) || 1);
+  return Math.floor(n / 2) + 1;
+}
+
+// ---------- تسلسل الجلسة (للحفظ في DB) ----------
+function trackToPlain(t) {
+  if (!t) return null;
+  return {
+    title: t.title || '', url: t.url || '', author: t.author || '',
+    duration: t.duration || '', durationMs: t.durationMS ?? t.durationMs ?? null,
+    thumbnail: t.thumbnail || null,
+    requestedById: t.requestedBy?.id || null,
+    requestedByName: t.requestedBy?.username || t.requestedBy?.globalName || null,
+  };
+}
+
+// بيبني كائن الجلسة القابل للحفظ من أجزاء نقية (بيتغذى من musicSession).
+function serializeSession(parts) {
+  return {
+    voiceChannelId: parts.voiceChannelId || null,
+    textChannelId: parts.textChannelId || null,
+    ownerId: parts.ownerId || null,
+    current: trackToPlain(parts.current),
+    queue: (parts.queue || []).slice(0, 200).map(trackToPlain).filter((t) => t && t.url),
+    positionMs: Math.max(0, Math.floor(parts.positionMs || 0)),
+    volume: parts.volume ?? null,
+    repeatMode: parts.repeatMode ?? 0,
+    filters: Array.isArray(parts.filters) ? parts.filters : [],
+    paused: !!parts.paused,
+    savedAt: parts.savedAt || null,
+  };
+}
+
+// خطة الاستئناف النقية: بتقرر من الجلسة المحفوظة والإعدادات إيه اللي يحصل.
+// action: 'play' (استئناف فوري) | 'paused' (استعادة موقوفة) | 'skip' (متعملش حاجة)
+function buildResumePlan(session, mc) {
+  if (!session || !session.current || !session.current.url || !session.voiceChannelId) return { action: 'skip', reason: 'no-session' };
+  const auto = !!(mc && (mc.stay247 || mc.resume_auto));
+  if (auto && !session.paused) return { action: 'play', seekMs: session.positionMs || 0 };
+  return { action: 'paused', seekMs: session.positionMs || 0 };
+}
+
+module.exports = {
+  FILTERS, FILTER_KEYS, planFilterToggle, buildFilterArg,
+  moveTrack, swapTracks, sortTracks, reverseTracks, removeRange, shuffleTracks,
+  durationSeconds, paginate, cleanTrackTitle, splitLyrics, voteSkipNeeded,
+  trackToPlain, serializeSession, buildResumePlan,
+};
