@@ -2,15 +2,23 @@ const { EmbedBuilder } = require('discord.js');
 
 // بيستبدل [name] و {name} بالقيم — وبيدعم كمان التوكنات العربية اللي فيها مسافات
 // زي [مدة المسابقة] (الريجكس القديم \w كان بيطابق حروف لاتينية بس فالعربي كان بيعدّي زي ما هو)
-// تطبيع اسم المتغير قبل المقارنة: بيشيل الحروف الخفية اللي ممكن تدخل القالب من الكتابة أو اللصق
-// (ZWNJ/ZWJ والتطويل) وبيوحد كل أنواع المسافات — عشان [مدة المسابقة] تشتغل مهما اتكتبت.
-const normKey = (s) => String(s ?? '').replace(/[\u200C\u200D]/g, ' ').replace(/\u0640/g, '').replace(/\s+/g, ' ').trim();
+// تطبيع اسم المتغير قبل المقارنة — بيخلي [مدة المسابقة] تشتغل مهما دخلها من الكتابة أو اللصق:
+// بيشيل كل الحروف الخفية وعلامات الاتجاه والتشكيل والتطويل، وبيوحد صور الحروف (ة/ه، أ/إ/آ/ا، ى/ي)،
+// وبيوحد كل أنواع المسافات. ولو لسه مفيش تطابق، بيقارن كمان من غير مسافات خالص.
+const normKey = (s) => String(s ?? '')
+  .replace(/[\u00AD\u061C\u200B-\u200F\u202A-\u202E\u2060-\u2064\uFEFF]/g, '')
+  .replace(/[\u064B-\u065F\u0670\u0640]/g, '')
+  .replace(/[\u200C\u200D]/g, ' ')
+  .replace(/[أإآ]/g, 'ا').replace(/ة/g, 'ه').replace(/ى/g, 'ي')
+  .replace(/\s+/g, ' ').trim();
 const fill = (text, vars = {}) => {
-  const nv = {};
-  for (const [k, v] of Object.entries(vars || {})) nv[normKey(k)] = v;
+  const nv = {}, ns = {};
+  for (const [k, v] of Object.entries(vars || {})) { const nk = normKey(k); nv[nk] = v; ns[nk.replace(/ /g, '')] = v; }
   return String(text ?? '').replace(/\[([^\[\]{}\n]+)\]|\{([^\[\]{}\n]+)\}/g, (m, a, b) => {
     const k = normKey(a ?? b);
-    return Object.prototype.hasOwnProperty.call(nv, k) ? String(nv[k]) : m;
+    if (Object.prototype.hasOwnProperty.call(nv, k)) return String(nv[k]);
+    const ks = k.replace(/ /g, '');
+    return Object.prototype.hasOwnProperty.call(ns, ks) ? String(ns[ks]) : m;
   });
 };
 const colorOf = (c) => (/^#[0-9a-f]{6}$/i.test(c || '') ? parseInt(c.slice(1), 16) : 0x7c5cff);
