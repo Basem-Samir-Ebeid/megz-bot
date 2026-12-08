@@ -6,9 +6,56 @@ const { startHeartbeat } = require('../heartbeat');
 const { startJobs } = require('../jobs');
 const { startPaymentNotify } = require('../paymentNotify');
 
+// فحص محلي لحمولة الأوامر قبل النشر: بيكشف مخالفات حدود ديسكورد بدقة (أوصاف/أسماء/اختيارات/عدد الأوامر)
+// بدل رسالة الـ API المبهمة «0[BASE_TYPE_MAX_LENGTH]: Must be 130 or fewer» — ودي كانت بتظهر لأن عدد
+// الأوامر الكلي (135) عدّى سقف ديسكورد: 100 سلاش + 15 مستخدم + 15 رسالة = 130 أمر لكل نطاق.
+// بيرجع قايمة مشاكل (فاضية = الحمولة سليمة وقابلة للنشر).
+const CMD_CAPS = { 1: 100, 2: 15, 3: 15 }; // CHAT_INPUT / USER / MESSAGE لكل نطاق
+function validateCommandBody(body) {
+  const problems = [];
+  const counts = { 1: 0, 2: 0, 3: 0 };
+  const checkText = (label, s, max) => {
+    if (typeof s === 'string' && [...s].length > max) problems.push(`${label}: ${[...s].length} حرف (الحد ${max})`);
+  };
+  const walkLocalizations = (label, locs) => {
+    for (const [lang, v] of Object.entries(locs || {})) checkText(`${label} [${lang}]`, v, 100);
+  };
+  const walkOption = (cmdLabel, o) => {
+    const label = `${cmdLabel}/${o.name}`;
+    checkText(`${label} (اسم الخيار)`, o.name, 32);
+    checkText(`${label} (الوصف)`, o.description, 100);
+    walkLocalizations(`${label} (الوصف)`, o.description_localizations);
+    if ((o.choices || []).length > 25) problems.push(`${label}: اختيارات أكتر من 25`);
+    for (const ch of o.choices || []) {
+      checkText(`${label} (اسم اختيار)`, ch.name, 100);
+      if (typeof ch.value === 'string') checkText(`${label} (قيمة اختيار)`, ch.value, 100);
+      walkLocalizations(`${label} (اسم اختيار)`, ch.name_localizations);
+    }
+    if ((o.options || []).length > 25) problems.push(`${label}: خيارات فرعية أكتر من 25`);
+    for (const sub of o.options || []) walkOption(cmdLabel, sub);
+  };
+  for (const c of body) {
+    counts[c.type || 1] = (counts[c.type || 1] || 0) + 1;
+    checkText(`/${c.name} (الاسم)`, c.name, 32);
+    checkText(`/${c.name} (الوصف)`, c.description, 100);
+    walkLocalizations(`/${c.name} (الوصف)`, c.description_localizations);
+    if ((c.options || []).length > 25) problems.push(`/${c.name}: خيارات أكتر من 25`);
+    for (const o of c.options || []) walkOption(`/${c.name}`, o);
+    const size = JSON.stringify(c).length;
+    if (size > 8000) problems.push(`/${c.name}: حجم الأمر الكلي ${size} (الحد 8000)`);
+  }
+  for (const [t, cap] of Object.entries(CMD_CAPS)) {
+    if ((counts[t] || 0) > cap) problems.push(`عدد أوامر النوع ${t} = ${counts[t]} (حد ديسكورد ${cap} لكل نطاق)`);
+  }
+  const total = body.length;
+  if (total > 130) problems.push(`إجمالي الأوامر ${total} (حد ديسكورد الكلي 130 = 100 سلاش + 15 مستخدم + 15 رسالة)`);
+  return problems;
+}
+
 module.exports = {
   name: Events.ClientReady,
   once: true,
+  _validateCommandBody: validateCommandBody,
   async execute(client) {
     await db.init();
     console.log(`✅ MeGz شغال كـ ${client.user.tag} | ${client.guilds.cache.size} سيرفر`);
@@ -35,6 +82,13 @@ module.exports = {
       } catch { storedHash = null; } // فشل القراءة مش سبب لتعطيل النشر
       if (storedHash === hash && process.env.FORCE_COMMAND_DEPLOY !== '1') {
         console.log(`⏭️ الأوامر لم تتغير (hash مطابق) — تخطي النشر (${body.length} أمر)`);
+      } else if (validateCommandBody(body).length) {
+        // الحمولة مخالفة لحدود ديسكورد: النشر هيفشل أصلًا برسالة API مبهمة — بنطبع التشخيص الدقيق وبنتخطى
+        // المحاولة (الأوامر المنشورة حاليًا بتفضل شغالة زي ما هي، والهاش مبيتحدثش فالمحاولة بتتكرر بعد الإصلاح)
+        const problems = validateCommandBody(body);
+        console.error(`❌ نشر الأوامر متوقف: ${problems.length} مخالفة لحدود ديسكورد — الأوامر الحالية المنشورة بتفضل شغالة، والأوامر الجديدة مش هتظهر لحد ما تتظبط:`);
+        for (const p of problems.slice(0, 10)) console.error(`   • ${p}`);
+        if (problems.length > 10) console.error(`   • …و${problems.length - 10} مخالفة تانية`);
       } else {
         const rest = new REST().setToken(process.env.DISCORD_TOKEN);
         const route = process.env.GUILD_ID

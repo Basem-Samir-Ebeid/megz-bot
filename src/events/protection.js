@@ -39,6 +39,26 @@ module.exports = {
       }
     }
 
+    // بوابة الدخول: صورة افتراضية (من غير أفاتار مخصص) + فلتر أنماط اسم المستخدم
+    if (p.joingate_enabled) {
+      const plus = require('../protectionPlus');
+      const gate = plus.evaluateJoinGate(m, p);
+      if (gate.blocked) {
+        const whyTxt = gate.reasons.map((r) => (r === 'no_avatar' ? 'من غير صورة مخصصة' : `اسم مطابق لنمط محظور (${r.slice(8)})`)).join('، ');
+        const action = p.joingate_action || 'flag';
+        if (action === 'kick') {
+          await m.send(`مش هتقدر تدخل **${m.guild.name}** دلوقتي: ${whyTxt}.`).catch(() => {});
+          await m.kick('MeGz: بوابة الدخول').catch(() => {});
+          return warn('🚪 بوابة الدخول: طرد', `**العضو:** ${m.user.tag}\n**السبب:** ${whyTxt}`);
+        }
+        if (action === 'quarantine') {
+          const r = await plus.quarantineMember(m.guild, m, { reason: `بوابة الدخول: ${whyTxt}` }).catch((e) => ({ ok: false, why: e.message }));
+          return warn('🚪 بوابة الدخول: حجر', `**العضو:** ${m.user.tag}\n**السبب:** ${whyTxt}\n**الحجر:** ${r.ok ? 'اتنفذ' : `فشل (${r.why})`}`);
+        }
+        warn('🚪 بوابة الدخول: تنبيه', `**العضو:** ${m.user.tag}\n**السبب:** ${whyTxt}\n(تنبيه بس — الإجراء مضبوط على flag)`);
+      }
+    }
+
     // مانع الدخول المتكرر
     if (Number(p.rejoin_limit) > 0) {
       const k = `${m.guild.id}:${m.id}`, now = Date.now();
@@ -63,7 +83,13 @@ module.exports = {
         warn('🚨 هجوم جماعي', `دخل ${st.times.length} عضو في ${p.raid_seconds} ثانية.\nأي عضو جديد هيتطرد لمدة ${p.raid_minutes} دقيقة.`);
       }
       raids.set(m.guild.id, st);
-      if (st.until > now) await m.kick('MeGz: وضع الحماية من الهجوم').catch(() => {});
+      if (st.until > now) {
+        // إجراء الهجوم الجماعي: طرد (الافتراضي) أو حجر تلقائي
+        if (p.raid_action === 'quarantine') {
+          const r = await require('../protectionPlus').quarantineMember(m.guild, m, { reason: 'حجر تلقائي: هجوم جماعي' }).catch((e) => ({ ok: false, why: e.message }));
+          if (!r.ok) await m.kick('MeGz: وضع الحماية من الهجوم').catch(() => {});
+        } else await m.kick('MeGz: وضع الحماية من الهجوم').catch(() => {});
+      }
     }
   },
 };

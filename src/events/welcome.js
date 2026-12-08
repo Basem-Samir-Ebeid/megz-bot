@@ -6,6 +6,8 @@ const msgs = require('../message');
 const stats = require('../stats');
 const invites = require('../invites');
 const { renderWelcome } = require('../welcomeImage');
+const joinCounter = require('../joinCounter');
+const welcomeConfig = require('../welcomeConfig');
 
 const DEFAULT_WELCOME = { embeds: [{ title: '👋 عضو جديد', description: 'أهلاً [user] في **[serverName]**! 🎉\nأنت العضو رقم **[memberCount]**', color: '#7c5cff' }] };
 const DEFAULT_LEAVE = { embeds: [{ title: '👋 مغادرة', description: '**[userName]** غادر السيرفر 😢', color: '#ff5c7a' }] };
@@ -15,12 +17,15 @@ module.exports = [
     name: Events.GuildMemberAdd,
     async execute(m) {
       stats.join(m.guild.id);
+      // عدّاد الانضمام التراكمي: بيزيد مع كل انضمام ومش بينقص أبدًا (ولا مع المغادرة) — {memberNumber}
+      let memberNumber = m.guild.memberCount;
+      try { memberNumber = await joinCounter.bump(m.guild.id); } catch (e) { console.error('[join-counter]', e.message); }
       if (!(await access.ok(m.guild.id, 'welcome'))) return;
       const s = await db.getSettings(m.guild.id);
       const w = await cfg.get(m.guild.id, 'welcome');
       if (m.user.bot && w.autorole_bots && access.guardRoleGrant(m.guild, w.autorole_bots, 'welcome-autorole-bots')) m.roles.add(w.autorole_bots).catch(() => {});
       if (!m.user.bot && s.autorole && access.guardRoleGrant(m.guild, s.autorole, 'welcome-autorole')) m.roles.add(s.autorole).catch(() => {});
-      const vars = { ...msgs.memberVars(m), ...(await invites.vars(m, await invites.track(m))) };
+      const vars = { ...msgs.memberVars(m), memberNumber, ...(await invites.vars(m, await invites.track(m))) };
 
       // رسالة خاصة
       if (w.dm_enabled) {
@@ -51,14 +56,18 @@ module.exports = [
       if (w.image_enabled) {
         try {
           const tr = require('../welcomeRender');
-          const buf = await (tr.isTemplate(w.image_template) ? tr.renderTemplate : renderWelcome)(
-            { bg_url: w.image_bg, bg_file: w.image_bg_file, template: w.image_template, accent_custom: w.image_accent_custom, title: w.image_title, subtitle: w.image_subtitle, text_color: w.image_text_color, accent_color: w.image_accent, show_avatar: w.image_avatar, avatar_shape: w.image_shape },
-            { username: m.displayName, avatarUrl: m.displayAvatarURL({ extension: 'png', size: 256 }), serverName: m.guild.name, memberCount: m.guild.memberCount });
+          // المحرر الحر (card_free_enabled) بيغلّب القوالب؛ renderTemplate نفسه بيرجع للقالب لو الإعداد الحر ناقص
+          const useTemplate = welcomeConfig.pickRenderMode(w, tr.isTemplate) !== 'classic';
+          const buf = await (useTemplate ? tr.renderTemplate : renderWelcome)(
+            { bg_url: w.image_bg, bg_file: w.image_bg_file, template: w.image_template, accent_custom: w.image_accent_custom, title: w.image_title, subtitle: w.image_subtitle, text_color: w.image_text_color, accent_color: w.image_accent, show_avatar: w.image_avatar, avatar_shape: w.image_shape, free: w },
+            { username: m.displayName, avatarUrl: m.displayAvatarURL({ extension: 'png', size: 256 }), serverName: m.guild.name, memberCount: m.guild.memberCount, memberNumber });
           payload.files = [new AttachmentBuilder(buf, { name: 'welcome.png' })];
           if (payload.embeds[0]) payload.embeds[0].setImage('attachment://welcome.png');
         } catch (e) { console.error('[welcome-image]', e.message); }
       }
-      ch.send(payload).catch(() => {});
+      const sent = await ch.send(payload).catch(() => null);
+      // حذف تلقائي بعد X دقيقة (0 = مقفول)
+      welcomeConfig.scheduleAutoDelete(sent, w.auto_delete_minutes);
     },
   },
   {
@@ -73,7 +82,11 @@ module.exports = [
       if (!ch) return;
       const w = await cfg.get(m.guild.id, 'welcome');
       const payload = msgs.build(msgs.isEmpty(w.leave_msg) ? DEFAULT_LEAVE : w.leave_msg, msgs.memberVars(m));
-      if (payload) ch.send(payload).catch(() => {});
+      if (payload) {
+        const sent = await ch.send(payload).catch(() => null);
+        // حذف تلقائي بعد X دقيقة (0 = مقفول) — عدّاد الانضمام مش بيتنقص مع المغادرة قصدًا
+        welcomeConfig.scheduleAutoDelete(sent, w.leave_auto_delete_minutes);
+      }
     },
   },
 ];

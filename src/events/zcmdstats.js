@@ -19,8 +19,14 @@ module.exports = {
       const name = cmd.data?.name;
       cmd.execute = (i, ...rest) => {
         if (i?.guildId && name) {
+          // أوامر مجمّعة: بنسجّل باسم الأمر الأصلي (play مش music) عشان إحصائيات
+          // الداشبورد تفضل متصلة ببيانات ما قبل الدمج
+          let rec = name;
+          if (cmd.grouped && typeof cmd.resolve === 'function') {
+            try { rec = cmd.resolve(i)?.oldName || name; } catch { /* */ }
+          }
           db.q(`INSERT INTO command_usage(guild_id,command,day,uses) VALUES($1,$2,CURRENT_DATE,1)
-            ON CONFLICT (guild_id,command,day) DO UPDATE SET uses = command_usage.uses + 1`, [i.guildId, name]).catch(() => {});
+            ON CONFLICT (guild_id,command,day) DO UPDATE SET uses = command_usage.uses + 1`, [i.guildId, rec]).catch(() => {});
         }
         return orig(i, ...rest);
       };

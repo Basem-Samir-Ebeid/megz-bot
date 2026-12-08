@@ -258,7 +258,9 @@ const DICT = {
 "الاختيار 2": "Option 2",
 "الاختيار 3": "Option 3",
 "الاختيار 4": "Option 4",
-"خلي البوت يكتب رسالة": "Make the bot write a message"
+"خلي البوت يكتب رسالة": "Make the bot write a message",
+"سجل عقوبات عضو": "A member's punishment record",
+"تحذير عضو (إجراء تلقائي من الداشبورد)": "Warn a member (automatic action from the dashboard)",
 };
 const AR = /[\u0600-\u06FF]/g;
 const LAT = /[A-Za-z]/g;
@@ -273,8 +275,11 @@ function enOf(s) {
 }
 function loc(b) {
   const e = enOf(b.description);
-  if (e && e.length <= 100) b.description_localizations = { ...(b.description_localizations || {}), 'en-US': e.slice(0, 100), 'en-GB': e.slice(0, 100) };
-  for (const c of b.choices || []) { const n = enOf(c.name); if (n && n.length <= 100 && !c.name_localizations) c.name_localizations = { 'en-US': n, 'en-GB': n }; }
+  // en-US بس: en-GB كانت نسخة مطابقة وبتضاعف حجم حمولة الأوامر (وديسكورد بيرجع
+  // لـ en-US تلقائيًا لو en-GB مش موجودة) — مهم خصوصًا بعد تجميع الأوامر في
+  // مجموعات كبيرة (/music و /mod) عشان تفضل تحت حد الـ 8000 حرف للأمر الواحد.
+  if (e && e.length <= 100) b.description_localizations = { ...(b.description_localizations || {}), 'en-US': e.slice(0, 100) };
+  for (const c of b.choices || []) { const n = enOf(c.name); if (n && n.length <= 100 && !c.name_localizations) c.name_localizations = { 'en-US': n }; }
   for (const o of b.options || []) loc(o);
 }
 function localizeCommands(client) {
