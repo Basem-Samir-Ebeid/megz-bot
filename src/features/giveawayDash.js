@@ -48,7 +48,12 @@ async function create(client, guildId, p) {
   const id = rows[0].id;
   const gc = await cfg.get(guildId, 'giveaways');
   const s = effectiveSettings({ id, prize, winners, ends_at: ends, entry_mode: mode, ...per }, gc);
-  const custom = msgs.build(gc.start_msg, startMessageVars({ prize, winners, hoster: 'الداشبورد', durationMs: minutes * 60000, endsAt: ends, buttonEmoji: s.buttonEmoji, participants: 0 }));
+  const _vars = startMessageVars({ prize, winners, hoster: 'الداشبورد', durationMs: minutes * 60000, endsAt: ends, buttonEmoji: s.buttonEmoji, participants: 0 });
+  console.log('[GWDBG] file=' + __filename);
+  console.log('[GWDBG] vars=' + JSON.stringify(_vars));
+  console.log('[GWDBG] start_msg=' + JSON.stringify(gc.start_msg));
+  const custom = msgs.build(gc.start_msg, _vars);
+  console.log('[GWDBG] built=' + JSON.stringify(custom));
   const body = custom || { embeds: [giveawayEmbed({ id, prize, winners, ends_at: ends, entry_mode: mode }, { count: 0 })] };
   const payload = { ...body };
   if (mode === 'button') payload.components = [joinButton(id, s.buttonLabel, s.buttonEmoji)];
