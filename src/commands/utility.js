@@ -10,9 +10,22 @@ module.exports = [
     data: new B().setName('help').setDescription('قائمة كل أوامر البوت'),
     async execute(i) {
       const groups = {};
-      for (const c of i.client.commands.values()) (groups[c.category || 'أخرى'] ||= []).push(`\`/${c.data.name}\``);
+      for (const c of i.client.commands.values()) {
+        // أوامر مجمّعة (/music play): بنعرض كل فرع بمساره الكامل تحت فئة أصله
+        if (c.grouped && typeof c.listing === 'function') {
+          for (const ent of c.listing()) (groups[ent.category || 'أخرى'] ||= []).push(`\`/${ent.path}\``);
+        } else (groups[c.category || 'أخرى'] ||= []).push(`\`/${c.data.name}\``);
+      }
       const e = embed('كل الأوامر مقسّمة حسب الفئة 👇', '📖 مساعدة MeGz');
-      for (const [k, v] of Object.entries(groups)) e.addFields({ name: k, value: v.join(' ') });
+      for (const [k, v] of Object.entries(groups)) {
+        // حقل الإمبد سقفه 1024 حرف: بنقسّم الفئات الكبيرة على كذا حقل
+        let buf = '';
+        for (const p of v) {
+          if (buf && buf.length + p.length + 1 > 1000) { e.addFields({ name: k, value: buf }); buf = p; }
+          else buf = buf ? `${buf} ${p}` : p;
+        }
+        if (buf) e.addFields({ name: k, value: buf });
+      }
       return i.reply({ embeds: [e] });
     },
   },

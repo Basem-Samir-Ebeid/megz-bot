@@ -49,6 +49,8 @@ module.exports = [
         `**السورة الحالية:** ${surahName(s.surah)} (${s.surah}/114)`,
         s.channelId ? `**الروم:** <#${s.channelId}>` : '**الروم:** لسه متحددتش من الداشبورد',
         `**التشغيل التلقائي:** ${s.autoplay ? 'شغال' : 'مقفول'}`,
+        `**المصدر:** ${s.source === 'local' ? `ملفات محلية${s.localFile ? ' (ملف السورة الحالية موجود ✅)' : ' (ملف السورة الحالية مش موجود — هيتشغّل أونلاين)'}` : 'بث أونلاين'}`,
+        ...(s.schedule ? [`**الجدولة:** من ${s.schedule.start} لـ ${s.schedule.end} (القاهرة) — ${s.schedule.inside ? 'جوه الوقت دلوقتي' : 'بره الوقت دلوقتي'}`] : []),
       ];
       const state = s.playing ? '▶️ شغالة دلوقتي' : (s.yielded ? '⏸️ واقفة مؤقتًا عشان الموسيقى' : '⏹️ واقفة');
       return i.editReply({ embeds: [embed(lines.join('\n'), `📻 إذاعة القرآن الكريم — ${state}`)] });
