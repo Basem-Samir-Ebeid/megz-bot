@@ -21,6 +21,8 @@ function ensure() {
       await db.q('ALTER TABLE tickets ADD COLUMN IF NOT EXISTS last_activity TIMESTAMPTZ');
       await db.q('ALTER TABLE tickets ADD COLUMN IF NOT EXISTS warned_at TIMESTAMPTZ');
       await db.q("ALTER TABLE tickets ADD COLUMN IF NOT EXISTS kind TEXT DEFAULT 'channel'");
+      await db.q('ALTER TABLE tickets ADD COLUMN IF NOT EXISTS rating SMALLINT');
+      await db.q('ALTER TABLE tickets ADD COLUMN IF NOT EXISTS rated_at TIMESTAMPTZ');
       await db.q('UPDATE tickets SET last_activity = created_at WHERE last_activity IS NULL');
     })().catch((e) => { _ensured = null; throw e; });
   }
@@ -260,8 +262,14 @@ async function close(i) {
   await i.deferReply();
   await ensure();
   await finalizeClose(i.guild, i.channel, x.c, x.t, `بواسطة ${i.user}`);
-  if (isThreadT(x.t)) return i.editReply({ embeds: [embed(`🔒 تم إغلاق التذكرة بواسطة ${i.user} وأرشفتها.`)] });
-  return i.editReply({ embeds: [embed(`أُغلقت التذكرة بواسطة ${i.user}\n🛡️ **تحكّم فريق الدعم بالتذكرة** — الأزرار بالأسفل`, '🔒 إغلاق التذكرة')], components: [controls(x.panel, true)] });
+  if (isThreadT(x.t)) {
+    const doneT = await i.editReply({ embeds: [embed(`🔒 تم إغلاق التذكرة بواسطة ${i.user} وأرشفتها.`)] });
+    await sendRatingRequest(i.guild, i.channel, x.c, x.t).catch(() => {});
+    return doneT;
+  }
+  const done = await i.editReply({ embeds: [embed(`أُغلقت التذكرة بواسطة ${i.user}\n🛡️ **تحكّم فريق الدعم بالتذكرة** — الأزرار بالأسفل`, '🔒 إغلاق التذكرة')], components: [controls(x.panel, true)] });
+  await sendRatingRequest(i.guild, i.channel, x.c, x.t).catch(() => {});
+  return done;
 }
 async function reopen(i) {
   const x = await ctx(i); if (!x) return;
@@ -279,6 +287,14 @@ async function reopen(i) {
 async function del(i) {
   const x = await ctx(i); if (!x) return;
   if (!x.staff) return deny(i, 'للدعم الفني بس.');
+  // بوابة التقييم: الروم ما يتمسحش غير لو صاحب التذكرة قيّم — أو عدى 24 ساعة على القفل من غير تقييم
+  if (!x.t.rating) {
+    const closedMs = x.t.closed_at ? Date.now() - new Date(x.t.closed_at).getTime() : Infinity;
+    if (closedMs < 24 * 36e5) {
+      await sendRatingRequest(i.guild, i.channel, x.c, x.t).catch(() => {});
+      return deny(i, 'الحذف مقفول لحد ما صاحب التذكرة يقيّم الدعم — بعتله طلب التقييم تاني. (بيفتح تلقائيًا بعد 24 ساعة من القفل لو ما قيّمش.)');
+    }
+  }
   await i.deferReply(); // نفس سبب الإغلاق: تجهيز النسخة بياخد وقت ولازم التفاعل يتأكد الأول
   await sendTranscript(i.channel, x.c, x.t);
   await logTicket(i.guild, x.c, '🗑️ حذف تذكرة', `**التذكرة:** #${x.t.number}\n**حُذفت بواسطة:** ${i.user}`);
@@ -297,6 +313,36 @@ async function transcriptBtn(i) {
   if (!files.length) return i.editReply({ embeds: [err('معرفتش أجهّز نسخة الحوار.')] });
   return i.editReply({ embeds: [embed(`**التذكرة:** #${x.t.number}\n**طُلبت بواسطة:** ${i.user}`, '📄 نسخة حوار التذكرة')], files });
 }
+// ===== تقييم التذكرة: الحذف مقفول لحد ما صاحب التذكرة يقيّم (أو تعدي 24 ساعة من القفل) =====
+const ratingRow = (t) => new ActionRowBuilder().addComponents(
+  ...[1, 2, 3, 4, 5].map((n) => new ButtonBuilder().setCustomId(`tkrt:${t.id}:${n}`).setEmoji('⭐').setLabel(String(n)).setStyle(ButtonStyle.Secondary)));
+
+async function sendRatingRequest(guild, channel, c, t, { dm = true } = {}) {
+  const e = embed(`تذكرتك #${t.number} اتقفلت. قيّم تجربة الدعم من 1 لـ 5 نجوم — تقييمك بيساعدنا نحسّن الخدمة، وروم التذكرة مش هيتمسح غير بعد التقييم.`, '⭐ قيّم تجربة الدعم');
+  if (channel && !isThreadT(t)) await channel.send({ content: `<@${t.owner_id}>`, embeds: [e], components: [ratingRow(t)], allowedMentions: { parse: ['users'] } }).catch(() => {});
+  if (dm && c.dm_close !== false) await dmTo(channel?.client || guild.client, t.owner_id, { embeds: [e], components: [ratingRow(t)] });
+}
+
+async function rate(i) {
+  const tid = Number(i.customId.split(':')[1]); const n = Number(i.customId.split(':')[2]);
+  if (!tid || !(n >= 1 && n <= 5)) return;
+  await ensure();
+  const { rows: [t] } = await db.q('SELECT * FROM tickets WHERE id=$1', [tid]);
+  if (!t) return i.reply({ embeds: [err('التذكرة دي مش موجودة.')], flags: EPH }).catch(() => {});
+  if (t.owner_id !== i.user.id) return i.reply({ embeds: [err('صاحب التذكرة بس هو اللي يقدر يقيّمها.')], flags: EPH }).catch(() => {});
+  if (t.rating) {
+    return i.update({ embeds: [embed(`قيّمت الدعم بـ ${'⭐'.repeat(t.rating)} (${t.rating}/5) — شكرًا!`, '⭐ تقييمك متسجل')], components: [] }).catch(() => {});
+  }
+  await db.q('UPDATE tickets SET rating=$2, rated_at=NOW() WHERE id=$1', [tid, n]);
+  await i.update({ embeds: [embed(`شكرًا لتقييمك! قيّمت الدعم بـ ${'⭐'.repeat(n)} (${n}/5)`, '⭐ تم استلام تقييمك')], components: [] }).catch(() => {});
+  if (t.claimed_by) await staffTools.onRate({ ...t, rating: n }).catch(() => {});
+  const guild = i.guild || i.client.guilds.cache.get(t.guild_id);
+  if (guild) {
+    const c = await cfg.get(t.guild_id, 'tickets').catch(() => null);
+    if (c) await logTicket(guild, c, '⭐ تقييم تذكرة', `**التذكرة:** #${t.number}\n**التقييم:** ${'⭐'.repeat(n)} (${n}/5)\n**صاحب التذكرة:** <@${t.owner_id}>${t.claimed_by ? `\n**الدعم:** <@${t.claimed_by}>` : ''}`);
+  }
+}
+
 async function claim(i, release = false) {
   const x = await ctx(i); if (!x) return;
   if (!x.staff) return deny(i, 'للدعم الفني بس.');
@@ -403,5 +449,5 @@ async function sweep(client) {
 const addModal = () => new ModalBuilder().setCustomId('tka_submit').setTitle('إضافة عضو للتذكرة').addComponents(
   new ActionRowBuilder().addComponents(new TextInputBuilder().setCustomId('uid').setLabel('ID العضو').setStyle(TextInputStyle.Short).setRequired(true)));
 
-module.exports = { open, close, reopen, del, transcriptBtn, claim, addUser, rename, notify, addModal, isStaff, submitForm, transferMenu, transfer, sweep, touch, finalizeClose };
+module.exports = { open, close, reopen, del, transcriptBtn, rate, claim, addUser, rename, notify, addModal, isStaff, submitForm, transferMenu, transfer, sweep, touch, finalizeClose };
 module.exports._test = { panelQuestions, hoursState, hoursText, escHtml, formModal, fetchAllMessages };

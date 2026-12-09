@@ -165,7 +165,7 @@ const { UserSelectMenuBuilder: _U } = require('discord.js');
 Object.assign(buttons, {
   tko: (i) => tk.open(i, i.customId.split(':')[1], Number(i.customId.split(':')[2]) || 0),
   tkm: (i) => tk.open(i, i.customId.split(':')[1], Number(i.values?.[0]) || 0),
-  tkc: tk.close, tkr: tk.reopen, tkd: tk.del, tktx: tk.transcriptBtn, tkcl: (i) => tk.claim(i),
+  tkc: tk.close, tkr: tk.reopen, tkd: tk.del, tktx: tk.transcriptBtn, tkrt: tk.rate, tkcl: (i) => tk.claim(i),
   tkt: (i) => tk.transferMenu(i), tktp: (i) => tk.transfer(i, i.values?.[0]),
   tka: (i) => i.showModal(tk.addModal()),
   tc: tvc.onButton,

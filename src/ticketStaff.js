@@ -30,6 +30,8 @@ function ensure() {
         handled INTEGER DEFAULT 0, closed INTEGER DEFAULT 0,
         first_responses INTEGER DEFAULT 0, first_response_seconds BIGINT DEFAULT 0,
         updated_at TIMESTAMPTZ DEFAULT NOW(), PRIMARY KEY (guild_id, user_id))`);
+      await db.q('ALTER TABLE ticket_staff_stats ADD COLUMN IF NOT EXISTS rating_sum BIGINT DEFAULT 0');
+      await db.q('ALTER TABLE ticket_staff_stats ADD COLUMN IF NOT EXISTS rating_count INTEGER DEFAULT 0');
       await db.q('ALTER TABLE tickets ADD COLUMN IF NOT EXISTS first_staff_reply_at TIMESTAMPTZ');
       await db.q('ALTER TABLE tickets ADD COLUMN IF NOT EXISTS first_response_by TEXT');
     })().catch((e) => { _ensured = null; throw e; });
@@ -121,13 +123,14 @@ async function pruneTranscripts() {
 // ================= (ج) إحصائيات الطاقم =================
 async function bumpStats(guildId, userId, patch) {
   await ensure();
-  await db.q(`INSERT INTO ticket_staff_stats(guild_id, user_id, handled, closed, first_responses, first_response_seconds, updated_at)
-    VALUES($1,$2,$3,$4,$5,$6,NOW())
+  await db.q(`INSERT INTO ticket_staff_stats(guild_id, user_id, handled, closed, first_responses, first_response_seconds, rating_sum, rating_count, updated_at)
+    VALUES($1,$2,$3,$4,$5,$6,$7,$8,NOW())
     ON CONFLICT (guild_id, user_id) DO UPDATE SET
       handled = ticket_staff_stats.handled + $3, closed = ticket_staff_stats.closed + $4,
       first_responses = ticket_staff_stats.first_responses + $5,
-      first_response_seconds = ticket_staff_stats.first_response_seconds + $6, updated_at = NOW()`,
-  [guildId, userId, patch.handled || 0, patch.closed || 0, patch.firstResponses || 0, patch.firstResponseSeconds || 0]);
+      first_response_seconds = ticket_staff_stats.first_response_seconds + $6,
+      rating_sum = ticket_staff_stats.rating_sum + $7, rating_count = ticket_staff_stats.rating_count + $8, updated_at = NOW()`,
+  [guildId, userId, patch.handled || 0, patch.closed || 0, patch.firstResponses || 0, patch.firstResponseSeconds || 0, patch.ratingSum || 0, patch.ratingCount || 0]);
 }
 
 // Hook: استلام تذكرة
@@ -182,5 +185,12 @@ function summarizeRow(r) {
   return { userId: r.user_id, handled: r.handled || 0, closed: r.closed || 0, firstResponses: r.first_responses || 0, avgFirstResponseSeconds: avg };
 }
 
-module.exports = { ensure, sweepReplies, publishPublicTranscript, pruneTranscripts, onClaim, onClose, noteStaffMessage, statsFor, dashboardBase };
+// Hook: تقييم تذكرة — بيتحسب للعضو اللي كان مستلمها
+async function onRate(ticketRow) {
+  if (ticketRow?.claimed_by && ticketRow?.rating) {
+    await bumpStats(ticketRow.guild_id, ticketRow.claimed_by, { ratingSum: Number(ticketRow.rating) || 0, ratingCount: 1 }).catch((e) => console.error('[ticketstats:rate]', e.message));
+  }
+}
+
+module.exports = { ensure, sweepReplies, publishPublicTranscript, pruneTranscripts, onClaim, onClose, onRate, noteStaffMessage, statsFor, dashboardBase };
 module.exports._test = { genToken, hashToken, tokenMatches, expiryFor, isExpired, replyClaimable, replyNextState, REPLY_MAX_ATTEMPTS, firstResponseSeconds, summarizeRow };
