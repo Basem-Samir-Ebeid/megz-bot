@@ -124,7 +124,7 @@ async function sendTranscript(channel, c, t, { dmOwner = false } = {}) {
 }
 
 const controls = (panel, closed) => new ActionRowBuilder().addComponents(...(closed
-  ? [new ButtonBuilder().setCustomId('tkr').setLabel('إعادة فتح').setStyle(ButtonStyle.Success), new ButtonBuilder().setCustomId('tkd').setLabel('حذف').setStyle(ButtonStyle.Danger)]
+  ? [new ButtonBuilder().setCustomId('tktx').setLabel('نسخة الحوار').setEmoji('📄').setStyle(ButtonStyle.Secondary), new ButtonBuilder().setCustomId('tkr').setLabel('إعادة فتح').setEmoji('🔓').setStyle(ButtonStyle.Success), new ButtonBuilder().setCustomId('tkd').setLabel('حذف').setEmoji('⛔').setStyle(ButtonStyle.Danger)]
   : [new ButtonBuilder().setCustomId('tkc').setLabel('إغلاق').setEmoji('🔒').setStyle(ButtonStyle.Danger),
     ...(panel?.claim ? [new ButtonBuilder().setCustomId('tkcl').setLabel('استلام').setEmoji('🙋').setStyle(ButtonStyle.Success)] : []),
     new ButtonBuilder().setCustomId('tkt').setLabel('نقل / تصعيد').setEmoji('🔁').setStyle(ButtonStyle.Secondary),
@@ -261,7 +261,7 @@ async function close(i) {
   await ensure();
   await finalizeClose(i.guild, i.channel, x.c, x.t, `بواسطة ${i.user}`);
   if (isThreadT(x.t)) return i.editReply({ embeds: [embed(`🔒 تم إغلاق التذكرة بواسطة ${i.user} وأرشفتها.`)] });
-  return i.editReply({ embeds: [embed(`🔒 تم إغلاق التذكرة بواسطة ${i.user}`)], components: [controls(x.panel, true)] });
+  return i.editReply({ embeds: [embed(`أُغلقت التذكرة بواسطة ${i.user}\n🛡️ **تحكّم فريق الدعم بالتذكرة** — الأزرار بالأسفل`, '🔒 إغلاق التذكرة')], components: [controls(x.panel, true)] });
 }
 async function reopen(i) {
   const x = await ctx(i); if (!x) return;
@@ -285,6 +285,17 @@ async function del(i) {
   await db.q("UPDATE tickets SET status='deleted' WHERE id=$1", [x.t.id]);
   await i.editReply({ embeds: [embed('🗑️ هيتم حذف التذكرة بعد 5 ثواني...')] });
   setTimeout(() => i.channel.delete().catch(() => {}), 5000);
+}
+async function transcriptBtn(i) {
+  const x = await ctx(i); if (!x) return;
+  if (!x.staff) return deny(i, 'للدعم الفني بس.');
+  await i.deferReply();
+  const format = x.c.transcript_format || 'both';
+  const files = [];
+  if (format !== 'html') files.push(new AttachmentBuilder(await transcript(i.channel), { name: `ticket-${x.t.number}.txt` }));
+  if (format !== 'txt') { const h = await transcriptHtml(i.channel, x.t).catch(() => null); if (h) files.push(new AttachmentBuilder(h, { name: `ticket-${x.t.number}.html` })); }
+  if (!files.length) return i.editReply({ embeds: [err('معرفتش أجهّز نسخة الحوار.')] });
+  return i.editReply({ embeds: [embed(`**التذكرة:** #${x.t.number}\n**طُلبت بواسطة:** ${i.user}`, '📄 نسخة حوار التذكرة')], files });
 }
 async function claim(i, release = false) {
   const x = await ctx(i); if (!x) return;
@@ -392,5 +403,5 @@ async function sweep(client) {
 const addModal = () => new ModalBuilder().setCustomId('tka_submit').setTitle('إضافة عضو للتذكرة').addComponents(
   new ActionRowBuilder().addComponents(new TextInputBuilder().setCustomId('uid').setLabel('ID العضو').setStyle(TextInputStyle.Short).setRequired(true)));
 
-module.exports = { open, close, reopen, del, claim, addUser, rename, notify, addModal, isStaff, submitForm, transferMenu, transfer, sweep, touch, finalizeClose };
+module.exports = { open, close, reopen, del, transcriptBtn, claim, addUser, rename, notify, addModal, isStaff, submitForm, transferMenu, transfer, sweep, touch, finalizeClose };
 module.exports._test = { panelQuestions, hoursState, hoursText, escHtml, formModal, fetchAllMessages };
