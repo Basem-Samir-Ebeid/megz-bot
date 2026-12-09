@@ -68,10 +68,18 @@ async function autoBackups(client) {
 
 async function voiceOnlineJob(client) {
   for (const g of client.guilds.cache.values()) {
-    const v = await cfg.get(g.id, 'voiceonline');
-    const hubs = [...(v.hubs || [])];
-    if (v.channel) hubs.push({ channel: v.channel, template: v.template, ignore_channels: [], ignore_bots: true });
-    if (!hubs.length || !(await access.ok(g.id, 'voiceonline'))) continue;
+    // الدمج: مراكز فويس أونلاين بقت جزء من خدمة stats. بنقرأ hubs منها الأول،
+    // ولو فاضية بنقع على إعدادات خدمة voiceonline القديمة زي ما هي (توافق خلفي لأي سيرفر مظبطها قبل الدمج).
+    const s = await cfg.get(g.id, 'stats');
+    let hubs = [...(s.hubs || [])];
+    let allowed = hubs.length && (await access.ok(g.id, 'stats').catch(() => false));
+    if (!hubs.length) {
+      const v = await cfg.get(g.id, 'voiceonline');
+      hubs = [...(v.hubs || [])];
+      if (v.channel) hubs.push({ channel: v.channel, template: v.template, ignore_channels: [], ignore_bots: true });
+      allowed = hubs.length && (await access.ok(g.id, 'voiceonline').catch(() => false));
+    }
+    if (!allowed) continue;
     for (const h of hubs) {
       const ch = g.channels.cache.get(h.channel);
       const n = [...g.voiceStates.cache.values()].filter((s) => s.channelId && !(h.ignore_channels || []).includes(s.channelId) && !(h.ignore_bots !== false && s.member?.user.bot)).length;

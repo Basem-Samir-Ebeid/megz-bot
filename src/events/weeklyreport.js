@@ -22,25 +22,50 @@ function cairoNow() {
   return { day: ['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat'].indexOf(o.weekday), hour: Number(o.hour) % 24 };
 }
 
+// بعد دمج «الملخص الأسبوعي» (weeklydigest) في التقرير: نفس أرقام الملخص الغنية — مقارنة
+// بالأسبوع اللي قبله، دقايق صوت، تحذيرات، أنشط الرومات والأعضاء، وأعلى المستويات.
+// أي جدول لسه مش موجود بيتخطى بصمت (نفس أسلوب الملخص القديم) عشان التقرير ميقعش.
+const arrow = (cur, prev) => { if (!prev) return cur ? ' 🆕' : ''; const d = Math.round(((cur - prev) / prev) * 100); return d === 0 ? ' (=)' : ` (${d > 0 ? '▲' : '▼'} ${Math.abs(d)}%)`; };
+
 async function buildReport(guild) {
-  const [stats, cmds] = await Promise.all([
-    db.q(`SELECT COALESCE(SUM(joins),0)::int AS joins, COALESCE(SUM(leaves),0)::int AS leaves, COALESCE(SUM(messages),0)::int AS messages
-          FROM daily_stats WHERE guild_id=$1 AND day >= CURRENT_DATE - 7`, [guild.id]),
-    db.q(`SELECT command, SUM(uses)::int AS uses FROM command_usage WHERE guild_id=$1 AND day >= CURRENT_DATE - 7
+  const [cur, prev, cmds] = await Promise.all([
+    db.q(`SELECT COALESCE(SUM(joins),0)::int AS joins, COALESCE(SUM(leaves),0)::int AS leaves, COALESCE(SUM(messages),0)::int AS messages, COALESCE(SUM(voice_minutes),0)::int AS voice
+          FROM daily_stats WHERE guild_id=$1 AND day >= CURRENT_DATE - 7 AND day < CURRENT_DATE`, [guild.id]),
+    db.q(`SELECT COALESCE(SUM(joins),0)::int AS joins, COALESCE(SUM(leaves),0)::int AS leaves, COALESCE(SUM(messages),0)::int AS messages, COALESCE(SUM(voice_minutes),0)::int AS voice
+          FROM daily_stats WHERE guild_id=$1 AND day >= CURRENT_DATE - 14 AND day < CURRENT_DATE - 7`, [guild.id]),
+    db.q(`SELECT command, SUM(uses)::int AS uses FROM command_usage WHERE guild_id=$1 AND day >= CURRENT_DATE - 7 AND day < CURRENT_DATE
           GROUP BY command ORDER BY uses DESC LIMIT 3`, [guild.id]),
   ]);
-  const s = stats.rows[0] || {};
+  const s = cur.rows[0] || {};
+  const p = prev.rows[0] || {};
+  const fields = [
+    { name: '👥 الأعضاء', value: `دلوقتي: **${guild.memberCount}**\nانضم: **${s.joins}**${arrow(s.joins, p.joins)} · ساب: **${s.leaves}**${arrow(s.leaves, p.leaves)}`, inline: true },
+    { name: '💬 النشاط', value: `رسائل: **${s.messages}**${arrow(s.messages, p.messages)}\nدقايق صوت: **${s.voice}**${arrow(s.voice, p.voice)}`, inline: true },
+  ];
+  try {
+    const { rows: [w] } = await db.q(`SELECT COUNT(*)::int AS c FROM warnings WHERE guild_id=$1 AND created_at >= NOW() - interval '7 days'`, [guild.id]);
+    fields.push({ name: '⚠️ الإدارة', value: `تحذيرات الأسبوع: **${w.c}**`, inline: true });
+  } catch { /* جدول التحذيرات مش موجود — تخطي */ }
   const top = cmds.rows.length
     ? cmds.rows.map((r, n) => `${['🥇', '🥈', '🥉'][n]} \`/${r.command}\` — ${r.uses} مرة`).join('\n')
     : 'مفيش أوامر متسجلة الأسبوع ده.';
+  fields.push({ name: '⌨️ أكتر الأوامر استخدامًا', value: top });
+  try {
+    const { rows: chans } = await db.q(`SELECT channel_id, SUM(messages)::int AS m FROM channel_stats WHERE guild_id=$1 AND day >= CURRENT_DATE - 7 AND day < CURRENT_DATE GROUP BY channel_id ORDER BY m DESC LIMIT 3`, [guild.id]);
+    if (chans.length) fields.push({ name: '🔥 أنشط الرومات', value: chans.map((c, i) => `${i + 1}. <#${c.channel_id}> (${c.m})`).join('\n') });
+  } catch { /* تخطي */ }
+  try {
+    const { rows: act } = await db.q(`SELECT user_id, SUM(messages)::int AS m FROM member_daily_stats WHERE guild_id=$1 AND day >= CURRENT_DATE - 7 AND day < CURRENT_DATE GROUP BY user_id ORDER BY m DESC LIMIT 3`, [guild.id]);
+    if (act.length) fields.push({ name: '🗣️ الأكثر نشاطًا', value: act.map((u, i) => `${i + 1}. <@${u.user_id}> — ${u.m} رسالة`).join('\n') });
+  } catch { /* تخطي */ }
+  try {
+    const { rows: top } = await db.q(`SELECT user_id, level FROM users WHERE guild_id=$1 ORDER BY level DESC, xp DESC LIMIT 3`, [guild.id]);
+    if (top.length) fields.push({ name: '🏆 أعلى المستويات حاليًا', value: top.map((u, i) => `${i + 1}. <@${u.user_id}> - لفل ${u.level}`).join('\n') });
+  } catch { /* تخطي */ }
   return new EmbedBuilder().setColor(COLOR)
     .setTitle(`📊 التقرير الأسبوعي — ${guild.name}`)
     .setDescription('ملخص آخر 7 أيام في السيرفر')
-    .addFields(
-      { name: '👥 الأعضاء', value: `دلوقتي: **${guild.memberCount}**\nانضم: **${s.joins}** · ساب: **${s.leaves}**`, inline: true },
-      { name: '💬 الرسايل', value: `**${s.messages}** رسالة`, inline: true },
-      { name: '⌨️ أكتر الأوامر استخدامًا', value: top },
-    )
+    .addFields(fields)
     .setTimestamp();
 }
 
