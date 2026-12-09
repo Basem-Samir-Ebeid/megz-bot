@@ -255,10 +255,13 @@ async function close(i) {
   const x = await ctx(i); if (!x) return;
   if (!x.staff && !x.owner) return deny(i, 'مش مسموحلك تقفل التذكرة دي.');
   if (x.t.status !== 'open') return deny(i, 'التذكرة مقفولة بالفعل.');
+  // الإغلاق بياخد وقت (تجهيز نسخة الحوار والنشر) — لازم نأكّد التفاعل الأول قبل الشغل التقيل،
+  // وإلا مهلة رد ديسكورد (3 ثواني) بتخلص وزراير «إعادة فتح/حذف» عمرها ما بتوصل للقناة
+  await i.deferReply();
   await ensure();
   await finalizeClose(i.guild, i.channel, x.c, x.t, `بواسطة ${i.user}`);
-  if (isThreadT(x.t)) return i.reply({ embeds: [embed(`🔒 تم إغلاق التذكرة بواسطة ${i.user} وأرشفتها.`)] });
-  return i.reply({ embeds: [embed(`🔒 تم إغلاق التذكرة بواسطة ${i.user}`)], components: [controls(x.panel, true)] });
+  if (isThreadT(x.t)) return i.editReply({ embeds: [embed(`🔒 تم إغلاق التذكرة بواسطة ${i.user} وأرشفتها.`)] });
+  return i.editReply({ embeds: [embed(`🔒 تم إغلاق التذكرة بواسطة ${i.user}`)], components: [controls(x.panel, true)] });
 }
 async function reopen(i) {
   const x = await ctx(i); if (!x) return;
@@ -276,10 +279,11 @@ async function reopen(i) {
 async function del(i) {
   const x = await ctx(i); if (!x) return;
   if (!x.staff) return deny(i, 'للدعم الفني بس.');
+  await i.deferReply(); // نفس سبب الإغلاق: تجهيز النسخة بياخد وقت ولازم التفاعل يتأكد الأول
   await sendTranscript(i.channel, x.c, x.t);
   await logTicket(i.guild, x.c, '🗑️ حذف تذكرة', `**التذكرة:** #${x.t.number}\n**حُذفت بواسطة:** ${i.user}`);
   await db.q("UPDATE tickets SET status='deleted' WHERE id=$1", [x.t.id]);
-  await i.reply({ embeds: [embed('🗑️ هيتم حذف التذكرة بعد 5 ثواني...')] });
+  await i.editReply({ embeds: [embed('🗑️ هيتم حذف التذكرة بعد 5 ثواني...')] });
   setTimeout(() => i.channel.delete().catch(() => {}), 5000);
 }
 async function claim(i, release = false) {
