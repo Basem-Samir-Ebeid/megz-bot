@@ -39,6 +39,9 @@ buttons.trate = async (i) => {
   if (!r || r.user_id !== i.user.id) return i.reply({ content: 'التقييم ده مش ليك.', flags: 64 });
   if (r.stars) return i.update({ embeds: [new EmbedBuilder().setColor(0x2ecc71).setDescription(`✅ سبق وقيّمت ${r.stars} ⭐. شكرًا لك!`)], components: [] });
   await db.q('UPDATE ticket_ratings SET stars=$2, rated_at=now() WHERE ticket_id=$1', [Number(id), stars]);
+  // مراية لبوابة الحذف الجديدة: تقييم من رسالة قديمة يفتح الحذف برضه + يتحسب للمستلم
+  await db.q('UPDATE tickets SET rating=$2, rated_at=now() WHERE id=$1 AND rating IS NULL', [Number(id), stars]).catch(() => {});
+  if (r.claimed_by) await require('../ticketStaff').onRate({ guild_id: r.guild_id, claimed_by: r.claimed_by, rating: stars }).catch(() => {});
   const row = new ActionRowBuilder().addComponents(new ButtonBuilder().setCustomId(`tratec:${id}`).setLabel('أضف تعليق (اختياري)').setStyle(ButtonStyle.Primary));
   return i.update({ embeds: [new EmbedBuilder().setColor(0x2ecc71).setDescription(`✅ شكرًا لتقييمك: ${'⭐'.repeat(stars)}\nThanks for your feedback!`)], components: [row] });
 };
@@ -62,6 +65,10 @@ module.exports = {
   once: true,
   async execute(client) {
     try { await ensure(); } catch (e) { console.error('[ticketrate]', e.message); return; }
+    // اتوقف بطلب المالك (توحيد نظام التقييم): طلب التقييم بقى بيتبعت من tickets.js عند القفل،
+    // والنتايج بتنزل هنا في ticket_ratings من نفس الهاندلر — فالبولر ده ما عادش يبعت طلبات قديمة مكررة.
+    // الهاندلرز (trate/tratec) لسه شغالة لأي رسايل قديمة اتبعتت قبل التوحيد.
+    return;
     const since = new Date(Date.now() - 10 * 60000); // تذاكر اتقفلت قبل التشغيل بأكتر من 10 دقايق مش هتتسأل
     let busy = false;
     setInterval(async () => {
