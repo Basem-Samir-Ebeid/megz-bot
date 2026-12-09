@@ -24,6 +24,7 @@ function ensure() {
       await db.q('ALTER TABLE tickets ADD COLUMN IF NOT EXISTS rating SMALLINT');
       await db.q('ALTER TABLE tickets ADD COLUMN IF NOT EXISTS rated_at TIMESTAMPTZ');
       await db.q('ALTER TABLE tickets ADD COLUMN IF NOT EXISTS rating_asked_at TIMESTAMPTZ');
+      await db.q('ALTER TABLE ticket_ratings ADD COLUMN IF NOT EXISTS voided BOOLEAN DEFAULT false');
       await db.q('UPDATE tickets SET last_activity = created_at WHERE last_activity IS NULL');
     })().catch((e) => { _ensured = null; throw e; });
   }
@@ -276,7 +277,7 @@ async function reopen(i) {
   const x = await ctx(i); if (!x) return;
   if (!x.staff) return deny(i, 'للدعم الفني بس.');
   await db.q("UPDATE tickets SET status='open', closed_at=NULL, warned_at=NULL, last_activity=NOW(), rating=NULL, rated_at=NULL, rating_asked_at=NULL WHERE id=$1", [x.t.id]);
-  await db.q('DELETE FROM ticket_ratings WHERE ticket_id=$1', [x.t.id]).catch(() => {}); // تقييم القفل اللي فات بيتلغي مع إعادة الفتح
+  await db.q('UPDATE ticket_ratings SET voided=true WHERE ticket_id=$1', [x.t.id]).catch(() => {}); // تقييم القفل اللي فات بيتلغي (voided) مع إعادة الفتح — بيتحفظ في السجل وبيتستبعد من إحصائيات الداشبورد
   if (isThreadT(x.t)) {
     await i.channel.setArchived(false).catch(() => {});
     await i.channel.setLocked(false).catch(() => {});
@@ -291,11 +292,14 @@ async function del(i) {
   if (!x.staff) return deny(i, 'للدعم الفني بس.');
   if (x.t.status !== 'closed') return deny(i, 'الحذف لتذكرة مقفولة بس — اقفلها الأول.');
   // بوابة التقييم: الروم ما يتمسحش غير لو صاحب التذكرة قيّم — أو عدى 24 ساعة على القفل من غير تقييم
-  if (!x.t.rating) {
+  // (لو خدمة «تقييم التذاكر» مقفولة من الداشبورد مفيش بوابة أصلًا — مفيش طلب بيتبعت فمفيش انتظار)
+  if (!x.t.rating && await ratingOn(i.guild.id)) {
     const closedMs = x.t.closed_at ? Date.now() - new Date(x.t.closed_at).getTime() : Infinity;
     if (closedMs < 24 * 36e5) {
+      // الرد الأول قبل أي إرسال — طلب التقييم شغل تقيل ممكن يعدّي مهلة رد ديسكورد (3 ثواني)
+      const r = deny(i, 'الحذف مقفول لحد ما صاحب التذكرة يقيّم الدعم — طلب التقييم اتبعتله عند قفل التذكرة. (بيفتح تلقائيًا بعد 24 ساعة من القفل لو ما قيّمش.)');
       await sendRatingRequest(i.guild, i.channel, x.c, x.t).catch(() => {});
-      return deny(i, 'الحذف مقفول لحد ما صاحب التذكرة يقيّم الدعم — بعتله طلب التقييم تاني. (بيفتح تلقائيًا بعد 24 ساعة من القفل لو ما قيّمش.)');
+      return r;
     }
   }
   await i.deferReply(); // نفس سبب الإغلاق: تجهيز النسخة بياخد وقت ولازم التفاعل يتأكد الأول
@@ -320,8 +324,15 @@ async function transcriptBtn(i) {
 const ratingRow = (t) => new ActionRowBuilder().addComponents(
   ...[1, 2, 3, 4, 5].map((n) => new ButtonBuilder().setCustomId(`tkrt:${t.id}:${n}`).setEmoji('⭐').setLabel(String(n)).setStyle(ButtonStyle.Secondary)));
 
+// خدمة «تقييم التذاكر» في الداشبورد (ticketrating) هي مفتاح التشغيل: مقفولة = مفيش طلبات ولا بوابة حذف
+async function ratingOn(gid) {
+  const rc = await cfg.get(gid, 'ticketrating').catch(() => null);
+  return !rc || rc.enabled !== false;
+}
+
 async function sendRatingRequest(guild, channel, c, t, { dm = true } = {}) {
   if (t.rating_asked_at) return; // طلب التقييم بيتبعت مرة واحدة بس مهما اتكرر ضغط الحذف
+  if (!(await ratingOn(guild.id))) return; // الخدمة مقفولة من الداشبورد
   await db.q('UPDATE tickets SET rating_asked_at=NOW() WHERE id=$1', [t.id]).catch(() => {});
   const e = embed(`تذكرتك #${t.number} اتقفلت. قيّم تجربة الدعم من 1 لـ 5 نجوم — تقييمك بيساعدنا نحسّن الخدمة، وروم التذكرة مش هيتمسح غير بعد التقييم.`, '⭐ قيّم تجربة الدعم');
   if (channel && !isThreadT(t)) await channel.send({ content: `<@${t.owner_id}>`, embeds: [e], components: [ratingRow(t)], allowedMentions: { parse: ['users'] } }).catch(() => {});
@@ -341,7 +352,7 @@ async function rate(i) {
   await db.q('UPDATE tickets SET rating=$2, rated_at=NOW() WHERE id=$1', [tid, n]);
   // توحيد النظام: نفس التقييم بينزل في ticket_ratings عشان يظهر في إحصائيات الداشبورد زي ما هو متعود
   await db.q(`INSERT INTO ticket_ratings(ticket_id, guild_id, user_id, claimed_by, number, stars, rated_at)
-    VALUES($1,$2,$3,$4,$5,$6,now()) ON CONFLICT (ticket_id) DO UPDATE SET stars=EXCLUDED.stars, rated_at=now(), claimed_by=EXCLUDED.claimed_by`,
+    VALUES($1,$2,$3,$4,$5,$6,now()) ON CONFLICT (ticket_id) DO UPDATE SET stars=EXCLUDED.stars, rated_at=now(), claimed_by=EXCLUDED.claimed_by, voided=false`,
   [tid, t.guild_id, t.owner_id, t.claimed_by, t.number, n]).catch(() => {});
   await i.update({ embeds: [embed(`شكرًا لتقييمك! قيّمت الدعم بـ ${'⭐'.repeat(n)} (${n}/5)`, '⭐ تم استلام تقييمك')], components: [] }).catch(() => {});
   if (t.claimed_by) await staffTools.onRate({ ...t, rating: n }).catch(() => {});
