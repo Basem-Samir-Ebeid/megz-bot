@@ -1,0 +1,20 @@
+# Dependabot: تحديثات أسبوعية للمكتبات وإجراءات GitHub.
+# التحديثات الصغيرة بتتجمع في PR واحد عشان متزحمش المستودع.
+version: 2
+updates:
+  - package-ecosystem: "npm"
+    directory: "/"
+    schedule:
+      interval: "weekly"
+      day: "sunday"
+    open-pull-requests-limit: 5
+    groups:
+      minor-and-patch:
+        update-types:
+          - "minor"
+          - "patch"
+  - package-ecosystem: "github-actions"
+    directory: "/"
+    schedule:
+      interval: "weekly"
+      day: "sunday"
