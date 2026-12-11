@@ -245,7 +245,7 @@ async function startSurah(guild, st) {
       if (!res.ok || !res.body) throw new Error(`بث السورة رجع HTTP ${res.status}`);
       resource = V().createAudioResource(Readable.fromWeb(res.body), { inlineVolume: true });
     }
-    if (resource.volume) resource.volume.setVolume(Math.min(100, Math.max(10, Number(st.volume) || 80)) / 100);
+    if (resource.volume) resource.volume.setVolume(Math.min(200, Math.max(10, Number(st.volume) || 80)) / 100);
     st.guard = true; // أي Idle من المورد القديم أثناء التبديل بيتجاهل
     setTimeout(() => { st.guard = false; }, 100);
     ensurePlayer(guild, st).play(resource);
@@ -297,7 +297,7 @@ async function reconcile(guild) {
   // تطبيق الإعدادات الحية
   const reciterChanged = !!RECITERS[c.reciter] && st.reciter !== c.reciter;
   if (RECITERS[c.reciter]) st.reciter = c.reciter;
-  st.volume = Math.min(100, Math.max(10, Number(c.volume) || 80));
+  st.volume = Math.min(200, Math.max(10, Number(c.volume) || 80));
   st.loop = c.loop !== false;
   const channelChanged = !!st.channelId && st.channelId !== String(c.channel);
   st.channelId = String(c.channel);
@@ -362,7 +362,7 @@ async function playCmd(guild) {
     return { error: `الإذاعة مجدولة: بتشتغل من ${c.schedule_start} لـ ${c.schedule_end} بس (توقيت القاهرة)، وإحنا بره الوقت دلوقتي — هتشتغل لوحدها أول ما النافذة تفتح.`, scheduled: true, schedule_start: c.schedule_start, schedule_end: c.schedule_end };
   const st = await ensureState(guild);
   if (RECITERS[c.reciter]) st.reciter = c.reciter;
-  st.volume = Math.min(100, Math.max(10, Number(c.volume) || 80));
+  st.volume = Math.min(200, Math.max(10, Number(c.volume) || 80));
   st.loop = c.loop !== false;
   st.channelId = String(c.channel);
   st.manualStop = false;
