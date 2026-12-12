@@ -143,7 +143,7 @@ async function decide(i, aid, kind, note) {
   const ap = (await db.q('SELECT * FROM appeals WHERE id=$1', [aid])).rows[0];
   const c = ap && await cfg.get(ap.guild_id, 'appeals');
   if (!ap || !c) return i.reply({ content: 'الطلب مش موجود.', flags: EPH });
-  if (!(await canDecide(i, c))) return i.reply({ content: 'للإدارة بس.', flags: EPH });
+  if (!(await canDecide(i, c))) return i.reply({ content: 'للإدارة بس (صلاحية حظر الأعضاء Ban Members أو رتبة الطاقم).', flags: EPH });
   if (ap.status !== 'pending') return i.reply({ content: 'اتقرر في الطلب ده قبل كده.', flags: EPH });
   const g = i.guild; const user = await i.client.users.fetch(ap.user_id).catch(() => null);
   let dm; let state;

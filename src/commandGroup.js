@@ -27,6 +27,19 @@ const {
 } = require('discord.js');
 const { err, EPH } = require('./utils');
 
+// أسماء الصلاحيات بالعربي + الإنجليزي عشان رسالة الرفض تبقى واضحة لأي حد
+const PERM_LABELS = {
+  Administrator: 'المسؤول (Administrator)', ManageGuild: 'إدارة السيرفر (Manage Server)',
+  ManageRoles: 'إدارة الرتب (Manage Roles)', ManageChannels: 'إدارة الرومات (Manage Channels)',
+  ManageMessages: 'إدارة الرسائل (Manage Messages)', KickMembers: 'طرد الأعضاء (Kick Members)',
+  BanMembers: 'حظر الأعضاء (Ban Members)', ModerateMembers: 'إشراف الأعضاء (Timeout Members)',
+  ManageNicknames: 'إدارة الألقاب (Manage Nicknames)', ManageEmojisAndStickers: 'إدارة الإيموجي (Manage Expressions)',
+  ManageWebhooks: 'إدارة الويب هوك (Manage Webhooks)', ManageEvents: 'إدارة الفعاليات (Manage Events)',
+  ViewAuditLog: 'عرض سجل التدقيق (View Audit Log)', MuteMembers: 'كتم الأعضاء (Mute Members)',
+  DeafenMembers: 'إصمات الأعضاء (Deafen Members)', MoveMembers: 'نقل الأعضاء (Move Members)',
+  MentionEveryone: 'منشن الكل (Mention Everyone)', ManageThreads: 'إدارة الثريدات (Manage Threads)',
+};
+
 // ---------- تحويل خيار ورقي (من JSON أمر قديم) لـ builder ----------
 function leafOption(o) {
   let b;
@@ -169,7 +182,8 @@ function makeGroup({ name, description, items, extraGroups = {} }) {
       if (!r) return i.reply({ embeds: [err('الفرع ده مش موجود.')], flags: EPH }).catch(() => {});
       // فرض صلاحية Discord الافتراضية بتاعة الأمر الأصلي (الفروع مبتدعمهاش)
       if (r.perms && i.guild && i.memberPermissions && !i.memberPermissions.has(BigInt(r.perms))) {
-        return i.reply({ embeds: [err('معندكش الصلاحية اللازمة لاستخدام الأمر ده.')], flags: EPH }).catch(() => {});
+        const missing = i.memberPermissions.missing(BigInt(r.perms)).map((n) => PERM_LABELS[n] || n);
+        return i.reply({ embeds: [err(missing.length ? `الأمر ده محتاج صلاحية: ${missing.join('، ')}.` : 'الأمر ده محتاج صلاحية إدارية مش معاك.')], flags: EPH }).catch(() => {});
       }
       return r.item.execute(i);
     },

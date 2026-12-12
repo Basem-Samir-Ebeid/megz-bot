@@ -18,7 +18,7 @@ module.exports = {
     const c = await sd.conf(i.guild.id);
     if (!c) return i.editReply('رسائل الإدارة مقفولة أو روم الإدارة مش متحدد. فعّلها من الداشبورد. | Staff DMs are off or the staff channel is not set.');
     const conf = await cfg.get(i.guild.id, 'staffdm');
-    if (!(await sd.isStaff(i.member, conf))) return i.editReply('للإدارة بس. | Staff only.');
+    if (!(await sd.isStaff(i.member, conf))) return i.editReply('للإدارة بس (صلاحية إدارة الرسائل Manage Messages أو رتبة الطاقم). | Staff only (Manage Messages permission or the staff role).');
     if ((cool.get(i.user.id) || 0) > Date.now()) return i.editReply('استنى ثواني قبل الرسالة اللي بعدها. | Slow down a little.');
     cool.set(i.user.id, Date.now() + 5000);
     const user = i.options.getUser('user');

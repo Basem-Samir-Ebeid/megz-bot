@@ -45,7 +45,7 @@ async function submit(i) {
 }
 
 const decide = (accept) => async (i) => {
-  if (!staff(i)) return deny(i, 'للإدارة بس.');
+  if (!staff(i)) return deny(i, 'للإدارة بس (صلاحية إدارة الرتب Manage Roles أو إدارة السيرفر Manage Server).');
   const id = Number(i.customId.split(':')[1]);
   const { rows } = await db.q('SELECT * FROM applications WHERE id=$1 AND guild_id=$2', [id, i.guild.id]);
   const r = rows[0];
