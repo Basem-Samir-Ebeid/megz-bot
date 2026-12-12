@@ -81,7 +81,7 @@ module.exports = [
         return i.reply({ embeds: [embed(lines.join('\n'), '⭐ متصدرو السمعة')], allowedMentions: { parse: [] } });
       }
       // إدارة
-      if (!i.member.permissions.has(PermissionFlagsBits.ManageGuild)) return i.reply({ embeds: [err('الأمر ده للإدارة بس.')], flags: EPH });
+      if (!i.member.permissions.has(PermissionFlagsBits.ManageGuild)) return i.reply({ embeds: [err('الأمر ده للإدارة بس (صلاحية إدارة السيرفر Manage Server).')], flags: EPH });
       const target = i.options.getUser('user');
       if (target.bot) return i.reply({ embeds: [err('مينفعش تعدّل سمعة بوت.')], flags: EPH });
       const total = await reputation.adminAdjust(null, gid, target.id, { mode: sub, amount: i.options.getInteger('amount') });

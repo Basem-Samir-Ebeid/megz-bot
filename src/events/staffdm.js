@@ -200,7 +200,7 @@ async function onInteraction(i) {
     // --- الإدارة ---
     const c = await cfg.get(t.guild_id, 'staffdm');
     if (!i.guild || i.guild.id !== t.guild_id) return i.reply({ content: 'مش هنا. | Not here.', flags: EPH });
-    if (!(await isStaff(i.member, c))) return i.reply({ content: 'للإدارة بس. | Staff only.', flags: EPH });
+    if (!(await isStaff(i.member, c))) return i.reply({ content: 'للإدارة بس (صلاحية إدارة الرسائل Manage Messages أو رتبة الطاقم). | Staff only (Manage Messages permission or the staff role).', flags: EPH });
     if (kind === 'stfR') {
       if (t.status === 'closed' || t.status === 'failed') return i.reply({ content: 'الرسالة دي مقفولة. | This thread is closed.', flags: EPH });
       return i.showModal(new ModalBuilder().setCustomId('stfS:' + t.id).setTitle(`رد على ${sid(t)}`).addComponents(T('text', 'رد الإدارة للعضو | Your reply to the member', 'اكتب الرد...', 1800)));

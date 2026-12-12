@@ -156,7 +156,7 @@ module.exports = [
         .addChannelOption((o) => o.setName('channel').setDescription('الروم النصي').addChannelTypes(ChannelType.GuildText).setRequired(true)))
       .addSubcommand((s) => s.setName('disable').setDescription('إيقاف وضع روم الطلبات')),
     async execute(i) {
-      if (!session.isAdmin(i.member)) return deny(i, 'الأمر ده للإدارة بس.');
+      if (!session.isAdmin(i.member)) return deny(i, 'الأمر ده للإدارة بس (صلاحية المسؤول Administrator أو إدارة السيرفر Manage Server).');
       const sub = i.options.getSubcommand();
       if (sub === 'disable') {
         await cfg.set(i.guild.id, 'music', { request_channel_id: null });
