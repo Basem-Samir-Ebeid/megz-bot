@@ -1,22 +1,49 @@
-// بيبعت الأخطاء المهمة لروم خطأ في ديسكورد عن طريق Webhook (اختياري).
-// اضبط ERROR_WEBHOOK_URL في Environment Variables. من غيره الأخطاء بتتطبع في الـ console بس.
+// بيبعت الأخطاء المهمة لروم خطأ في ديسكورد عن طريق Webhook (اختياري) وبيسجلها
+// في جدول error_log المشترك عشان تظهر في لوحة الأدمن (التنبيهات وتشغيل البوت).
+// اضبط ERROR_WEBHOOK_URL في Environment Variables للويب هوك؛ التسجيل في القاعدة
+// شغال بـ DATABASE_URL اللي البوت بيستخدمه أصلًا.
 const recent = new Map();
+let pool = null;
+
+function logToDb(where, msg) {
+  try {
+    if (!process.env.DATABASE_URL) return Promise.resolve();
+    if (!pool) {
+      const { Pool } = require('pg');
+      pool = new Pool({
+        connectionString: process.env.DATABASE_URL,
+        ssl: { rejectUnauthorized: false },
+        max: 1, connectionTimeoutMillis: 5000, query_timeout: 5000,
+      });
+      pool.on('error', () => {});
+    }
+    return pool.query(`CREATE TABLE IF NOT EXISTS error_log (
+        id BIGSERIAL PRIMARY KEY, source TEXT NOT NULL, where_at TEXT, message TEXT,
+        created_at TIMESTAMPTZ DEFAULT NOW())`)
+      .then(() => pool.query('INSERT INTO error_log(source,where_at,message) VALUES($1,$2,$3)', ['bot', where, msg]))
+      .then(() => pool.query('DELETE FROM error_log WHERE id IN (SELECT id FROM error_log ORDER BY id DESC OFFSET 500)').catch(() => {}))
+      .catch(() => {});
+  } catch { return Promise.resolve(); }
+}
 
 function report(where, error) {
-  const url = process.env.ERROR_WEBHOOK_URL;
-  if (!url) return Promise.resolve();
   const msg = String(error?.stack || error?.message || error).slice(0, 1500);
   const key = `${where}:${msg.slice(0, 200)}`;
   const now = Date.now();
   if ((recent.get(key) || 0) > now - 60000) return Promise.resolve(); // نفس الخطأ مرة في الدقيقة بس
   recent.set(key, now);
   if (recent.size > 100) recent.delete(recent.keys().next().value);
-  return fetch(url, {
-    method: 'POST',
-    headers: { 'content-type': 'application/json' },
-    body: JSON.stringify({ username: 'MeGz errors', content: `🚨 **${where}**\n\`\`\`\n${msg.replace(/```/g, "'''")}\n\`\`\`` }),
-    signal: AbortSignal.timeout(8000),
-  }).catch(() => {});
+  const jobs = [logToDb(where, msg)];
+  const url = process.env.ERROR_WEBHOOK_URL;
+  if (url) {
+    jobs.push(fetch(url, {
+      method: 'POST',
+      headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({ username: 'MeGz errors', content: `🚨 **${where}**\n\`\`\`\n${msg.replace(/```/g, "'''")}\n\`\`\`` }),
+      signal: AbortSignal.timeout(8000),
+    }).catch(() => {}));
+  }
+  return Promise.all(jobs).then(() => {});
 }
 
 // زي report بس بيستنى الإرسال يخلص (بحد أقصى timeoutMs) — مفيد قبل الخروج من العملية زي uncaughtException.
