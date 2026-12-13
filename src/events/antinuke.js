@@ -26,19 +26,19 @@ async function punish(guild, p, uid, action, why) {
     } else if (action === 'timeout') {
       const base = Number(p.antinuke_timeout_minutes) || 60;
       const mins = plus.escalatedTimeout(base, offenses, p.escalation_max_multiplier);
-      if (member.moderatable) { await member.timeout(mins * 60000, `MeGz: ${why}`).catch(() => {}); done = `تايم أوت ${mins} دقيقة (أساسي ${base} × ${plus.multiplierFor(offenses, p.escalation_max_multiplier)} — المخالفة رقم ${offenses})`; }
+      if (member.moderatable) { await member.timeout(mins * 60000, `M̷e̷G̷z̷: ${why}`).catch(() => {}); done = `تايم أوت ${mins} دقيقة (أساسي ${base} × ${plus.multiplierFor(offenses, p.escalation_max_multiplier)} — المخالفة رقم ${offenses})`; }
     } else if (action === 'panic') {
       const r = await plus.startPanic(guild, { reason: `تشغيل تلقائي: ${why}`, attackerId: uid }).catch((e) => ({ ok: false, why: e.message }));
       done = r.ok || r.already ? 'تفعيل وضع الذعر + قفل السيرفر' : `وضع الذعر فشل: ${r.why}`;
-      if (member.bannable) { await member.ban({ reason: `MeGz: ${why}` }).catch(() => {}); done += ' + حظر المهاجم'; }
+      if (member.bannable) { await member.ban({ reason: `M̷e̷G̷z̷: ${why}` }).catch(() => {}); done += ' + حظر المهاجم'; }
     } else if (action === 'remove_admin') {
       const admin = member.roles.cache.filter((r) => r.permissions.has(P.Administrator) && r.editable);
       if (admin.size && (await member.roles.remove(admin).then(() => true, () => false))) {
         done = 'إزالة رتب الإدارة';
         await db.q('INSERT INTO protection_removed(guild_id,user_id,roles) VALUES($1,$2,$3)', [guild.id, uid, admin.map((r) => r.id)]).catch(() => {});
       }
-    } else if (action === 'kick' && member.kickable) { await member.kick(`MeGz: ${why}`).catch(() => {}); done = 'طرد'; }
-    else if (action === 'ban' && member.bannable) { await member.ban({ reason: `MeGz: ${why}` }).catch(() => {}); done = 'حظر'; }
+    } else if (action === 'kick' && member.kickable) { await member.kick(`M̷e̷G̷z̷: ${why}`).catch(() => {}); done = 'طرد'; }
+    else if (action === 'ban' && member.bannable) { await member.ban({ reason: `M̷e̷G̷z̷: ${why}` }).catch(() => {}); done = 'حظر'; }
   }
   const text = `**المنفّذ:** <@${uid}>\n**النشاط:** ${why}\n**الإجراء:** ${done}`;
   plog(guild, p, '🚨 حماية السيرفر', text);
@@ -132,7 +132,7 @@ module.exports = [
         if (!(await access.ok(n.guild.id, 'protection'))) return;
         const p = await cfg.get(n.guild.id, 'protection');
         if (!(p.noadmin_roles || []).includes(n.id) || o.permissions.has(P.Administrator) || !n.permissions.has(P.Administrator)) return;
-        await n.setPermissions(o.permissions, 'MeGz: حماية الرتب').catch(() => {});
+        await n.setPermissions(o.permissions, 'M̷e̷G̷z̷: حماية الرتب').catch(() => {});
         const logs = await n.guild.fetchAuditLogs({ type: AuditLogEvent.RoleUpdate, limit: 3 }).catch(() => null);
         const e = logs?.entries.find((x) => x.targetId === n.id && Date.now() - x.createdTimestamp < 30000);
         plog(n.guild, p, '🛡️ حماية رتبة', `حاول حد يدّي الرتبة ${n} صلاحية Administrator واتلغت.${e ? `\n**المنفّذ:** <@${e.executorId}>` : ''}`);

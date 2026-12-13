@@ -16,7 +16,7 @@ module.exports = [
           for (const ent of c.listing()) (groups[ent.category || 'أخرى'] ||= []).push(`\`/${ent.path}\``);
         } else (groups[c.category || 'أخرى'] ||= []).push(`\`/${c.data.name}\``);
       }
-      const e = embed('كل الأوامر مقسّمة حسب الفئة 👇', '📖 مساعدة MeGz');
+      const e = embed('كل الأوامر مقسّمة حسب الفئة 👇', '📖 مساعدة M̷e̷G̷z̷');
       for (const [k, v] of Object.entries(groups)) {
         // حقل الإمبد سقفه 1024 حرف: بنقسّم الفئات الكبيرة على كذا حقل
         let buf = '';
@@ -42,7 +42,7 @@ module.exports = [
     async execute(i) {
       const c = i.client;
       return i.reply({
-        embeds: [embed('', '✦ MeGz').addFields(
+        embeds: [embed('', '✦ M̷e̷G̷z̷').addFields(
           { name: 'السيرفرات', value: `${c.guilds.cache.size}`, inline: true },
           { name: 'مدة التشغيل', value: fmtMs(process.uptime() * 1000), inline: true },
           { name: 'الرام', value: `${Math.round(process.memoryUsage().rss / 1048576)} MB`, inline: true },

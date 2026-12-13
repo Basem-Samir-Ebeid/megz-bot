@@ -24,7 +24,7 @@ function restyle(o, client) {
     ...o,
     embeds: o.embeds.map((x) => {
       let e; try { e = x && typeof x.toJSON === 'function' ? x.toJSON() : { ...x }; } catch { return x; }
-      if (!e.footer) e.footer = { text: 'MeGz • premium bot', ...(icon ? { icon_url: icon } : {}) };
+      if (!e.footer) e.footer = { text: 'M̷e̷G̷z̷ • premium bot', ...(icon ? { icon_url: icon } : {}) };
       if (e.color === undefined || e.color === null) e.color = COLOR;
       return e;
     }),
@@ -59,7 +59,7 @@ function infoCard(client) {
   const dot = ping < 150 ? '🟢' : ping < 400 ? '🟡' : '🔴';
   const e = new D.EmbedBuilder().setColor(0x06b6d4)
     .setImage(BASE() + '/banner.jpg')
-    .setTitle(`${dot} MeGz شغّال`)
+    .setTitle(`${dot} M̷e̷G̷z̷ شغّال`)
     .setDescription(ping < 400 ? 'كل الأنظمة تعمل بشكل طبيعي' : 'الاتصال بطيء حاليًا')
     .addFields(
       { name: '🌐 السيرفرات', value: String(client.guilds.cache.size), inline: true },
@@ -68,7 +68,7 @@ function infoCard(client) {
       { name: '🧠 الرام', value: `${ram} MB`, inline: true },
       { name: '⏱️ مدة التشغيل', value: dur(client.uptime || 0), inline: true },
     )
-    .setFooter({ text: 'MeGz • premium bot', iconURL: client.user.displayAvatarURL() })
+    .setFooter({ text: 'M̷e̷G̷z̷ • premium bot', iconURL: client.user.displayAvatarURL() })
     .setTimestamp();
   const link = (l, u) => new D.ButtonBuilder().setLabel(l).setStyle(D.ButtonStyle.Link).setURL(u);
   const row = new D.ActionRowBuilder().addComponents(

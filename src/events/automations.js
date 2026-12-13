@@ -23,7 +23,7 @@ async function exec(rule, ctx) {
         case 'role_add': if (a.role && member) await member.roles.add(a.role).catch(() => {}); break;
         case 'role_remove': if (a.role && member) await member.roles.remove(a.role).catch(() => {}); break;
         case 'delete': await message?.delete().catch(() => {}); break;
-        case 'timeout': if (member) await member.timeout((Number(a.minutes) || 5) * 60000, 'MeGz: إجراء آلي').catch(() => {}); break;
+        case 'timeout': if (member) await member.timeout((Number(a.minutes) || 5) * 60000, 'M̷e̷G̷z̷: إجراء آلي').catch(() => {}); break;
         default: break;
       }
     } catch { /* ignore */ }

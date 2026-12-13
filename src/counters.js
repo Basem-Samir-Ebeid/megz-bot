@@ -228,7 +228,7 @@ async function sweepGuild(guild, opts = {}) {
     if (!opts.force && now < (backoff.get(`${guild.id}:${def.channel_id}`) || 0)) { out.skipped++; continue; }
     if (out.renamed >= maxRenames) { out.skipped++; continue; }
     try {
-      await ch.setName(name, 'MeGz: عدّاد إحصائيات');
+      await ch.setName(name, 'M̷e̷G̷z̷: عدّاد إحصائيات');
       st = { ...st, last_name: name, last_rename_at: new Date(now).toISOString(), def_hash: hash, disabled: false, disabled_reason: null };
       states.set(def.channel_id, st);
       await saveState(guild.id, def.channel_id, st).catch(() => {});

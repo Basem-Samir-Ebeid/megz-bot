@@ -50,7 +50,7 @@ async function tempVoiceCleanup(client) {
     const ch = client.channels.cache.get(r.channel_id);
     if (!ch) { await db.q('DELETE FROM temp_voice WHERE channel_id=$1', [r.channel_id]); continue; }
     if (ch.members?.size === 0) {
-      await ch.delete('MeGz: روم مؤقت فاضي').catch(() => {});
+      await ch.delete('M̷e̷G̷z̷: روم مؤقت فاضي').catch(() => {});
       await db.q('DELETE FROM temp_voice WHERE channel_id=$1', [r.channel_id]);
     }
   }

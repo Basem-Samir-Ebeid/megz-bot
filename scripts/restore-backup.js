@@ -20,7 +20,7 @@ function loadBackup(file) {
   const raw = fs.readFileSync(file, 'utf8');
   const data = JSON.parse(raw);
   if (!data || typeof data !== 'object' || !data.tables || typeof data.tables !== 'object') {
-    throw new Error('بنية غير صالحة: الملف لازم يكون فيه كائن "tables" (تصدير MeGz).');
+    throw new Error('بنية غير صالحة: الملف لازم يكون فيه كائن "tables" (تصدير M̷e̷G̷z̷).');
   }
   for (const [name, rows] of Object.entries(data.tables)) {
     if (!Array.isArray(rows)) throw new Error(`بنية غير صالحة: الجدول ${name} مش مصفوفة صفوف.`);

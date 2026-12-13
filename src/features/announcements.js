@@ -78,13 +78,13 @@ async function broadcast(client, cmd) {
   // إمبد رسمي بهوية الإدارة (أوبسيديان ودهبي زي لوحة الأدمن): لون دهبي، سطر مؤلف
   // باسم الإدارة وصورة البوت، عنوان بتاج 👑، وفوتر وتوقيت
   const avatar = client.user?.displayAvatarURL() || '';
-  const author = { name: 'إدارة MeGz الرسمية' };
+  const author = { name: 'إدارة M̷e̷G̷z̷ الرسمية' };
   if (avatar) author.iconURL = avatar;
   const e = new EmbedBuilder()
     .setColor(0xd8b45a)
     .setAuthor(author)
     .setTitle(`👑 ${title}`)
-    .setFooter({ text: 'إعلانات إدارة MeGz' })
+    .setFooter({ text: 'إعلانات إدارة M̷e̷G̷z̷' })
     .setTimestamp();
   if (body) e.setDescription(body);
   // تفضيل روم الأدمن + الإنشاء التلقائي من إعدادات المنصة (بيتقرأ من كاش access.platform)

@@ -39,7 +39,7 @@ function report(where, error) {
     jobs.push(fetch(url, {
       method: 'POST',
       headers: { 'content-type': 'application/json' },
-      body: JSON.stringify({ username: 'MeGz errors', content: `🚨 **${where}**\n\`\`\`\n${msg.replace(/```/g, "'''")}\n\`\`\`` }),
+      body: JSON.stringify({ username: 'M̷e̷G̷z̷ errors', content: `🚨 **${where}**\n\`\`\`\n${msg.replace(/```/g, "'''")}\n\`\`\`` }),
       signal: AbortSignal.timeout(8000),
     }).catch(() => {}));
   }
