@@ -1,7 +1,7 @@
 {
   "name": "megz-bot",
   "version": "1.0.0",
-  "description": "MeGz - all-in-one Discord bot",
+  "description": "M̷e̷G̷z̷ - all-in-one Discord bot",
   "main": "index.js",
   "scripts": {
     "start": "node index.js"

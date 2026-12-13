@@ -58,7 +58,7 @@ module.exports = {
   _validateCommandBody: validateCommandBody,
   async execute(client) {
     await db.init();
-    console.log(`✅ MeGz شغال كـ ${client.user.tag} | ${client.guilds.cache.size} سيرفر`);
+    console.log(`✅ M̷e̷G̷z̷ شغال كـ ${client.user.tag} | ${client.guilds.cache.size} سيرفر`);
 
     require('../invites').init(client);
     startHeartbeat(client);
@@ -66,7 +66,7 @@ module.exports = {
     startJobs(client);
     try { require('../commands/games').startContinuous(client); } catch (e) { console.error('[contgame]', e.message); }
 
-    client.user.setPresence({ activities: [{ name: '/help | MeGz', type: ActivityType.Playing }], status: 'online' });
+    client.user.setPresence({ activities: [{ name: '/help | M̷e̷G̷z̷', type: ActivityType.Playing }], status: 'online' });
 
     // نشر الأوامر — بس عند تغيّرها: بنقارن هاش sha256 للبيانات بالمحفوظ في bot_meta وبنتخطى الـ REST PUT لو متطابق.
     // FORCE_COMMAND_DEPLOY=1 بيفرض إعادة النشر. بعد كل نشر ناجح بنحفظ الهاش + ميتاداتا الأوامر كاملة (الداشبورد بيقراها من bot_meta).

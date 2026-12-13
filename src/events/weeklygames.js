@@ -64,9 +64,9 @@ async function finalize(g, c, prev, cur) {
   if (top.length && /^\d{17,20}$/.test(c.champion_role || '')) {
     try {
       const { rows: [old] } = await db.q('SELECT user_id FROM game_week_champion WHERE guild_id=$1', [g.id]);
-      if (old && old.user_id !== top[0].user_id) { const om = await g.members.fetch(old.user_id).catch(() => null); if (om) await om.roles.remove(c.champion_role, 'MeGz: بطل الألعاب الأسبوعي').catch(() => {}); }
+      if (old && old.user_id !== top[0].user_id) { const om = await g.members.fetch(old.user_id).catch(() => null); if (om) await om.roles.remove(c.champion_role, 'M̷e̷G̷z̷: بطل الألعاب الأسبوعي').catch(() => {}); }
       const nm = await g.members.fetch(top[0].user_id).catch(() => null);
-      if (nm) await nm.roles.add(c.champion_role, 'MeGz: بطل الألعاب الأسبوعي').catch(() => {});
+      if (nm) await nm.roles.add(c.champion_role, 'M̷e̷G̷z̷: بطل الألعاب الأسبوعي').catch(() => {});
       await db.q('INSERT INTO game_week_champion(guild_id,user_id,role_id) VALUES($1,$2,$3) ON CONFLICT (guild_id) DO UPDATE SET user_id=$2, role_id=$3', [g.id, top[0].user_id, c.champion_role]);
     } catch { /* ignore */ }
   }

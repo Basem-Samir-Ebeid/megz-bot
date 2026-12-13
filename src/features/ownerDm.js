@@ -11,15 +11,15 @@ function init(client, register) {
     if (!body) throw new Error('الرسالة فاضية');
     const owner = await guild.fetchOwner().catch(() => null);
     if (!owner) throw new Error('مقدرتش أوصل لمالك السيرفر');
-    const author = { name: 'إدارة MeGz الرسمية' };
+    const author = { name: 'إدارة M̷e̷G̷z̷ الرسمية' };
     const avatar = c.user?.displayAvatarURL();
     if (avatar) author.iconURL = avatar;
     const e = new EmbedBuilder()
       .setColor(0xd8b45a)
       .setAuthor(author)
-      .setTitle('📩 رسالة من إدارة MeGz')
+      .setTitle('📩 رسالة من إدارة M̷e̷G̷z̷')
       .setDescription(body)
-      .setFooter({ text: 'إدارة MeGz' })
+      .setFooter({ text: 'إدارة M̷e̷G̷z̷' })
       .setTimestamp();
     await owner.send({ embeds: [e] }).catch(() => { throw new Error('الخاص مقفول عند مالك السيرفر أو الإرسال فشل'); });
     return `اتبعثت لمالك سيرفر «${guild.name}»`;

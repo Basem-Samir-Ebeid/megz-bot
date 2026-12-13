@@ -134,8 +134,8 @@ async function checkReferralNotices(client) {
     const referred = client.guilds.cache.get(r.referred_guild);
     const embed = new EmbedBuilder().setColor(0xf1c40f).setTitle('🎉 مكافأة إحالة وصلت!')
       .setDescription(r.reward_kind === 'credit'
-        ? `سيرفر **${referred?.name || r.referred_guild}** اشترك في MeGz عن طريق رابط إحالة سيرفرك **${guild.name}**، فاتسجل لك **30 يوم** رصيد إحالة — هيتضافوا تلقائيًا مع أول تجديد أو تفعيل لاشتراك سيرفرك. شكرًا إنك بتكبّر مجتمع MeGz 💛`
-        : `سيرفر **${referred?.name || r.referred_guild}** اشترك في MeGz عن طريق رابط إحالة سيرفرك **${guild.name}**، فاتضاف **30 يوم** لاشتراك سيرفرك الحالي تلقائيًا. شكرًا إنك بتكبّر مجتمع MeGz 💛`);
+        ? `سيرفر **${referred?.name || r.referred_guild}** اشترك في M̷e̷G̷z̷ عن طريق رابط إحالة سيرفرك **${guild.name}**، فاتسجل لك **30 يوم** رصيد إحالة — هيتضافوا تلقائيًا مع أول تجديد أو تفعيل لاشتراك سيرفرك. شكرًا إنك بتكبّر مجتمع M̷e̷G̷z̷ 💛`
+        : `سيرفر **${referred?.name || r.referred_guild}** اشترك في M̷e̷G̷z̷ عن طريق رابط إحالة سيرفرك **${guild.name}**، فاتضاف **30 يوم** لاشتراك سيرفرك الحالي تلقائيًا. شكرًا إنك بتكبّر مجتمع M̷e̷G̷z̷ 💛`);
     try {
       await owner.send({ embeds: [embed] });
       await db.q('UPDATE guild_referrals SET notified_at=NOW() WHERE id=$1', [r.id]);

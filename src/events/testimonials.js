@@ -44,7 +44,7 @@ async function ask(client, g) {
   const owner = await client.users.fetch(guild.ownerId).catch(() => null);
   if (!owner) return;
   const embed = new EmbedBuilder().setColor(GOLD).setTitle('⭐ رأيك يهمنا!')
-    .setDescription(`أهلًا بيك! سيرفر **${guild.name}** مع MeGz بقاله فترة، ويهمنا نسمع رأيك بصراحة عشان نطوّر الخدمة.\nقيّم تجربتك بالنجوم، ولو حابب اكتب تعليق قصير — ومش هيتنشر أي حاجة غير بموافقتك الصريحة.`);
+    .setDescription(`أهلًا بيك! سيرفر **${guild.name}** مع M̷e̷G̷z̷ بقاله فترة، ويهمنا نسمع رأيك بصراحة عشان نطوّر الخدمة.\nقيّم تجربتك بالنجوم، ولو حابب اكتب تعليق قصير — ومش هيتنشر أي حاجة غير بموافقتك الصريحة.`);
   const row = new ActionRowBuilder().addComponents(
     [1, 2, 3, 4, 5].map((n) => new ButtonBuilder()
       .setCustomId(`tst:star:${g.guild_id}:${n}`)
@@ -87,7 +87,7 @@ async function handleInteraction(client, interaction) {
   }
 
   if (interaction.isButton() && kind === 'comment') {
-    const modal = new ModalBuilder().setCustomId(`tst:modal:${gid}`).setTitle('تعليقك على MeGz');
+    const modal = new ModalBuilder().setCustomId(`tst:modal:${gid}`).setTitle('تعليقك على M̷e̷G̷z̷');
     modal.addComponents(new ActionRowBuilder().addComponents(
       new TextInputBuilder().setCustomId('text').setLabel('اكتب تعليقك القصير (اختياري)')
         .setStyle(TextInputStyle.Paragraph).setRequired(false).setMaxLength(300)
@@ -100,14 +100,14 @@ async function handleInteraction(client, interaction) {
     const p = pending.get(uid);
     if (!p || p.gid !== gid) { await interaction.reply({ content: 'انتهت الجلسة — لو جالك سؤال التقييم تاني ابدأ من النجوم.' }).catch(() => {}); return; }
     p.text = (interaction.fields.getTextInputValue('text') || '').trim().slice(0, 300);
-    await interaction.reply({ content: 'تمام، استلمت تعليقك. آخر خطوة: موافق إننا ننشر تقييمك وتعليقك في صفحة MeGz باسم سيرفرك؟', components: [consentRow(gid)] }).catch(() => {});
+    await interaction.reply({ content: 'تمام، استلمت تعليقك. آخر خطوة: موافق إننا ننشر تقييمك وتعليقك في صفحة M̷e̷G̷z̷ باسم سيرفرك؟', components: [consentRow(gid)] }).catch(() => {});
     return;
   }
 
   if (interaction.isButton() && kind === 'skip') {
     const p = pending.get(uid);
     if (!p || p.gid !== gid) { await interaction.reply({ content: 'انتهت الجلسة — لو جالك سؤال التقييم تاني ابدأ من النجوم.' }).catch(() => {}); return; }
-    await interaction.reply({ content: 'آخر خطوة: موافق إننا ننشر تقييمك في صفحة MeGz باسم سيرفرك؟', components: [consentRow(gid)] }).catch(() => {});
+    await interaction.reply({ content: 'آخر خطوة: موافق إننا ننشر تقييمك في صفحة M̷e̷G̷z̷ باسم سيرفرك؟', components: [consentRow(gid)] }).catch(() => {});
     return;
   }
 
@@ -122,7 +122,7 @@ async function handleInteraction(client, interaction) {
     pending.delete(uid);
     await interaction.reply({
       content: consent
-        ? '🎉 شكرًا ليك! رأيك وصلنا، وبعد مراجعته هيظهر في صفحة MeGz باسم سيرفرك.'
+        ? '🎉 شكرًا ليك! رأيك وصلنا، وبعد مراجعته هيظهر في صفحة M̷e̷G̷z̷ باسم سيرفرك.'
         : 'تمام، اتسجل تقييمك عندنا للتحسين الداخلي ومش هيتنشر. شكرًا على صراحتك 💛',
     }).catch(() => {});
   }

@@ -63,7 +63,7 @@ async function sweepGuild(guild) {
   const { rows: old } = await db.q('SELECT * FROM birthday_roles WHERE guild_id=$1 AND on_date<>$2', [guild.id, today]);
   const stale = on ? old : (await db.q('SELECT * FROM birthday_roles WHERE guild_id=$1', [guild.id])).rows;
   for (const r of stale) {
-    if (role && !roleProblem(guild, role)) { const m = await guild.members.fetch(r.user_id).catch(() => null); await m?.roles.remove(role, 'MeGz: انتهى يوم الميلاد').catch(() => {}); }
+    if (role && !roleProblem(guild, role)) { const m = await guild.members.fetch(r.user_id).catch(() => null); await m?.roles.remove(role, 'M̷e̷G̷z̷: انتهى يوم الميلاد').catch(() => {}); }
     await db.q('DELETE FROM birthday_roles WHERE guild_id=$1 AND user_id=$2', [guild.id, r.user_id]);
   }
   if (!on) return; // الخدمة مقفولة: بنشيل الرتب المتبقية بس (تراجع) ومنهنّيش
@@ -79,7 +79,7 @@ async function sweepGuild(guild) {
     const m = await guild.members.fetch(r.user_id).catch(() => null); if (!m) continue;
     const text = String(c.message || '🎂 كل سنة وانت طيب {user}!').replace(/\{user\}/g, `<@${m.id}>`).replace(/\{server\}/g, guild.name).slice(0, 1500);
     await ch.send({ content: `<@${m.id}>`, embeds: [embed(text, '🎉 عيد ميلاد سعيد')], allowedMentions: { users: [m.id] } }).catch(() => {});
-    if (roleOk) { await m.roles.add(role, 'MeGz: عيد ميلاده').then(() => db.q('INSERT INTO birthday_roles(guild_id,user_id,on_date) VALUES($1,$2,$3) ON CONFLICT (guild_id,user_id) DO UPDATE SET on_date=$3', [guild.id, m.id, today])).catch(() => {}); }
+    if (roleOk) { await m.roles.add(role, 'M̷e̷G̷z̷: عيد ميلاده').then(() => db.q('INSERT INTO birthday_roles(guild_id,user_id,on_date) VALUES($1,$2,$3) ON CONFLICT (guild_id,user_id) DO UPDATE SET on_date=$3', [guild.id, m.id, today])).catch(() => {}); }
   }
 }
 

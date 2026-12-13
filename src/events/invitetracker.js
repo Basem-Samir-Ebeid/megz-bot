@@ -158,7 +158,7 @@ async function rewards(guild, c) {
     for (const r of rows) {
       const m = await guild.members.fetch(r.inviter_id).catch(() => null);
       await db.q('INSERT INTO invite_rewards_given(guild_id,user_id,role_id) VALUES($1,$2,$3) ON CONFLICT DO NOTHING', [guild.id, r.inviter_id, role.id]);
-      if (m) await m.roles.add(role, `MeGz: ${rw.invites} دعوة`).catch(() => {});
+      if (m) await m.roles.add(role, `M̷e̷G̷z̷: ${rw.invites} دعوة`).catch(() => {});
     }
   }
 }

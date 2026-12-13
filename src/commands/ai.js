@@ -19,7 +19,7 @@ module.exports = [
     category,
     data: new B().setName('ai').setDescription('الذكاء الاصطناعي: اسأل، اختار موديل، شوف رصيدك')
       .setContexts(InteractionContextType.Guild, InteractionContextType.BotDM)
-      .addSubcommand((s) => s.setName('ask').setDescription('اسأل MeGz سؤال')
+      .addSubcommand((s) => s.setName('ask').setDescription('اسأل M̷e̷G̷z̷ سؤال')
         .addStringOption((o) => o.setName('prompt').setDescription('سؤالك').setRequired(true).setMaxLength(2000))
         .addStringOption((o) => o.setName('model').setDescription('موديل معين للرد ده بس (من /ai models)')))
       .addSubcommand((s) => s.setName('model').setDescription('اختار الموديل اللي يرد عليك دايمًا'))

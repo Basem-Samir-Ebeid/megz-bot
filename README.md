@@ -1,4 +1,4 @@
-# MeGz Bot ✦
+# M̷e̷G̷z̷ Bot ✦
 
 بوت ديسكورد شامل (discord.js v14 + Neon PostgreSQL).
 

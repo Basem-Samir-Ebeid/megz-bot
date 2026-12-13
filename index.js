@@ -65,7 +65,7 @@ let shuttingDown = false;
 async function shutdown(signal) {
   if (shuttingDown) return;
   shuttingDown = true;
-  console.log(`[${signal}] إيقاف MeGz...`);
+  console.log(`[${signal}] إيقاف M̷e̷G̷z̷...`);
   try { await client.destroy(); } catch { /* */ }
   try {
     const db = require('./src/db');

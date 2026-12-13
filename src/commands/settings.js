@@ -69,7 +69,7 @@ module.exports = [
           `**منع السبام:** ${onOff(s.automod_spam)}`,
           `**كلمات ممنوعة:** ${s.automod_words ? s.automod_words : '—'}`,
           `**التذاكر:** ${s.ticket_category ? `<#${s.ticket_category}>` : '—'}`,
-        ].join('\n'), '⚙️ إعدادات MeGz')],
+        ].join('\n'), '⚙️ إعدادات M̷e̷G̷z̷')],
         flags: EPH,
       });
     },

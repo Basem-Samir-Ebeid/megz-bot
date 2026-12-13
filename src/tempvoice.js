@@ -196,7 +196,7 @@ async function apply(action, channel, row, actor, targetId, value) {
       await channel.permissionOverwrites.edit(actor, { ManageChannels: true, MoveMembers: true, Connect: true, ViewChannel: true });
       return '🙋 بقيت مالك الروم';
     }
-    case 'delete': await db.q('DELETE FROM temp_voice WHERE channel_id=$1', [channel.id]); await channel.delete('MeGz: حذف بواسطة المالك'); return '🗑️ اتحذف الروم';
+    case 'delete': await db.q('DELETE FROM temp_voice WHERE channel_id=$1', [channel.id]); await channel.delete('M̷e̷G̷z̷: حذف بواسطة المالك'); return '🗑️ اتحذف الروم';
     default: return '❌ إجراء غير معروف';
   }
 }

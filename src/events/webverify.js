@@ -81,13 +81,13 @@ async function grantWeb(member, c) {
   const prob = roleProblem(guild, primary);
   if (prob) return { error: 'role', prob };
   try {
-    await member.roles.add(primary, 'MeGz: عدّى التحقق عبر الويب');
+    await member.roles.add(primary, 'M̷e̷G̷z̷: عدّى التحقق عبر الويب');
     for (const id of ids.slice(1)) {
       const r = guild.roles.cache.get(id);
-      if (!roleProblem(guild, r)) await member.roles.add(r, 'MeGz: عدّى التحقق عبر الويب').catch(() => {});
+      if (!roleProblem(guild, r)) await member.roles.add(r, 'M̷e̷G̷z̷: عدّى التحقق عبر الويب').catch(() => {});
     }
     if (c.unverified_role && member.roles.cache.has(c.unverified_role)) {
-      await member.roles.remove(c.unverified_role, 'MeGz: اتحقق عبر الويب').catch(() => {});
+      await member.roles.remove(c.unverified_role, 'M̷e̷G̷z̷: اتحقق عبر الويب').catch(() => {});
     }
   } catch (e) { return { error: 'add', prob: String(e?.message || e) }; }
   // إنهاء مهلة التحقق لو شغالة (نفس جدول verify_deadline بتاع events/verify.js)
