@@ -71,7 +71,7 @@ module.exports = [
       if (sub === 'list') {
         if (!cmds.length) return i.reply({ embeds: [err('مفيش أوامر مخصصة في السيرفر ده لسه. ضيفها من الداشبورد.')], flags: EPH });
         const prefix = String(c.prefix || '!').trim() || '!';
-        const list = cmds.map((x) => `\`${prefix}${String(x.name || '').trim()}\`${x.actions_enabled ? ' ⚙️ أكشنز مفعّلة' : ''}`).join('\n');
+        const list = cmds.map((x) => `\`${prefix}${String(x.name || '').trim()}\`${x.kind === 'income' ? ' 💰 دخل' : ''}${(x.buttons || []).length ? ' 🔘 أزرار' : ''}${(x.conditions || []).length ? ' 🔀 شروط' : ''}${x.actions_enabled ? ' ⚙️ أكشنز مفعّلة' : ''}`).join('\n');
         return i.reply({ embeds: [embed(list.slice(0, 4000), 'الأوامر المخصصة')], flags: EPH });
       }
       if (sub === 'preview') {

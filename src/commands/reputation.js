@@ -19,8 +19,9 @@ const REASON = {
 
 async function announceLog(i, conf, fromUser, toUser, points, reason) {
   if (!conf.log_channel) return;
+  const { name, emoji } = reputation.label(conf);
   const ch = i.guild.channels.cache.get(conf.log_channel);
-  if (ch) ch.send({ embeds: [embed(`${fromUser} ادّى **${points}** نقطة سمعة لـ ${toUser}${reason ? `\n💬 ${reason}` : ''}`, '⭐ سمعة جديدة')], allowedMentions: { parse: [] } }).catch(() => {});
+  if (ch) ch.send({ embeds: [embed(`${fromUser} ادّى **${points}** نقطة ${name} لـ ${toUser}${reason ? `\n💬 ${reason}` : ''}`, `${emoji} ${name} جديدة`)], allowedMentions: { parse: [] } }).catch(() => {});
 }
 
 async function doGive(i, fromUser, target, reason, source) {
@@ -33,7 +34,8 @@ async function doGive(i, fromUser, target, reason, source) {
   // تغذية مهمة rep_given (عدّاد) — فشلها مش بيبوّظ المنح
   quests.trackEvent(null, i.guild.id, fromUser.id, 'rep_given', 1).catch(() => {});
   await announceLog(i, conf, fromUser, target, r.points, reason);
-  return { ok: true, msg: `ادّيت **${r.points}** نقطة سمعة لـ ${target} ⭐ (إجمالي سمعته هنا: **${r.total}**)` };
+  const { name, emoji } = reputation.label(conf);
+  return { ok: true, msg: `ادّيت **${r.points}** نقطة ${name} لـ ${target} ${emoji} (إجمالي ${name}ه هنا: **${r.total}**)` };
 }
 
 const userOpt = (o) => o.setName('user').setDescription('العضو').setRequired(true);
@@ -57,6 +59,8 @@ module.exports = [
     async execute(i) {
       const sub = i.options.getSubcommand();
       const gid = i.guild.id;
+      const conf = await reputation.getCfg(gid);
+      const { name: repName, emoji: repEmoji } = reputation.label(conf);
       if (!(await access.ok(gid, 'reputation', i.user.id))) return i.reply({ embeds: [err('خدمة السمعة غير متاحة حاليًا.')], flags: EPH });
       if (sub === 'give') {
         const target = i.options.getUser('user');
@@ -69,23 +73,23 @@ module.exports = [
         const g = await reputation.globalTotal(null, target.id);
         return i.reply({
           embeds: [embed(
-            `⭐ نقاط السمعة هنا: **${p.points}**${p.rank ? ` (الترتيب #${p.rank})` : ''}\n📥 استلم: **${p.received}** مرة · 📤 ادّى: **${p.given}** مرة\n🌍 الإجمالي العالمي: **${g.total}** نقطة من **${g.guilds}** سيرفر`,
-            `⭐ سمعة ${target.username}`)],
+            `${repEmoji} نقاط ${repName} هنا: **${p.points}**${p.rank ? ` (الترتيب #${p.rank})` : ''}\n📥 استلم: **${p.received}** مرة · 📤 ادّى: **${p.given}** مرة\n🌍 الإجمالي العالمي: **${g.total}** نقطة من **${g.guilds}** سيرفر`,
+            `${repEmoji} ${repName} ${target.username}`)],
         });
       }
       if (sub === 'top') {
         const rows = await reputation.top(null, gid, 10);
-        if (!rows.length) return i.reply({ embeds: [embed('لسه مفيش نقاط سمعة في السيرفر — كون أول واحد يوزّع شكر! ⭐')], flags: EPH });
+        if (!rows.length) return i.reply({ embeds: [embed(`لسه مفيش نقاط ${repName} في السيرفر — كون أول واحد يوزّع شكر! ${repEmoji}`)], flags: EPH });
         const medals = ['🥇', '🥈', '🥉'];
         const lines = rows.map((r, n) => `${medals[n] || `**${n + 1}.**`} <@${r.user_id}> — **${r.points}** نقطة`);
-        return i.reply({ embeds: [embed(lines.join('\n'), '⭐ متصدرو السمعة')], allowedMentions: { parse: [] } });
+        return i.reply({ embeds: [embed(lines.join('\n'), `${repEmoji} متصدرو ${repName}`)], allowedMentions: { parse: [] } });
       }
       // إدارة
       if (!i.member.permissions.has(PermissionFlagsBits.ManageGuild)) return i.reply({ embeds: [err('الأمر ده للإدارة بس.')], flags: EPH });
       const target = i.options.getUser('user');
       if (target.bot) return i.reply({ embeds: [err('مينفعش تعدّل سمعة بوت.')], flags: EPH });
       const total = await reputation.adminAdjust(null, gid, target.id, { mode: sub, amount: i.options.getInteger('amount') });
-      return i.reply({ embeds: [ok(`سمعة ${target} بقت **${total}** نقطة.`)], flags: EPH });
+      return i.reply({ embeds: [ok(`${repName} ${target} بقت **${total}** نقطة ${repEmoji}`)], flags: EPH });
     },
   },
 ];

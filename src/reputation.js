@@ -15,6 +15,8 @@ const cfg = require('./config');
 cfg.DEFAULTS.reputation = {
   enabled: true, cooldown_hours: 12, thanks_detection: true, thanks_cooldown_hours: 12,
   daily_cap: 3, points_per_rep: 1, log_channel: null, global_card_enabled: true,
+  // اسم/إيموجي قابلين للتغيير لكل سيرفر (منفصلين تمامًا عن XP والعملات)
+  name: 'سمعة', emoji: '⭐',
 };
 const DEFAULT_CFG = cfg.DEFAULTS.reputation;
 
@@ -158,7 +160,14 @@ async function adminAdjust(deps, gid, uid, { mode, amount }) {
   return p.points;
 }
 
+// تسمية العرض من الإعدادات (تنضيف صارم: الاسم حتى 30 حرف والإيموجي حتى 32)
+function label(conf) {
+  const name = String(conf?.name || 'سمعة').trim().slice(0, 30) || 'سمعة';
+  const emoji = String(conf?.emoji || '⭐').trim().slice(0, 32) || '⭐';
+  return { name, emoji };
+}
+
 module.exports = {
-  DEFAULT_CFG, getCfg, ensure, giveRep, profile, top, globalTotal, adminAdjust,
+  DEFAULT_CFG, getCfg, label, ensure, giveRep, profile, top, globalTotal, adminAdjust,
   _pure: { normAr, detectThanks, canGive, validateGive, dayKeyOf },
 };
