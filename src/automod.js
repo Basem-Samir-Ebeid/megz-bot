@@ -13,6 +13,7 @@ const sv = require('./services');
 const access = require('./access');
 const { embed } = require('./utils');
 const { log } = require('./log');
+const arabicFilter = require('./arabicFilter');
 
 // ===================== ثوابت قائمة التصيّد =====================
 // المصدر الأساسي (تم التحقق منه بـ curl أثناء البناء: 200، ‏36,749 دومين، دومين واحد في كل سطر):
@@ -712,7 +713,11 @@ async function handle(msg, s, cid) {
   // 4) كلمات ممنوعة
   if (!reason && s.automod_words) {
     const words = s.automod_words.split(/[,،]/).map((w) => w.trim()).filter(Boolean);
-    if (words.some((w) => new RegExp(`(^|[^\\p{L}\\p{N}])${escRe(w)}([^\\p{L}\\p{N}]|$)`, 'iu').test(text))) { reason = 'رسالتك فيها كلمة ممنوعة'; ruleKey = 'words'; }
+    const exact = words.some((w) => new RegExp(`(^|[^\\p{L}\\p{N}])${escRe(w)}([^\\p{L}\\p{N}]|$)`, 'iu').test(text));
+    // الفلتر الذكي (تشكيل/تطويل/تكرار/فرانكو/ليت/فصل حروف) — يقدر يتقفل من الداشبورد
+    const smart = s.automod_words_smart !== false && s.automod_words_smart !== 'false'
+      && !!arabicFilter.findBanned(text, words);
+    if (exact || smart) { reason = 'رسالتك فيها كلمة ممنوعة'; ruleKey = 'words'; }
   }
   // 5) ريجكس المشرفين
   if (!reason && text) {
