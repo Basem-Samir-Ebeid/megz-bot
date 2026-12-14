@@ -203,6 +203,7 @@ Object.assign(modals, {
 });
 
 Object.assign(buttons, require('./commands/games').buttons);
+Object.assign(buttons, require('./automod').buttons); // أزرار تأكيد الرقابة الذكية (aimod:*)
 
 const extra = require('./extraHandlers');
 Object.assign(buttons, extra.buttons);
