@@ -23,16 +23,29 @@ function rr(ctx, x, y, w, h, r) {
   ctx.arcTo(x, y + h, x, y, r); ctx.arcTo(x, y, x + w, y, r); ctx.closePath();
 }
 
-async function rankCard({ username, avatarUrl, level, xp, need, rank, vlevel, bg, color, prestige }) {
+// بريسيتات خلفية جاهزة (تدرّج لونين + لون مميز افتراضي) — صورة الخلفية لو موجودة بتكسب دايمًا
+const RANK_PRESETS = {
+  violet: ['#12082e', '#2a1470', '#7c5cff'],
+  obsidian: ['#0a0a0a', '#1c1a14', '#c9a227'],
+  ocean: ['#04182b', '#0a3a5c', '#22b8f0'],
+  sunset: ['#2b0a1e', '#7a1e3f', '#ff8a3d'],
+  forest: ['#071a10', '#12402a', '#2ecc71'],
+  rose: ['#26081a', '#5c1440', '#ff5c9e'],
+  midnight: ['#050914', '#101c3a', '#5c8aff'],
+  ember: ['#1c0703', '#4a1408', '#ff5a2a'],
+};
+
+async function rankCard({ username, avatarUrl, level, xp, need, rank, vlevel, bg, color, prestige, preset }) {
   fonts();
   const W = 900, H = 260;
   const c = createCanvas(W, H), ctx = c.getContext('2d');
-  const accent = /^#[0-9a-f]{6}$/i.test(color || '') ? color : '#7c5cff';
+  const presetDef = RANK_PRESETS[String(preset || '').toLowerCase()] || RANK_PRESETS.violet;
+  const accent = /^#[0-9a-f]{6}$/i.test(color || '') ? color : presetDef[2];
   let ok = false;
   if (bg && /^https?:\/\//.test(bg)) {
     try { const img = await withTimeout(loadImage(bg), 8000); const r = Math.max(W / img.width, H / img.height); ctx.drawImage(img, (W - img.width * r) / 2, (H - img.height * r) / 2, img.width * r, img.height * r); ok = true; } catch (e) { console.error('[rankCard] bg failed:', e.message); }
   }
-  if (!ok) { const g = ctx.createLinearGradient(0, 0, W, H); g.addColorStop(0, '#12082e'); g.addColorStop(1, '#2a1470'); ctx.fillStyle = g; ctx.fillRect(0, 0, W, H); }
+  if (!ok) { const g = ctx.createLinearGradient(0, 0, W, H); g.addColorStop(0, presetDef[0]); g.addColorStop(1, presetDef[1]); ctx.fillStyle = g; ctx.fillRect(0, 0, W, H); }
   ctx.fillStyle = 'rgba(0,0,0,.55)'; ctx.fillRect(0, 0, W, H);
 
   const R = 80, cx = 130, cy = H / 2;
@@ -51,4 +64,4 @@ async function rankCard({ username, avatarUrl, level, xp, need, rank, vlevel, bg
   return c.toBuffer('image/png');
 }
 
-module.exports = { rankCard };
+module.exports = { rankCard, RANK_PRESETS };
