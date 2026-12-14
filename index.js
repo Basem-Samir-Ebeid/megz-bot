@@ -1,6 +1,4 @@
 require('dotenv').config();
-const fs = require('fs');
-const path = require('path');
 const { Client, GatewayIntentBits, Partials, Collection } = require('discord.js');
 
 if (!process.env.DISCORD_TOKEN || !process.env.DATABASE_URL) {
@@ -37,11 +35,9 @@ const client = new Client({
 
 client.commands = new Collection();
 
-const load = (dir, fn) => {
-  for (const f of fs.readdirSync(path.join(__dirname, 'src', dir)).filter((x) => x.endsWith('.js'))) {
-    for (const item of [].concat(require(`./src/${dir}/${f}`))) fn(item);
-  }
-};
+// تحميل ملف-ملف مع تخطّي البايظ (src/loader.js): ملف واحد بايظ مبيوقّعش الإقلاع كله.
+const { loadDir } = require('./src/loader');
+const load = (dir, fn) => loadDir(__dirname, dir, fn);
 
 load('commands', (c) => client.commands.set(c.data.name, c));
 load('events', (e) => {
