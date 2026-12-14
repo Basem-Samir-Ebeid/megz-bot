@@ -3,6 +3,7 @@ const db = require('../../db');
 const cfg = require('../../config');
 const { embed, ok, err, EPH, fmtMs } = require('../../utils');
 const econ = require('../../features/econitems');
+const stocks = require('../../stocks');
 
 const eco = '💰 الاقتصاد';
 const guildOnly = (b) => b.setContexts(InteractionContextType.Guild);
@@ -325,6 +326,45 @@ module.exports = [
       const amt = rand(ec.hunt_min, Math.max(ec.hunt_min, ec.hunt_max));
       await econ.credit(i.guild.id, i.user.id, amt, 'hunt', null);
       return i.reply({ embeds: [ok(`اصطدت ${prey[rand(0, prey.length - 1)]} وبعته بـ **${amt}** عملة 🏹`)] });
+    },
+  },
+  {
+    category: eco,
+    data: guildOnly(new B().setName('stock').setDescription('بورصة محاكاة بعملات السيرفر 📈')
+      .addSubcommand((s) => s.setName('list').setDescription('أسعار الأسهم دلوقتي'))
+      .addSubcommand((s) => s.setName('buy').setDescription('اشتري أسهم')
+        .addStringOption((o) => o.setName('symbol').setDescription('رمز السهم (من /eco stock list)').setRequired(true))
+        .addIntegerOption((o) => o.setName('qty').setDescription('عدد الأسهم').setMinValue(1).setMaxValue(10000).setRequired(true)))
+      .addSubcommand((s) => s.setName('sell').setDescription('بيع أسهم من محفظتك (رسم 1%)')
+        .addStringOption((o) => o.setName('symbol').setDescription('رمز السهم').setRequired(true))
+        .addIntegerOption((o) => o.setName('qty').setDescription('عدد الأسهم').setMinValue(1).setMaxValue(10000).setRequired(true)))
+      .addSubcommand((s) => s.setName('portfolio').setDescription('محفظتك وقيمتها ومكسبك/خسارتك')
+        .addUserOption((o) => o.setName('user').setDescription('العضو')))),
+    async execute(i) {
+      const sub = i.options.getSubcommand();
+      const gid = i.guild.id;
+      if (sub === 'list') {
+        const lines = stocks.market().map((q) => `${q.change24 >= 0 ? '🟢' : '🔴'} **${q.symbol}** ${q.name} — **${num(Math.round(q.price))}** عملة (${q.change24 >= 0 ? '+' : ''}${q.change24.toFixed(1)}% آخر 24 ساعة)`);
+        return i.reply({ embeds: [embed([...lines, '', 'الأسعار محاكاة وبتتغير كل ساعة — اشتري بـ `/eco stock buy`'].join('\n'), '📈 بورصة M̷e̷G̷z̷')] });
+      }
+      if (sub === 'portfolio') {
+        const u = i.options.getUser('user') || i.user;
+        const p = await stocks.portfolio(null, gid, u.id);
+        if (!p.items.length) return i.reply({ embeds: [embed(`${u} معندوش أسهم لسه — شوف الأسعار بـ \`/eco stock list\``, '📈 المحفظة')], allowedMentions: { parse: [] } });
+        const lines = p.items.map((x) => `**${x.symbol}** ${x.name} ×${x.qty} — قيمة **${num(x.value)}** (متوسط شراء ${num(Math.round(x.avgCost))} · دلوقتي ${num(Math.round(x.price))}) ${x.pl >= 0 ? '🟢 +' : '🔴 '}${num(x.pl)}`);
+        return i.reply({ embeds: [embed([...lines, '', `💼 إجمالي القيمة: **${num(p.totalValue)}** عملة · المكسب/الخسارة: **${p.totalPl >= 0 ? '+' : ''}${num(p.totalPl)}**`].join('\n'), `📈 محفظة ${u.username}`)], allowedMentions: { parse: [] } });
+      }
+      const symbol = String(i.options.getString('symbol') || '').toUpperCase();
+      const qty = i.options.getInteger('qty');
+      if (!stocks.BY_SYMBOL.has(symbol)) return i.reply({ embeds: [err(`مفيش سهم برمز ${symbol} — شوف \`/eco stock list\``)], flags: EPH });
+      if (sub === 'buy') {
+        const r = await stocks.buy(null, gid, i.user.id, symbol, qty);
+        if (!r.ok) return i.reply({ embeds: [err(`رصيدك مش كفاية — محتاج **${num(r.cost)}** عملة.`)], flags: EPH });
+        return i.reply({ embeds: [ok(`اشتريت **${qty}** سهم ${symbol} بـ **${num(r.cost)}** عملة (السهم ${num(Math.round(r.price))}) 📈\nمعاك دلوقتي ${r.qty} سهم بمتوسط ${num(Math.round(r.avgCost))} · رصيدك ${num(r.balance)}`)] });
+      }
+      const r = await stocks.sell(null, gid, i.user.id, symbol, qty);
+      if (!r.ok) return i.reply({ embeds: [err('معندكش العدد ده من الأسهم.')], flags: EPH });
+      return i.reply({ embeds: [ok(`بعت **${qty}** سهم ${symbol} بـ **${num(r.net)}** عملة (بعد رسم ${num(r.fee)}) 💸\nفاضل معاك ${r.left} سهم · رصيدك ${num(r.balance)}`)] });
     },
   },
 ];
