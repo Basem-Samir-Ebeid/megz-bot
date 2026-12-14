@@ -1,5 +1,6 @@
 // لهجة رسائل البوت لكل سيرفر: الإعداد بيتكتب من الداشبورد في service_config
-// (service='settings', config JSON) تحت مفتاح "dialect".
+// (service='language', config JSON) تحت مفتاح "dialect" — وده المصدر الأساسي.
+// البدائل القديمة (service='settings' وبعده guild_settings) لسه شغالة كـ fallback.
 // القيم: masri (الافتراضي) | khaliji | shami | fusha — أي قيمة تانية بترجع masri.
 // ملحوظة: النصوص المخصصة اللي صاحب السيرفر كاتبها بنفسه (قوالب الترحيب/الترقية)
 // مش بتتترجم أبدًا — اللهجة بتتطبق على رسائل البوت الافتراضية بس.
@@ -80,9 +81,16 @@ function normalize(v) {
   return DIALECTS.includes(d) ? d : 'masri';
 }
 
-// بيقرأ لهجة السيرفر: الأول من إعدادات settings (JSON)، ولو مش موجودة بيبص
-// على عمود dialect في guild_settings لو الداشبورد كتبه هناك، وبعدين الافتراضي.
+// بيقرأ لهجة السيرفر: الأول من service='language' (اللي الداشبورد بيكتب فيه
+// فعليًا)، ولو مش موجودة بيبص على إعدادات settings القديمة (JSON)، وبعدها
+// عمود dialect في guild_settings، وبعدين الافتراضي.
+// ملحوظة: مفيش DEFAULTS.language في config.js قصدًا — لو كان فيه dialect افتراضي
+// كان هيغطي على البدائل دايمًا. من غير صف language بيرجع {} فالبدائل بتشتغل.
 async function forGuild(gid) {
+  try {
+    const l = await cfg.get(gid, 'language');
+    if (l && l.dialect) return normalize(l.dialect);
+  } catch { /* نكمل للبديل */ }
   try {
     const s = await cfg.get(gid, 'settings');
     if (s && s.dialect) return normalize(s.dialect);
