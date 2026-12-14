@@ -7,10 +7,11 @@ const { makeGroup } = require('../commandGroup');
 const items = [
   ...require('./groups/economy_items'),
   ...require('./groups/econplus_items'),
+  ...require('./groups/econplus2_items'),
 ];
 
 module.exports = [makeGroup({
   name: 'eco',
-  description: 'أوامر الاقتصاد: رصيد وبنك ومتجر وشغل وسرقة وصيد ومخزون',
+  description: 'أوامر الاقتصاد: رصيد وبنك ومتجر وشغل وسرقة وحيوانات ودخل رتب',
   items,
 })];

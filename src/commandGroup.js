@@ -24,6 +24,8 @@ const {
   SlashCommandBooleanOption,
   SlashCommandUserOption,
   SlashCommandChannelOption,
+  SlashCommandRoleOption,
+  SlashCommandNumberOption,
 } = require('discord.js');
 const { err, EPH } = require('./utils');
 
@@ -36,6 +38,8 @@ function leafOption(o) {
     case 5: b = new SlashCommandBooleanOption(); break;
     case 6: b = new SlashCommandUserOption(); break;
     case 7: b = new SlashCommandChannelOption(); break;
+    case 8: b = new SlashCommandRoleOption(); break;
+    case 10: b = new SlashCommandNumberOption(); break;
     default: throw new Error(`نوع خيار مش مدعوم في التجميع: ${o.type} (${o.name})`);
   }
   b.setName(o.name).setDescription(o.description).setRequired(!!o.required);
@@ -55,7 +59,7 @@ function leafOption(o) {
     if (o.min_length != null) b.setMinLength(o.min_length);
     if (o.max_length != null) b.setMaxLength(o.max_length);
   }
-  if (o.type === 4) {
+  if (o.type === 4 || o.type === 10) {
     if (o.min_value != null) b.setMinValue(o.min_value);
     if (o.max_value != null) b.setMaxValue(o.max_value);
   }
@@ -73,6 +77,8 @@ function addLeaf(sub, o) {
     case 5: sub.addBooleanOption(b); break;
     case 6: sub.addUserOption(b); break;
     case 7: sub.addChannelOption(b); break;
+    case 8: sub.addRoleOption(b); break;
+    case 10: sub.addNumberOption(b); break;
   }
 }
 
