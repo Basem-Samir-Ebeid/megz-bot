@@ -3,6 +3,7 @@ const { createCanvas, loadImage } = require('@napi-rs/canvas');
 const db = require('../db');
 const deck = require('../gameDeck');
 const cfg = require('../config');
+const social = require('../social');
 const { embed, ok, err, EPH } = require('../utils');
 require('../welcomeImage'); // تسجيل الخط
 
@@ -402,6 +403,13 @@ module.exports = [
       .addSubcommand((s) => s.setName('roulette').setDescription('روليت الإقصاء'))
       .addSubcommand((s) => s.setName('chairs').setDescription('لعبة الكراسي'))
       .addSubcommand((s) => s.setName('xo').setDescription('إكس أو ضد عضو').addUserOption((o) => o.setName('user').setDescription('الخصم').setRequired(true)))
+      .addSubcommand((s) => s.setName('ship').setDescription('نسبة الحب بين عضوين 💘')
+        .addUserOption((o) => o.setName('user').setDescription('العضو الأول').setRequired(true))
+        .addUserOption((o) => o.setName('user2').setDescription('العضو التاني (فاضي = إنت)')))
+      .addSubcommand((s) => s.setName('compat').setDescription('توافق عضوين بالتفصيل 🧩')
+        .addUserOption((o) => o.setName('user').setDescription('العضو الأول').setRequired(true))
+        .addUserOption((o) => o.setName('user2').setDescription('العضو التاني (فاضي = إنت)')))
+      .addSubcommand((s) => s.setName('meme').setDescription('ميم مصري عشوائي 😂'))
       .addSubcommandGroup((g) => g.setName('points').setDescription('نقاط الألعاب')
         .addSubcommand((s) => s.setName('list').setDescription('لوحة النقاط').addUserOption((o) => o.setName('user').setDescription('عضو (اختياري)')))
         .addSubcommand((s) => s.setName('set').setDescription('تعيين نقاط عضو').addUserOption((o) => o.setName('user').setDescription('العضو').setRequired(true)).addIntegerOption((o) => o.setName('points').setDescription('النقاط').setMinValue(0).setRequired(true)))
@@ -421,6 +429,31 @@ module.exports = [
         return i.reply({ embeds: [ok('تم.')], flags: EPH });
       }
       const sub = i.options.getSubcommand();
+      if (sub === 'ship' || sub === 'compat') {
+        const a = i.options.getUser('user');
+        const b = i.options.getUser('user2') || i.user;
+        if (sub === 'ship') {
+          const r = social.ship(a.id, b.id);
+          const bar = '❤️'.repeat(Math.round(r.percent / 10)) + '🤍'.repeat(10 - Math.round(r.percent / 10));
+          return i.reply({ embeds: [embed(`${a} 💘 ${b}\n\n${bar} **${r.percent}%**\n${r.verdict}`, '💘 Ship')], allowedMentions: { parse: [] } });
+        }
+        const r = social.compat(a.id, b.id);
+        const lines = r.rows.map((x) => `${x.label}: **${x.percent}%**`).join('\n');
+        return i.reply({ embeds: [embed(`${a} 🧩 ${b}\n\n${lines}\n\n**التوافق العام: ${r.avg}%**`, '🧩 التوافق')], allowedMentions: { parse: [] } });
+      }
+      if (sub === 'meme') {
+        await i.deferReply();
+        for (const subreddit of ['egyptian_memes', 'ArabMemes', 'arabfunny']) {
+          try {
+            const res = await fetch(`https://meme-api.com/gimme/${subreddit}`, { signal: AbortSignal.timeout(6000) });
+            const j = await res.json();
+            if (j && j.url && !j.nsfw && !j.spoiler) {
+              return i.editReply({ embeds: [embed(String(j.title || social.memeCaption()).slice(0, 250), '😂 ميم مصري').setImage(j.url)] });
+            }
+          } catch { /* جرّب اللي بعده */ }
+        }
+        return i.editReply({ embeds: [embed(social.memeCaption(), '😂 ميم مصري')] });
+      }
       if (sub === 'xo') return xo(i);
       return sub === 'roulette' ? roulette(i) : chairs(i);
     },
