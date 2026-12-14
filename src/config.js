@@ -40,6 +40,7 @@ const DEFAULTS = {
   imagine: { enabled: false, channel: null, daily_limit: 5, cooldown_seconds: 60, model: 'gemini-2.5-flash-image', default_aspect: '1:1', allowed_roles: [] },
   islamiclib: { nisab_egp: 0, gold_price_egp: 0 },
   rss: { enabled: false, poll_minutes: 15, channel: null, color: '#f26522', message: '', feeds: [], x_users: [], x_mirrors: ['https://hub.slarker.me', 'https://rsshub.woodland.cafe'] },
+  platformalerts: { enabled: false, kick: [], reddit: [], steam: [], podcast: [] },
   roleshop: { enabled: true, instapay_address: '', instapay_name: '', review_channel: null, staff_role_id: null, log_channel: null, max_pending_orders: 3, instructions: '' },
   cards: { free_roll_hours: 6, paid_roll_cost: 150, claim_window_seconds: 120, rarity_weight_common: 70, rarity_weight_rare: 25, rarity_weight_legendary: 5, burn_refund_common: 10, burn_refund_rare: 35, burn_refund_legendary: 120, wishlist_ping: true, trade_enabled: true, burn_enabled: true, milestone_announce: true },
   activity: { enabled: true, count_deaf: false, count_afk: false, ignore_channels: [], ignore_roles: [], retention_days: 90, sweep_seconds: 60, flush_seconds: 60, statroles_enabled: true, statrole_sweep_minutes: 15, statroles: [] },
