@@ -122,7 +122,10 @@ module.exports = [
       const wantReset = i.options.getBoolean('reset');
       if (wantPreset || wantBg || wantColor || wantReset) {
         if (u.id !== i.user.id) return i.reply({ embeds: [err('تقدر تخصّص بطاقتك انت بس.')], flags: EPH });
-        if (wantReset) await levels.clearRankPrefs(i.guild.id, i.user.id).catch(() => {});
+        if (wantReset) {
+          try { await levels.clearRankPrefs(i.guild.id, i.user.id); }
+          catch (e) { console.error('[rank:prefs]', e.message); return i.reply({ embeds: [err('معرفتش أحفظ تخصيص البطاقة، جرّب تاني.')], flags: EPH }); }
+        }
         else {
           const patch = {};
           if (wantPreset) patch.preset = wantPreset;
@@ -136,7 +139,8 @@ module.exports = [
             else if (/^#[0-9a-f]{6}$/i.test(wantColor)) patch.color = wantColor;
             else return i.reply({ embeds: [err('اللون لازم يكون بصيغة #RRGGBB أو اكتب none للإلغاء.')], flags: EPH });
           }
-          await levels.setRankPrefs(i.guild.id, i.user.id, patch).catch(() => {});
+          try { await levels.setRankPrefs(i.guild.id, i.user.id, patch); }
+          catch (e) { console.error('[rank:prefs]', e.message); return i.reply({ embeds: [err('معرفتش أحفظ تخصيص البطاقة، جرّب تاني.')], flags: EPH }); }
         }
       }
       const row = await db.getUser(i.guild.id, u.id);

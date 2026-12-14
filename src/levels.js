@@ -98,17 +98,18 @@ function roleMult(lv, member) {
   for (const m of lv.multipliers || []) {
     if (!m.role || !member.roles.cache.has(m.role)) continue;
     const v = Number(m.mult);
-    if (Number.isFinite(v) && v > 0) matched.push(Math.min(10, Math.max(0.1, v)));
+    if (Number.isFinite(v) && v > 0) matched.push(v);
   }
   if (!matched.length) return 1;
+  // max بيحافظ على السلوك القديم حرفيًا (من غير قصّ)؛ القصّ للتراكب بس
   if ((lv.multiplier_mode || 'stack') !== 'stack') return Math.max(1, ...matched);
   const capRaw = Number(lv.multiplier_cap);
   const cap = Number.isFinite(capRaw) && capRaw > 0 ? Math.min(10, Math.max(1, capRaw)) : 5;
-  return Math.min(cap, matched.reduce((a, v) => a * v, 1));
+  return Math.min(cap, matched.reduce((a, v) => a * Math.min(10, Math.max(0.1, v)), 1));
 }
 
 // ===== بوست التصويت: +vote_boost_percent% لحد ما expires_at يعدّي (12 ساعة من الويبهوك) =====
-const voteCache = new Map(); // uid -> {mult, until} عشان منضربش DB مع كل رسالة/دقيقة صوت
+const voteCache = new Map(); // uid -> {active, until} أهلية التصويت بس — النسبة بتتحسب من إعداد كل سيرفر
 async function voteBoostMult(uid, lv) {
   if (lv && lv.vote_boost_enabled === false) return 1;
   const pctRaw = Number(lv && lv.vote_boost_percent);
@@ -116,15 +117,15 @@ async function voteBoostMult(uid, lv) {
   if (pct <= 0) return 1;
   const now = Date.now();
   const hit = voteCache.get(uid);
-  if (hit && hit.until > now) return hit.mult;
-  let mult = 1;
+  if (hit && hit.until > now) return hit.active ? 1 + pct / 100 : 1;
+  let active = false;
   try {
     await ensureSchema();
     const { rows } = await db.q('SELECT expires_at FROM vote_boosts WHERE user_id=$1 AND expires_at > NOW()', [String(uid)]);
-    if (rows.length) mult = 1 + pct / 100;
+    active = rows.length > 0;
   } catch (e) { console.error('[levels:vote-boost]', e.message); }
-  voteCache.set(uid, { mult, until: now + 60000 });
-  return mult;
+  voteCache.set(uid, { active, until: now + 60000 });
+  return active ? 1 + pct / 100 : 1;
 }
 
 // ===== مكافأة الجهد: رسالة طويلة حقيقية و/أو صورة مرفقة =====
@@ -234,12 +235,13 @@ async function levelUp(member, channel, lv, kind, oldLevel, newLevel) {
 
 // خط الأنابيب الموحّد لكل مصادر الـ XP: بيحدّث الإجمالي، يعيد اشتقاق الليفل بالمنحنى الحالي،
 // يسجّل الحدث في xp_events، ويشغّل إعلان الترقية + رتب المكافآت عند الصعود.
-async function applyGain(gid, member, { amount, kind, lv, channel = null, track = 'text' }) {
+async function applyGain(gid, member, { amount, kind, lv, channel = null, track = 'text', effort = 0 }) {
   await ensureSchema();
   await db.getUser(gid, member.id);
   const { rows: [u] } = await db.q('SELECT xp, level, total_xp, vxp, vlevel, total_vxp, prestige FROM users WHERE guild_id=$1 AND user_id=$2', [gid, member.id]);
   const voice = track === 'voice';
   if (!voice) { try { amount = require('./prestige').applyMultiplier(amount, u.prestige, lv); } catch { /* prestige migration not run yet */ } }
+  amount = Math.round(Number(amount) || 0) + Math.max(0, Math.round(Number(effort) || 0)); // الجهد بعد البرستيج — سقفه يفضل حقيقي
   const curLevel = (voice ? u.vlevel : u.level) || 0;
   const curXp = (voice ? u.vxp : u.xp) || 0;
   let total = voice ? u.total_vxp : u.total_xp;
@@ -268,8 +270,8 @@ async function onMessage(msg, cid) {
   const lo = Math.min(lv.xp_min, lv.xp_max), hi = Math.max(lv.xp_min, lv.xp_max);
   const base = lo + Math.floor(Math.random() * (hi - lo + 1));
   // البونص بيضاف بعد المضاعفات (مش بيتمضاعف) عشان سقفه يفضل حقيقي
-  const gain = Math.round(base * roleMult(lv, msg.member) * await voteBoostMult(msg.author.id, lv)) + effortBonus(msg, lv, key);
-  await applyGain(gid, msg.member, { amount: gain, kind: 'message', lv, channel: msg.channel, track: 'text' });
+  const gain = Math.round(base * roleMult(lv, msg.member) * await voteBoostMult(msg.author.id, lv));
+  await applyGain(gid, msg.member, { amount: gain, effort: effortBonus(msg, lv, key), kind: 'message', lv, channel: msg.channel, track: 'text' });
 }
 
 // ===== XP الريأكشن: مصدر تالت (إضافة ريأكشن / استقبال ريأكشن) =====

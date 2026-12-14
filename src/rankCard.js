@@ -1,5 +1,6 @@
 const { createCanvas, loadImage, GlobalFonts } = require('@napi-rs/canvas');
 const path = require('path');
+const { fetchImageBuffer } = require('./safeImage');
 
 let fontsReady = false;
 function fonts() {
@@ -15,7 +16,6 @@ function fonts() {
   } catch (e) { console.error('[rankCard] font:', e.message); }
 }
 const FONT = 'MegzCairo, Cairo, sans-serif';
-const withTimeout = (p, ms) => Promise.race([p, new Promise((_, rej) => setTimeout(() => rej(new Error('timeout')), ms))]);
 function rr(ctx, x, y, w, h, r) {
   ctx.beginPath();
   if (typeof ctx.roundRect === 'function') { ctx.roundRect(x, y, w, h, r); return; }
@@ -43,14 +43,14 @@ async function rankCard({ username, avatarUrl, level, xp, need, rank, vlevel, bg
   const accent = /^#[0-9a-f]{6}$/i.test(color || '') ? color : presetDef[2];
   let ok = false;
   if (bg && /^https?:\/\//.test(bg)) {
-    try { const img = await withTimeout(loadImage(bg), 8000); const r = Math.max(W / img.width, H / img.height); ctx.drawImage(img, (W - img.width * r) / 2, (H - img.height * r) / 2, img.width * r, img.height * r); ok = true; } catch (e) { console.error('[rankCard] bg failed:', e.message); }
+    try { const img = await loadImage(await fetchImageBuffer(bg)); const r = Math.max(W / img.width, H / img.height); ctx.drawImage(img, (W - img.width * r) / 2, (H - img.height * r) / 2, img.width * r, img.height * r); ok = true; } catch (e) { console.error('[rankCard] bg failed:', e.message); }
   }
   if (!ok) { const g = ctx.createLinearGradient(0, 0, W, H); g.addColorStop(0, presetDef[0]); g.addColorStop(1, presetDef[1]); ctx.fillStyle = g; ctx.fillRect(0, 0, W, H); }
   ctx.fillStyle = 'rgba(0,0,0,.55)'; ctx.fillRect(0, 0, W, H);
 
   const R = 80, cx = 130, cy = H / 2;
   ctx.save(); ctx.beginPath(); ctx.arc(cx, cy, R, 0, Math.PI * 2); ctx.clip();
-  try { ctx.drawImage(await withTimeout(loadImage(avatarUrl), 8000), cx - R, cy - R, R * 2, R * 2); } catch { ctx.fillStyle = accent; ctx.fillRect(cx - R, cy - R, R * 2, R * 2); }
+  try { ctx.drawImage(await loadImage(await fetchImageBuffer(avatarUrl)), cx - R, cy - R, R * 2, R * 2); } catch { ctx.fillStyle = accent; ctx.fillRect(cx - R, cy - R, R * 2, R * 2); }
   ctx.restore(); ctx.lineWidth = 5; ctx.strokeStyle = accent; ctx.beginPath(); ctx.arc(cx, cy, R, 0, Math.PI * 2); ctx.stroke();
 
   ctx.textAlign = 'left'; ctx.fillStyle = '#fff';
