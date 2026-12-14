@@ -139,6 +139,10 @@ async function applyTemplate(client, cmd) {
     }
   }
 
+  await db.q(
+    `INSERT INTO template_uses(template_key, uses) VALUES($1,1)
+     ON CONFLICT (template_key) DO UPDATE SET uses = template_uses.uses + 1, updated_at = NOW()`,
+    [String(p.template || '')]).catch(() => {});
   await audit(guild.id, cmd, 'templates',
     `تطبيق قالب «${p.title || p.template}»: +${made.channels} روم، +${made.categories} تصنيف، +${made.roles} رتبة`);
   let out = `اتطبّق بالدمج ✅ أنشأت ${made.channels} روم و${made.categories} تصنيف و${made.roles} رتبة، `
