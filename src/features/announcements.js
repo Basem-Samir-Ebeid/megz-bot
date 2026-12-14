@@ -1,6 +1,7 @@
 const { EmbedBuilder, PermissionsBitField, ChannelType } = require('discord.js');
 const db = require('../db');
 const access = require('../access');
+const dialect = require('../dialect');
 
 // إعلانات المنصة من لوحة المالك: الداشبورد بيحط أمر kind='announcement' في bot_commands
 // (guild_id فاضي = بثّ عام)، والبوت هنا بيبثّه لكل سيرفر هو فيه، وبيختار الروم في كل
@@ -78,15 +79,20 @@ async function broadcast(client, cmd) {
   // إمبد رسمي بهوية الإدارة (أوبسيديان ودهبي زي لوحة الأدمن): لون دهبي، سطر مؤلف
   // باسم الإدارة وصورة البوت، عنوان بتاج 👑، وفوتر وتوقيت
   const avatar = client.user?.displayAvatarURL() || '';
-  const author = { name: 'إدارة M̷e̷G̷z̷ الرسمية' };
-  if (avatar) author.iconURL = avatar;
-  const e = new EmbedBuilder()
-    .setColor(0xd8b45a)
-    .setAuthor(author)
-    .setTitle(`👑 ${title}`)
-    .setFooter({ text: 'إعلانات إدارة M̷e̷G̷z̷' })
-    .setTimestamp();
-  if (body) e.setDescription(body);
+  // عنوان/نص الإعلان نفسه من الإدارة ومش بيترجم — اللهجة بتتطبق على إطار
+  // الإمبد (اسم الإدارة + الفوتر) حسب لهجة كل سيرفر، فالإمبد بيتبني لكل سيرفر
+  const buildEmbed = (d) => {
+    const author = { name: dialect.t(d, 'announcementAuthor') };
+    if (avatar) author.iconURL = avatar;
+    const e = new EmbedBuilder()
+      .setColor(0xd8b45a)
+      .setAuthor(author)
+      .setTitle(`👑 ${title}`)
+      .setFooter({ text: dialect.t(d, 'announcementFooter') })
+      .setTimestamp();
+    if (body) e.setDescription(body);
+    return e;
+  };
   // تفضيل روم الأدمن + الإنشاء التلقائي من إعدادات المنصة (بيتقرأ من كاش access.platform)
   let pref = null;
   let autoCreate = true; // مفعّل افتراضياً — بيقف بس لو اتخزّن صراحةً false
@@ -98,6 +104,7 @@ async function broadcast(client, cmd) {
   let sent = 0, failed = 0;
   for (const guild of client.guilds.cache.values()) {
     try {
+      const e = buildEmbed(await dialect.forGuild(guild.id).catch(() => 'masri'));
       const ch = await targetChannel(guild, pref && guild.id === pref.gid ? pref.cid : null, autoCreate);
       if (ch) { await ch.send({ embeds: [e], allowedMentions: { parse: [] } }); sent++; continue; }
       const owner = await guild.fetchOwner().catch(() => null);

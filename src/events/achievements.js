@@ -1,10 +1,11 @@
 // الإنجازات والأوسمة: وسام تلقائي لكل عضو حسب نشاطه (مستوى، عملات، دعوات، ألعاب، أول راتب، قدم العضوية)
 // بفحص دوري كل 10 دقائق، والأوسمة الجديدة بتتعلن في روم بيتحدد من الداشبورد (خدمة achievements).
 // + أمر /badges يعرض أوسمة أي عضو. ملف جديد مستقل، مفيش تعديل على أي ملف موجود.
-const { Events, SlashCommandBuilder: B, EmbedBuilder } = require('discord.js');
+const { Events, SlashCommandBuilder: B, EmbedBuilder, AttachmentBuilder } = require('discord.js');
 const db = require('../db');
 const cfg = require('../config');
 const access = require('../access');
+const dialect = require('../dialect');
 const { embed, err, EPH, COLOR } = require('../utils');
 
 const BADGES = [
@@ -64,9 +65,38 @@ async function scanGuild(guild) {
   if (!ch) return;
   const per = new Map();
   for (const [uid, b] of fresh) { if (!per.has(uid)) per.set(uid, []); per.get(uid).push(b); }
-  const lines = [...per].slice(0, 20).map(([uid, bs]) => `<@${uid}> ${bs.map((b) => `${byKey[b].icon} **${byKey[b].name}**`).join('، ')}`);
-  const e = new EmbedBuilder().setColor(COLOR).setTitle('🏅 أوسمة جديدة').setDescription(lines.join('\n')).setTimestamp();
-  await ch.send({ embeds: [e] }).catch(() => {});
+  const entries = [...per].slice(0, 20);
+  const lines = entries.map(([uid, bs]) => `<@${uid}> ${bs.map((b) => `${byKey[b].icon} **${byKey[b].name}**`).join('، ')}`);
+  const d = await dialect.forGuild(guild.id).catch(() => 'masri');
+  const e = new EmbedBuilder().setColor(COLOR).setTitle(dialect.t(d, 'achievementTitle')).setDescription(lines.join('\n')).setTimestamp();
+  const embeds = [e];
+  const files = [];
+  // كارت صورة لكل عضو خد وسام جديد (حد أقصى 5 كروت في المسحة الواحدة عشان
+  // منزحمش الروم؛ الباقي بيبان في سطور الإمبد فوق). لو الكارت فشل، النص بيكفي.
+  if (c.card_enabled !== false) {
+    const { achievementCard } = require('../achievementCard');
+    let n = 0;
+    for (const [uid, bs] of entries) {
+      if (n >= 5) break;
+      try {
+        const member = guild.members.cache.get(uid) || await guild.members.fetch(uid).catch(() => null);
+        const user = member ? member.user : await guild.client.users.fetch(uid).catch(() => null);
+        if (!user) continue;
+        const buf = await achievementCard({
+          username: member ? member.displayName : user.username,
+          avatarUrl: user.displayAvatarURL({ extension: 'png', size: 256 }),
+          title: dialect.t(d, 'achievementCardTitle'),
+          subtitle: bs.map((b) => `${byKey[b].icon} ${byKey[b].name}`).join('، '),
+          guildName: guild.name,
+        });
+        const name = `achievement-${n}.png`;
+        files.push(new AttachmentBuilder(buf, { name }));
+        embeds.push(new EmbedBuilder().setColor(COLOR).setImage(`attachment://${name}`));
+        n++;
+      } catch (err) { console.error('[achievements:card]', err.message); }
+    }
+  }
+  await ch.send({ embeds, files }).catch(() => {});
 }
 
 function startLoop(client) {

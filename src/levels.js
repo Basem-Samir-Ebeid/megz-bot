@@ -3,6 +3,7 @@ const cfg = require('./config');
 const sv = require('./services');
 const access = require('./access');
 const msgs = require('./message');
+const dialect = require('./dialect');
 
 // منحنى XP الافتراضي: الاحتياج من لفل l للفل اللي بعده. ممنوع تغيير دلالته — المنحنيات التانية بتتضرب عليه.
 const needXp = (l) => 5 * l * l + 50 * l + 100;
@@ -107,7 +108,26 @@ async function levelUp(member, channel, lv, kind, oldLevel, newLevel) {
   const target = (lv.levelup_channel && member.guild.channels.cache.get(lv.levelup_channel)) || (lv.announce_channel && member.guild.channels.cache.get(lv.announce_channel)) || channel;
   if (!target || (!lv.announce && !custom)) return;
   const vars = { ...msgs.memberVars(member), oldLevel, newLevel, level: newLevel };
-  const payload = msgs.build(custom, vars) || { content: kind === 'voice' ? `🎙️ ${member} وصلت للفل الصوتي **${newLevel}**!` : `🎉 ${member} وصلت للفل **${newLevel}**!`, allowedMentions: { parse: ['users'] } };
+  const d = await dialect.forGuild(member.guild.id).catch(() => 'masri');
+  // النص المخصص من الداشبورد بيكسب دايمًا؛ اللهجة بتتطبق على الافتراضي بس
+  const payload = msgs.build(custom, vars) || { content: dialect.t(d, kind === 'voice' ? 'voiceLevelUp' : 'levelUp', { user: `${member}`, level: newLevel }), allowedMentions: { parse: ['users'] } };
+  // كارت صورة الترقية (PNG) بيتبعت مع الرسالة — لو فشل، النص بيتبعت لوحده
+  if (lv.levelup_card !== false) {
+    try {
+      const { AttachmentBuilder } = require('discord.js');
+      const { achievementCard } = require('./achievementCard');
+      const buf = await achievementCard({
+        username: member.displayName,
+        avatarUrl: member.displayAvatarURL({ extension: 'png', size: 256 }),
+        title: dialect.t(d, 'levelUpCardTitle'),
+        subtitle: dialect.t(d, kind === 'voice' ? 'voiceLevelUpCardSub' : 'levelUpCardSub', { level: newLevel }),
+        guildName: member.guild.name,
+        color: lv.card_color,
+      });
+      payload.files = [...(payload.files || []), new AttachmentBuilder(buf, { name: 'levelup.png' })];
+      if (payload.embeds && payload.embeds[0] && typeof payload.embeds[0].setImage === 'function') payload.embeds[0].setImage('attachment://levelup.png');
+    } catch (e) { console.error('[levels:card]', e.message); }
+  }
   target.send(payload).catch(() => {});
 }
 
@@ -310,7 +330,8 @@ async function maybeHighlights(guild, lv) {
     const { embed } = require('./utils');
     const medals = ['🥇', '🥈', '🥉'];
     const lines = rows.map((r, n) => `${medals[n] || `**${n + 1}.**`} <@${r.user_id}> — **${(Number(r.gained) || 0).toLocaleString()}** XP`);
-    await ch.send({ embeds: [embed(lines.join('\n'), '🌟 نجوم الأسبوع اللي فات')], allowedMentions: { parse: [] } }).catch(() => {});
+    const d = await dialect.forGuild(guild.id).catch(() => 'masri');
+    await ch.send({ embeds: [embed(lines.join('\n'), dialect.t(d, 'highlightsTitle'))], allowedMentions: { parse: [] } }).catch(() => {});
   }
   await setState(guild.id, 'highlights_week', cur);
 }
