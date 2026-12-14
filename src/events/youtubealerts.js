@@ -6,6 +6,7 @@ const db = require('../db');
 const cfg = require('../config');
 const access = require('../access');
 const { embed } = require('../utils');
+const errors = require('../errors');
 
 const EVERY = 10 * 60 * 1000, MAX_SUBS = 10, FRESH_MS = 2 * 864e5;
 let ready = null;
@@ -50,10 +51,27 @@ async function resolveChannel(input) {
 }
 
 const dec = (t) => String(t || '').replace(/&amp;/g, '&').replace(/&quot;/g, '"').replace(/&#39;/g, "'").replace(/&lt;/g, '<').replace(/&gt;/g, '>');
+const FEED_HEADERS = {
+  'User-Agent': 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36',
+  Accept: 'application/atom+xml, application/xml;q=0.9, */*;q=0.8',
+  'Accept-Language': 'en-US,en;q=0.9',
+};
 async function feed(ytId) {
-  const r = await fetch(`https://www.youtube.com/feeds/videos.xml?channel_id=${ytId}`, { signal: AbortSignal.timeout(10000) });
-  if (!r.ok) return null;
-  const xml = await r.text();
+  // محاولتين بهيدرز متصفح (يوتيوب أحيانًا بيحظر طلبات من غير User-Agent بـ403/429).
+  // الفشل بيترمي بسبب واضح (HTTP status أو خطأ شبكة) بدل null صامت عشان التنبيه يقول السبب الحقيقي.
+  let lastErr;
+  for (let attempt = 0; attempt < 2; attempt++) {
+    if (attempt) await new Promise((res) => setTimeout(res, 3000));
+    try {
+      const r = await fetch(`https://www.youtube.com/feeds/videos.xml?channel_id=${ytId}`, { headers: FEED_HEADERS, signal: AbortSignal.timeout(15000) });
+      if (!r.ok) { lastErr = new Error(`HTTP ${r.status}`); if (r.status === 404) break; continue; }
+      const xml = await r.text();
+      return parseFeed(xml);
+    } catch (e) { lastErr = e; }
+  }
+  throw lastErr || new Error('feed failed');
+}
+function parseFeed(xml) {
   const author = dec((/<author>\s*<name>([^<]*)<\/name>/.exec(xml) || [])[1]);
   const entries = [...xml.matchAll(/<entry>([\s\S]*?)<\/entry>/g)].map((e) => ({
     id: (/<yt:videoId>([^<]+)<\/yt:videoId>/.exec(e[1]) || [])[1],
@@ -63,7 +81,7 @@ async function feed(ytId) {
   return { author, entries };
 }
 
-const feedFails = new Map(); // guild_id -> عدد مرات فشل جلب الخلاصة ورا بعض
+const feedFails = new Map(); // guild_id|yt_channel -> عدد مرات فشل جلب الخلاصة ورا بعض (لكل قناة لوحدها)
 async function sweepGuild(guild) {
   const c = await active(guild.id); if (!c) return;
   await init();
@@ -73,13 +91,23 @@ async function sweepGuild(guild) {
     if (!out || !out.isTextBased() || !out.permissionsFor(guild.members.me)?.has([P.ViewChannel, P.SendMessages])) { await notifyOwner(guild, `تنبيهات يوتيوب: روم النشر للقناة «${sub.name || sub.channel}» مش متحدد أو البوت مش قادر يبعت فيه.`); continue; }
     const yt = await resolveChannel(sub.channel);
     if (!yt) { await notifyOwner(guild, `تنبيهات يوتيوب: مقدرتش أحدد قناة «${sub.name || sub.channel}». استخدم لينك القناة أو الـ ID اللي بيبدأ بـ UC.`); continue; }
-    const f = await feed(yt).catch(() => null);
+    let f = null, feedErr = null;
+    try { f = await feed(yt); } catch (e) { feedErr = e; }
+    const failKey = guild.id + '|' + yt;
     if (!f) {
-      const n = (feedFails.get(guild.id) || 0) + 1; feedFails.set(guild.id, n);
-      if (n === 5) await notifyOwner(guild, 'تنبيهات يوتيوب: مقدرتش أوصل لخلاصة يوتيوب بقالي فترة (ممكن وصول الشبكة لليوتيوب واقف من جهاز البوت). التنبيهات واقفة لحد ما ترجع.');
+      const n = (feedFails.get(failKey) || 0) + 1; feedFails.set(failKey, n);
+      const why = String(feedErr?.cause?.code || feedErr?.message || feedErr || 'unknown');
+      console.error('[youtubealerts] feed fail', guild.id, yt, why, 'x' + n);
+      if (n === 5) {
+        errors.report('youtubealerts feed ' + yt, feedErr);
+        const hint = /404/.test(why) ? 'القناة مش موجودة أو اتحذفت — راجع إعداد القناة.'
+          : /403|429/.test(why) ? 'يوتيوب رافض الطلب من شبكة جهاز البوت (حظر مؤقت على الـ IP غالبًا).'
+          : 'ممكن وصول الشبكة ليوتيوب واقف من جهاز البوت (فايروول/أنتي فايرس).';
+        await notifyOwner(guild, `تنبيهات يوتيوب: مقدرتش أوصل لخلاصة قناة «${sub.name || sub.channel}» بقالي فترة. السبب: ${why}. ${hint} التنبيهات واقفة لحد ما ترجع.`);
+      }
       continue;
     }
-    feedFails.set(guild.id, 0);
+    feedFails.set(failKey, 0);
     const { rows: [pr] } = await db.q('SELECT 1 FROM yt_primed WHERE guild_id=$1 AND yt_channel=$2', [guild.id, yt]);
     if (!pr) { // أول مرة: سجل القديم من غير نشر
       for (const e of f.entries) await db.q('INSERT INTO yt_seen(guild_id,yt_channel,video_id) VALUES($1,$2,$3) ON CONFLICT DO NOTHING', [guild.id, yt, e.id]);
