@@ -14,7 +14,8 @@ function validateCommand(c) {
   if (!c || typeof c !== 'object') throw new Error('command export is not an object');
   if (!c.data || typeof c.data.name !== 'string' || !c.data.name) throw new Error('command has no data.name');
   if (typeof c.execute !== 'function') throw new Error(`command /${c.data.name} has no execute()`);
-  if (typeof c.data.toJSON === 'function') c.data.toJSON(); // لازم يتسلسل للنشر من غير ما يرمي
+  if (typeof c.data.toJSON !== 'function') throw new Error(`command /${c.data.name} data has no toJSON() — cannot be published`);
+  c.data.toJSON(); // لازم يتسلسل للنشر من غير ما يرمي
   return c;
 }
 function validateEvent(e) {

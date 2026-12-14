@@ -80,7 +80,14 @@ module.exports = {
         const v = rows[0]?.value;
         storedHash = typeof v === 'string' ? v : (v?.hash || null);
       } catch { storedHash = null; } // فشل القراءة مش سبب لتعطيل النشر
-      if (storedHash === hash && process.env.FORCE_COMMAND_DEPLOY !== '1') {
+      const skippedCmds = client.loadReport?.commands?.skipped || [];
+      if (skippedCmds.length && process.env.FORCE_COMMAND_DEPLOY !== '1') {
+        // فيه ملفات أوامر اتخطّت وقت التحميل: المجموعة الحالية ناقصة، ونشرها هيستبدل
+        // الكتالوج المنشور السليم بمجموعة ناقصة ويتسجل هاشها كأنه الطبيعي. بنحتفظ
+        // بالكتالوج الحالي والهاش زي ما هما لحد ما الملفات تتصلّح ويتعمل restart.
+        // FORCE_COMMAND_DEPLOY=1 بيفرض النشر رغم النقص (قرار مقصود من المالك).
+        console.error(`❌ نشر الأوامر متوقف: ملفات أوامر اتخطّت وقت التحميل (${skippedCmds.join(', ')}) — الكتالوج المنشور الحالي بيفضل زي ما هو لحد الإصلاح والـ restart`);
+      } else if (storedHash === hash && process.env.FORCE_COMMAND_DEPLOY !== '1') {
         console.log(`⏭️ الأوامر لم تتغير (hash مطابق) — تخطي النشر (${body.length} أمر)`);
       } else if (validateCommandBody(body).length) {
         // الحمولة مخالفة لحدود ديسكورد: النشر هيفشل أصلًا برسالة API مبهمة — بنطبع التشخيص الدقيق وبنتخطى

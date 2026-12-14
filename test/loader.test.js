@@ -63,6 +63,7 @@ test('critical skipped files are reported separately', () => {
 test('validators reject malformed exports, accept good ones', () => {
   assert.throws(() => validateCommand({ execute() {} }), /data\.name/);
   assert.throws(() => validateCommand({ data: { name: 'x' } }), /execute/);
+  assert.throws(() => validateCommand({ data: { name: 'x' }, execute() {} }), /toJSON/);
   assert.throws(() => validateCommand({ data: { name: 'x', toJSON() { throw new Error('bad json'); } }, execute() {} }), /bad json/);
   assert.strictEqual(validateCommand({ data: { name: 'x', toJSON: () => ({}) }, execute() {} }).data.name, 'x');
   assert.throws(() => validateEvent({ execute() {} }), /no name/);

@@ -40,8 +40,9 @@ client.commands = new Collection();
 // والعنصر البايظ بيتلوّج باسم ملفه ويتخطّى.
 const { loadDir, validateCommand, validateEvent } = require('./src/loader');
 // ملفات حماية/تشغيل حرجة: لو أي واحد اتخطّى، البوت بيكمّل (مفيش crash-loop)
-// بس المالك بيتبّلغ فورًا — الحماية دي واقعة لحد الإصلاح والـ restart.
-const CRITICAL_EVENTS = ['antinuke.js', 'cmdperms.js', 'protection.js', 'interactionCreate.js', 'ready.js'];
+// وبيتسجل تنبيه في error_log (بيظهر في لوحة الأدمن) وبيتبعت للمالك فورًا لو
+// ERROR_WEBHOOK_URL مضبوط — الحماية دي واقعة لحد الإصلاح والـ restart.
+const CRITICAL_EVENTS = ['antinuke.js', 'cmdperms.js', 'protection.js', 'interactionCreate.js', 'ready.js', 'zbridge.js'];
 
 const cmdLoad = loadDir(__dirname, 'commands', (c) => {
   validateCommand(c);
