@@ -1,5 +1,6 @@
 const { createCanvas, loadImage, GlobalFonts } = require('@napi-rs/canvas');
 const path = require('path');
+const { fetchImageBuffer } = require('./safeImage');
 
 let fontsReady = false;
 function fonts() {
@@ -15,7 +16,6 @@ function fonts() {
   } catch (e) { console.error('[rankCard] font:', e.message); }
 }
 const FONT = 'MegzCairo, Cairo, sans-serif';
-const withTimeout = (p, ms) => Promise.race([p, new Promise((_, rej) => setTimeout(() => rej(new Error('timeout')), ms))]);
 function rr(ctx, x, y, w, h, r) {
   ctx.beginPath();
   if (typeof ctx.roundRect === 'function') { ctx.roundRect(x, y, w, h, r); return; }
@@ -23,21 +23,34 @@ function rr(ctx, x, y, w, h, r) {
   ctx.arcTo(x, y + h, x, y, r); ctx.arcTo(x, y, x + w, y, r); ctx.closePath();
 }
 
-async function rankCard({ username, avatarUrl, level, xp, need, rank, vlevel, bg, color, prestige }) {
+// بريسيتات خلفية جاهزة (تدرّج لونين + لون مميز افتراضي) — صورة الخلفية لو موجودة بتكسب دايمًا
+const RANK_PRESETS = {
+  violet: ['#12082e', '#2a1470', '#7c5cff'],
+  obsidian: ['#0a0a0a', '#1c1a14', '#c9a227'],
+  ocean: ['#04182b', '#0a3a5c', '#22b8f0'],
+  sunset: ['#2b0a1e', '#7a1e3f', '#ff8a3d'],
+  forest: ['#071a10', '#12402a', '#2ecc71'],
+  rose: ['#26081a', '#5c1440', '#ff5c9e'],
+  midnight: ['#050914', '#101c3a', '#5c8aff'],
+  ember: ['#1c0703', '#4a1408', '#ff5a2a'],
+};
+
+async function rankCard({ username, avatarUrl, level, xp, need, rank, vlevel, bg, color, prestige, preset }) {
   fonts();
   const W = 900, H = 260;
   const c = createCanvas(W, H), ctx = c.getContext('2d');
-  const accent = /^#[0-9a-f]{6}$/i.test(color || '') ? color : '#7c5cff';
+  const presetDef = RANK_PRESETS[String(preset || '').toLowerCase()] || RANK_PRESETS.violet;
+  const accent = /^#[0-9a-f]{6}$/i.test(color || '') ? color : presetDef[2];
   let ok = false;
   if (bg && /^https?:\/\//.test(bg)) {
-    try { const img = await withTimeout(loadImage(bg), 8000); const r = Math.max(W / img.width, H / img.height); ctx.drawImage(img, (W - img.width * r) / 2, (H - img.height * r) / 2, img.width * r, img.height * r); ok = true; } catch (e) { console.error('[rankCard] bg failed:', e.message); }
+    try { const img = await loadImage(await fetchImageBuffer(bg)); const r = Math.max(W / img.width, H / img.height); ctx.drawImage(img, (W - img.width * r) / 2, (H - img.height * r) / 2, img.width * r, img.height * r); ok = true; } catch (e) { console.error('[rankCard] bg failed:', e.message); }
   }
-  if (!ok) { const g = ctx.createLinearGradient(0, 0, W, H); g.addColorStop(0, '#12082e'); g.addColorStop(1, '#2a1470'); ctx.fillStyle = g; ctx.fillRect(0, 0, W, H); }
+  if (!ok) { const g = ctx.createLinearGradient(0, 0, W, H); g.addColorStop(0, presetDef[0]); g.addColorStop(1, presetDef[1]); ctx.fillStyle = g; ctx.fillRect(0, 0, W, H); }
   ctx.fillStyle = 'rgba(0,0,0,.55)'; ctx.fillRect(0, 0, W, H);
 
   const R = 80, cx = 130, cy = H / 2;
   ctx.save(); ctx.beginPath(); ctx.arc(cx, cy, R, 0, Math.PI * 2); ctx.clip();
-  try { ctx.drawImage(await withTimeout(loadImage(avatarUrl), 8000), cx - R, cy - R, R * 2, R * 2); } catch { ctx.fillStyle = accent; ctx.fillRect(cx - R, cy - R, R * 2, R * 2); }
+  try { ctx.drawImage(await loadImage(await fetchImageBuffer(avatarUrl)), cx - R, cy - R, R * 2, R * 2); } catch { ctx.fillStyle = accent; ctx.fillRect(cx - R, cy - R, R * 2, R * 2); }
   ctx.restore(); ctx.lineWidth = 5; ctx.strokeStyle = accent; ctx.beginPath(); ctx.arc(cx, cy, R, 0, Math.PI * 2); ctx.stroke();
 
   ctx.textAlign = 'left'; ctx.fillStyle = '#fff';
@@ -51,4 +64,4 @@ async function rankCard({ username, avatarUrl, level, xp, need, rank, vlevel, bg
   return c.toBuffer('image/png');
 }
 
-module.exports = { rankCard };
+module.exports = { rankCard, RANK_PRESETS };

@@ -55,6 +55,16 @@ function ensureSchema() {
       await db.q(`CREATE TABLE IF NOT EXISTS levels_state (
         guild_id TEXT, key TEXT, value TEXT, PRIMARY KEY (guild_id, key)
       )`);
+      // بوست تصويت top.gg (+10% افتراضيًا لمدة 12 ساعة) — الداشبورد بيكتب، والبوت بيقرأ
+      await db.q(`CREATE TABLE IF NOT EXISTS vote_boosts (
+        user_id TEXT PRIMARY KEY, expires_at TIMESTAMPTZ NOT NULL,
+        voted_at TIMESTAMPTZ DEFAULT NOW(), source TEXT DEFAULT 'topgg'
+      )`);
+      // تفضيلات بطاقة الرانك لكل عضو في كل سيرفر (بريسيت/خلفية/لون)
+      await db.q(`CREATE TABLE IF NOT EXISTS rank_card_prefs (
+        guild_id TEXT, user_id TEXT, preset TEXT, bg_url TEXT, color TEXT,
+        updated_at TIMESTAMPTZ DEFAULT NOW(), PRIMARY KEY (guild_id, user_id)
+      )`);
     })().catch((e) => { schemaReady = null; throw e; });
   }
   return schemaReady;
@@ -80,12 +90,104 @@ async function logEvent(gid, uid, kind, track, amount) {
 
 const cooldown = new Map();
 const rxCooldown = new Map();
-setInterval(() => { const n = Date.now(); for (const [k, v] of cooldown) if (v < n) cooldown.delete(k); for (const [k, v] of rxCooldown) if (v < n) rxCooldown.delete(k); }, 60000).unref();
+setInterval(() => { const n = Date.now(); for (const [k, v] of cooldown) if (v < n) cooldown.delete(k); for (const [k, v] of rxCooldown) if (v < n) rxCooldown.delete(k); for (const [k, v] of voteCache) if (v.until < n) voteCache.delete(k); if (lastEffortHash.size > 5000) lastEffortHash.clear(); }, 60000).unref();
 
+// مضاعفات الرتب: 'max' = أعلى مضاعف بس (السلوك القديم)، 'stack' = ضرب كل المضاعفات المطابقة بسقف multiplier_cap
 function roleMult(lv, member) {
-  let mult = 1;
-  for (const m of lv.multipliers || []) if (m.role && member.roles.cache.has(m.role)) mult = Math.max(mult, Number(m.mult) || 1);
-  return mult;
+  const matched = [];
+  for (const m of lv.multipliers || []) {
+    if (!m.role || !member.roles.cache.has(m.role)) continue;
+    const v = Number(m.mult);
+    if (Number.isFinite(v) && v > 0) matched.push(v);
+  }
+  if (!matched.length) return 1;
+  // max بيحافظ على السلوك القديم حرفيًا (من غير قصّ)؛ القصّ للتراكب بس
+  if ((lv.multiplier_mode || 'stack') !== 'stack') return Math.max(1, ...matched);
+  const capRaw = Number(lv.multiplier_cap);
+  const cap = Number.isFinite(capRaw) && capRaw > 0 ? Math.min(10, Math.max(1, capRaw)) : 5;
+  return Math.min(cap, matched.reduce((a, v) => a * Math.min(10, Math.max(0.1, v)), 1));
+}
+
+// ===== بوست التصويت: +vote_boost_percent% لحد ما expires_at يعدّي (12 ساعة من الويبهوك) =====
+const voteCache = new Map(); // uid -> {active, until} أهلية التصويت بس — النسبة بتتحسب من إعداد كل سيرفر
+async function voteBoostMult(uid, lv) {
+  if (lv && lv.vote_boost_enabled === false) return 1;
+  const pctRaw = Number(lv && lv.vote_boost_percent);
+  const pct = Number.isFinite(pctRaw) ? Math.min(100, Math.max(0, pctRaw)) : 10;
+  if (pct <= 0) return 1;
+  const now = Date.now();
+  const hit = voteCache.get(uid);
+  if (hit && hit.until > now) return hit.active ? 1 + pct / 100 : 1;
+  let active = false;
+  try {
+    await ensureSchema();
+    const { rows } = await db.q('SELECT expires_at FROM vote_boosts WHERE user_id=$1 AND expires_at > NOW()', [String(uid)]);
+    active = rows.length > 0;
+  } catch (e) { console.error('[levels:vote-boost]', e.message); }
+  voteCache.set(uid, { active, until: now + 60000 });
+  return active ? 1 + pct / 100 : 1;
+}
+
+// ===== مكافأة الجهد: رسالة طويلة حقيقية و/أو صورة مرفقة =====
+// ضد السبام: الكولداون الأصلي (60 ثانية) بيحكم الكسب كله، والبونص بسقفه،
+// والرسالة القصيرة أو المكررة حرفيًا أو المحشوة تكرار مبتاخدش بونص.
+const lastEffortHash = new Map();
+function effortHash(content) {
+  const norm = String(content || '').toLowerCase()
+    .replace(/https?:\/\/\S+/g, ' ').replace(/<[@#!][^>]+>/g, ' ')
+    .replace(/\s+/g, ' ').trim();
+  let h = 5381;
+  for (let i = 0; i < norm.length; i++) h = ((h << 5) + h + norm.charCodeAt(i)) >>> 0;
+  return { norm, hash: `${norm.length}:${h}` };
+}
+function effortBonus(msg, lv, key) {
+  if (!lv || lv.effort_enabled === false) return 0;
+  const capRaw = Number(lv.effort_bonus_cap);
+  const cap = Number.isFinite(capRaw) ? Math.min(100, Math.max(0, capRaw)) : 10;
+  if (cap <= 0) return 0;
+  const { norm, hash } = effortHash(msg.content);
+  const repeated = key && lastEffortHash.get(key) === hash && norm.length > 0;
+  if (key && norm.length > 0) lastEffortHash.set(key, hash);
+  if (repeated) return 0;
+  let bonus = 0;
+  const longCharsRaw = Number(lv.effort_long_chars);
+  const longChars = Number.isFinite(longCharsRaw) && longCharsRaw > 0 ? longCharsRaw : 200;
+  if (norm.length >= longChars) {
+    const words = norm.split(' ').filter(Boolean);
+    const distinct = new Set(words).size;
+    // حشو تكراري (نفس الكلمة/الحرف) مش جهد: لازم تنوع كلمات معقول
+    if (distinct >= 6 && distinct / Math.max(1, words.length) >= 0.25) {
+      const lb = Number(lv.effort_long_bonus); bonus += Number.isFinite(lb) ? Math.max(0, lb) : 5;
+    }
+  }
+  const atts = msg.attachments ? [...msg.attachments.values()] : [];
+  const hasImage = atts.some((a) => String(a.contentType || '').startsWith('image/')
+    || /\.(png|jpe?g|gif|webp|bmp)$/i.test(String(a.name || '')));
+  if (hasImage) { const ib = Number(lv.effort_image_bonus); bonus += Number.isFinite(ib) ? Math.max(0, ib) : 5; }
+  return Math.min(cap, Math.round(bonus));
+}
+
+// ===== تفضيلات بطاقة الرانك لكل عضو =====
+async function getRankPrefs(gid, uid) {
+  try {
+    await ensureSchema();
+    const { rows } = await db.q('SELECT preset, bg_url, color FROM rank_card_prefs WHERE guild_id=$1 AND user_id=$2', [gid, String(uid)]);
+    return rows[0] || null;
+  } catch (e) { console.error('[levels:rank-prefs]', e.message); return null; }
+}
+async function setRankPrefs(gid, uid, { preset = null, bg = null, color = null } = {}) {
+  await ensureSchema();
+  await db.q(`INSERT INTO rank_card_prefs(guild_id,user_id,preset,bg_url,color,updated_at)
+              VALUES($1,$2,$3,$4,$5,NOW())
+              ON CONFLICT (guild_id,user_id) DO UPDATE SET
+                preset=COALESCE(EXCLUDED.preset, rank_card_prefs.preset),
+                bg_url=COALESCE(EXCLUDED.bg_url, rank_card_prefs.bg_url),
+                color=COALESCE(EXCLUDED.color, rank_card_prefs.color),
+                updated_at=NOW()`, [gid, String(uid), preset, bg, color]);
+}
+async function clearRankPrefs(gid, uid) {
+  await ensureSchema();
+  await db.q('DELETE FROM rank_card_prefs WHERE guild_id=$1 AND user_id=$2', [gid, String(uid)]);
 }
 
 async function applyRewards(member, lv, list, level, kind) {
@@ -133,12 +235,13 @@ async function levelUp(member, channel, lv, kind, oldLevel, newLevel) {
 
 // خط الأنابيب الموحّد لكل مصادر الـ XP: بيحدّث الإجمالي، يعيد اشتقاق الليفل بالمنحنى الحالي،
 // يسجّل الحدث في xp_events، ويشغّل إعلان الترقية + رتب المكافآت عند الصعود.
-async function applyGain(gid, member, { amount, kind, lv, channel = null, track = 'text' }) {
+async function applyGain(gid, member, { amount, kind, lv, channel = null, track = 'text', effort = 0 }) {
   await ensureSchema();
   await db.getUser(gid, member.id);
   const { rows: [u] } = await db.q('SELECT xp, level, total_xp, vxp, vlevel, total_vxp, prestige FROM users WHERE guild_id=$1 AND user_id=$2', [gid, member.id]);
   const voice = track === 'voice';
   if (!voice) { try { amount = require('./prestige').applyMultiplier(amount, u.prestige, lv); } catch { /* prestige migration not run yet */ } }
+  amount = Math.round(Number(amount) || 0) + Math.max(0, Math.round(Number(effort) || 0)); // الجهد بعد البرستيج — سقفه يفضل حقيقي
   const curLevel = (voice ? u.vlevel : u.level) || 0;
   const curXp = (voice ? u.vxp : u.xp) || 0;
   let total = voice ? u.total_vxp : u.total_xp;
@@ -165,8 +268,10 @@ async function onMessage(msg, cid) {
   cooldown.set(key, Date.now() + 60000);
 
   const lo = Math.min(lv.xp_min, lv.xp_max), hi = Math.max(lv.xp_min, lv.xp_max);
-  const gain = Math.round((lo + Math.floor(Math.random() * (hi - lo + 1))) * roleMult(lv, msg.member));
-  await applyGain(gid, msg.member, { amount: gain, kind: 'message', lv, channel: msg.channel, track: 'text' });
+  const base = lo + Math.floor(Math.random() * (hi - lo + 1));
+  // البونص بيضاف بعد المضاعفات (مش بيتمضاعف) عشان سقفه يفضل حقيقي
+  const gain = Math.round(base * roleMult(lv, msg.member) * await voteBoostMult(msg.author.id, lv));
+  await applyGain(gid, msg.member, { amount: gain, effort: effortBonus(msg, lv, key), kind: 'message', lv, channel: msg.channel, track: 'text' });
 }
 
 // ===== XP الريأكشن: مصدر تالت (إضافة ريأكشن / استقبال ريأكشن) =====
@@ -200,14 +305,14 @@ async function onReactionAdd(reaction, user) {
     if (giveAmt > 0) {
       const member = msg.guild.members.cache.get(user.id) || await msg.guild.members.fetch(user.id).catch(() => null);
       if (member && !member.user.bot && !ignored(member) && tryCd('rxg', user.id)) {
-        await applyGain(gid, member, { amount: Math.round(giveAmt * roleMult(lv, member)), kind: 'reaction_give', lv, channel: msg.channel, track: 'text' });
+        await applyGain(gid, member, { amount: Math.round(giveAmt * roleMult(lv, member) * await voteBoostMult(user.id, lv)), kind: 'reaction_give', lv, channel: msg.channel, track: 'text' });
       }
     }
     const recvAmt = Math.max(0, Number(lv.reaction_receive_xp) || 0);
     if (recvAmt > 0) {
       const authorMember = msg.member || msg.guild.members.cache.get(msg.author.id) || await msg.guild.members.fetch(msg.author.id).catch(() => null);
       if (authorMember && !ignored(authorMember) && tryCd('rxr', msg.author.id)) {
-        await applyGain(gid, authorMember, { amount: Math.round(recvAmt * roleMult(lv, authorMember)), kind: 'reaction_receive', lv, channel: msg.channel, track: 'text' });
+        await applyGain(gid, authorMember, { amount: Math.round(recvAmt * roleMult(lv, authorMember) * await voteBoostMult(msg.author.id, lv)), kind: 'reaction_receive', lv, channel: msg.channel, track: 'text' });
       }
     }
   } catch (e) { console.error('[levels:reaction]', e.message); }
@@ -227,14 +332,14 @@ async function voiceTick(client) {
     const chanCount = new Map();
     for (const v of states) chanCount.set(v.channelId, (chanCount.get(v.channelId) || 0) + 1);
     const minMembers = Math.max(0, Number(lv.voice_min_members) || 0);
-    const excludeMuted = lv.voice_exclude_muted === true;
+    const excludeMuted = lv.voice_exclude_muted !== false; // الافتراضي: المميّت ميكسبش (زي الديفن)
     const excludeDeaf = lv.voice_exclude_deafened !== false; // الافتراضي true زي السلوك القديم
     for (const v of states) {
       if (excludeDeaf && (v.selfDeaf || v.serverDeaf)) continue;
       if (excludeMuted && (v.selfMute || v.serverMute)) continue;
       if (minMembers > 0 && (chanCount.get(v.channelId) || 0) < minMembers) continue;
       if ((lv.ignore_roles || []).some((r) => v.member.roles.cache.has(r))) continue;
-      await applyGain(guild.id, v.member, { amount: per, kind: 'voice', lv, channel: null, track: 'voice' });
+      await applyGain(guild.id, v.member, { amount: Math.round(per * await voteBoostMult(v.member.id, lv)), kind: 'voice', lv, channel: null, track: 'voice' });
     }
   }
 }
@@ -344,4 +449,4 @@ async function sweepGuild(guild) {
   await maybeHighlights(guild, lv).catch((e) => console.error('[levels:highlights]', e.message));
 }
 
-module.exports = { onMessage, voiceTick, needXp, onReactionAdd, applyGain, adminAdjust, periodTop, sweepGuild, ensureSchema, needFor, curveMult, totalForLevel, splitTotal, isoWeekKey };
+module.exports = { onMessage, voiceTick, needXp, onReactionAdd, applyGain, adminAdjust, periodTop, sweepGuild, ensureSchema, needFor, curveMult, totalForLevel, splitTotal, isoWeekKey, roleMult, effortBonus, voteBoostMult, getRankPrefs, setRankPrefs, clearRankPrefs };
