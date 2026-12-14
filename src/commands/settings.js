@@ -1,5 +1,7 @@
 const { SlashCommandBuilder: B, PermissionFlagsBits: P, ChannelType, InteractionContextType } = require('discord.js');
 const db = require('../db');
+const cfg = require('../config');
+const { mapImport } = require('../importer');
 const { embed, ok, err, EPH } = require('../utils');
 
 const textCh = (o) => o.setName('channel').setDescription('الروم').addChannelTypes(ChannelType.GuildText).setRequired(true);
@@ -25,7 +27,10 @@ module.exports = [
         .addStringOption((o) => o.setName('feature').setDescription('الميزة').setRequired(true).addChoices(
           { name: 'الترحيب', value: 'welcome_channel' }, { name: 'المغادرة', value: 'leave_channel' },
           { name: 'اللوجات', value: 'log_channel' }, { name: 'الرتبة التلقائية', value: 'autorole' })))
-      .addSubcommand((s) => s.setName('view').setDescription('عرض الإعدادات الحالية')),
+      .addSubcommand((s) => s.setName('view').setDescription('عرض الإعدادات الحالية'))
+      .addSubcommand((s) => s.setName('import').setDescription('استيراد إعدادات من بوت تاني (ملف JSON)')
+        .addAttachmentOption((o) => o.setName('file').setDescription('ملف JSON فيه الإعدادات').setRequired(true))
+        .addBooleanOption((o) => o.setName('apply').setDescription('تطبيق فعلي (من غيرها معاينة بس)'))),
     async execute(i) {
       const g = i.guild.id;
       const sub = i.options.getSubcommand();
@@ -57,6 +62,44 @@ module.exports = [
       if (sub === 'disable') {
         await db.setSetting(g, i.options.getString('feature'), null);
         return i.reply({ embeds: [ok('تم التعطيل.')], flags: EPH });
+      }
+      if (sub === 'import') {
+        const file = i.options.getAttachment('file');
+        if (!file || file.size > 256 * 1024) return i.reply({ embeds: [err('الملف كبير (الحد 256KB).')], flags: EPH });
+        await i.deferReply({ flags: EPH });
+        let parsed;
+        try {
+          const res = await fetch(file.url, { signal: AbortSignal.timeout(10000) });
+          parsed = JSON.parse(await res.text());
+        } catch { return i.editReply({ embeds: [err('مقدرتش أقرأ الملف — لازم يكون JSON صالح.')] }); }
+        const m = mapImport(parsed);
+        if (m.error) return i.editReply({ embeds: [err(m.error)] });
+        const lines = [
+          `🛠️ أوامر مخصصة: **${m.customcmds.length}**${m.customcmds.length ? ` (${m.customcmds.slice(0, 8).map((c) => c.name).join('، ')}${m.customcmds.length > 8 ? '…' : ''})` : ''}`,
+          `👋 ترحيب: **${Object.keys(m.welcome).length ? 'رسالة جاهزة' : '—'}**`,
+          `⭐ مستويات: **${Object.keys(m.levels).length ? JSON.stringify(m.levels) : '—'}**`,
+          `🚫 كلمات ممنوعة: **${m.bannedWords.length}**`,
+          ...(m.skipped.length ? ['', '⚠️ اتخطّى:', ...m.skipped.map((x) => `• ${x}`)] : []),
+        ];
+        if (!i.options.getBoolean('apply')) {
+          return i.editReply({ embeds: [embed([...lines, '', 'دي معاينة بس — شغّل نفس الأمر بـ `apply: True` للتطبيق.'].join('\n'), '📥 معاينة الاستيراد')] });
+        }
+        let added = 0;
+        if (m.customcmds.length) {
+          const cur = await cfg.get(g, 'customcmds');
+          const have = new Set((cur.commands || []).map((c) => String(c.name || '').toLowerCase()));
+          const fresh = m.customcmds.filter((c) => !have.has(c.name));
+          added = fresh.length;
+          if (fresh.length) await cfg.set(g, 'customcmds', { commands: [...(cur.commands || []), ...fresh] });
+        }
+        if (Object.keys(m.welcome).length) await cfg.set(g, 'welcome', m.welcome);
+        if (Object.keys(m.levels).length) await cfg.set(g, 'levels', m.levels);
+        if (m.bannedWords.length) {
+          const cur = await db.getSettings(g);
+          const merged = [...new Set([...String(cur.automod_words || '').split(/[,،]/).map((x) => x.trim()).filter(Boolean), ...m.bannedWords])];
+          await db.setSetting(g, 'automod_words', merged.join(', '));
+        }
+        return i.editReply({ embeds: [ok([...lines, '', `✅ اتطبّق الاستيراد (أوامر جديدة: ${added} — الموجود بنفس الاسم متلمسش).`].join('\n'))] });
       }
       const s = await db.getSettings(g);
       return i.reply({
