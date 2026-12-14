@@ -1,6 +1,7 @@
 const crypto = require('crypto');
 const { Events } = require('discord.js');
 const db = require('../db');
+const { safeFetch, discardBody } = require('../safeFetch');
 
 // ويبهوكات المطورين: الداشبورد بيحط أحداث في webhook_outbox (مثل announcement)،
 // والبوت هنا كل 20 ثانية بيوصّلها للويبهوكات النشطة المشتركة في الحدث، موقّعة
@@ -29,21 +30,22 @@ function subscribed(hook, event) {
 async function deliver(hook, event, guildId, data) {
   const body = JSON.stringify({ event, guild_id: guildId, data, sent_at: new Date().toISOString() });
   const sig = crypto.createHmac('sha256', String(hook.secret || '')).update(body).digest('hex');
-  const ctl = new AbortController();
-  const timer = setTimeout(() => ctl.abort(), 8000);
   try {
-    const res = await fetch(hook.url, {
+    // safeFetch مش fetch: رابط الويبهوك بيتحكم فيه أدمن السيرفر والبوت جوه
+    // شبكة الشغل — ممنوع يوصل لعنوان خاص/محلي (SSRF)، والـ redirects بتتحقق تاني.
+    const res = await safeFetch(hook.url, {
       method: 'POST',
       headers: { 'Content-Type': 'application/json', 'X-MeGz-Signature': sig, 'X-MeGz-Event': event },
       body,
-      signal: ctl.signal,
+      timeoutMs: 8000,
     });
+    await discardBody(res.stream);
     if (!res.ok) console.error('[webhooks] delivery failed', hook.id, event, res.status);
     return res.ok;
   } catch (e) {
     console.error('[webhooks] delivery error', hook.id, event, e.message);
     return false;
-  } finally { clearTimeout(timer); }
+  }
 }
 
 async function dispatch(guildId, event, data) {

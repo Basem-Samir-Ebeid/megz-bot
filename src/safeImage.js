@@ -1,40 +1,8 @@
 // تنزيل صور آمن للخلفيات اللي العضو بيتحكم في رابطها:
 // https بس، منع العناوين الخاصة/المحلية (SSRF) مع تثبيت الـ IP المتحقق منه،
 // إعادة تحقق مع كل redirect، وسقف حجم ومهلة إلغاء حقيقية قبل ما الصورة توصل للرسم.
-const dns = require('dns').promises;
 const https = require('https');
-const net = require('net');
-
-function isPrivateIp(ip) {
-  const s = String(ip || '').toLowerCase();
-  if (net.isIPv4(s)) {
-    const [a, b] = s.split('.').map(Number);
-    return a === 0 || a === 10 || a === 127 || a >= 224
-      || (a === 169 && b === 254) || (a === 172 && b >= 16 && b <= 31)
-      || (a === 192 && b === 168) || (a === 192 && b === 0)
-      || (a === 198 && (b === 18 || b === 19)) || (a === 100 && b >= 64 && b <= 127);
-  }
-  if (net.isIPv6(s)) {
-    if (s === '::1' || s === '::') return true;
-    if (s.startsWith('::ffff:')) return isPrivateIp(s.slice(7));
-    const head = s.split(':')[0];
-    const first = parseInt(head || '0', 16);
-    return (first & 0xffc0) === 0xfe80 // fe80::/10 link-local
-      || (first & 0xfe00) === 0xfc00 // fc00::/7 unique-local
-      || s.startsWith('2001:db8'); // documentation
-  }
-  return true; // مش IP صالح = ارفض
-}
-
-async function resolvePublic(hostname) {
-  if (net.isIP(hostname)) {
-    if (isPrivateIp(hostname)) throw new Error('private address');
-    return { address: hostname, family: net.isIPv6(hostname) ? 6 : 4 };
-  }
-  const all = await dns.lookup(hostname, { all: true });
-  if (!all.length || all.some((r) => isPrivateIp(r.address))) throw new Error('private address');
-  return all[0];
-}
+const { isPrivateIp, resolvePublic } = require('./safeFetch');
 
 function fetchOnce(url, pinned, deadline, maxBytes) {
   return new Promise((resolve, reject) => {
