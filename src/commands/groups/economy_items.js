@@ -103,10 +103,46 @@ module.exports = [
   },
   {
     category: lvl,
-    data: guildOnly(new B().setName('rank').setDescription('مستواك أو مستوى عضو')
-      .addUserOption((o) => o.setName('user').setDescription('العضو'))),
+    data: guildOnly(new B().setName('rank').setDescription('مستواك أو مستوى عضو (وخصّص بطاقتك)')
+      .addUserOption((o) => o.setName('user').setDescription('العضو'))
+      .addStringOption((o) => o.setName('preset').setDescription('بريسيت خلفية بطاقتك').addChoices(
+        { name: 'بنفسجي', value: 'violet' }, { name: 'أوبسيديان ذهبي', value: 'obsidian' },
+        { name: 'محيط', value: 'ocean' }, { name: 'غروب', value: 'sunset' },
+        { name: 'غابة', value: 'forest' }, { name: 'وردي', value: 'rose' },
+        { name: 'منتصف الليل', value: 'midnight' }, { name: 'جمر', value: 'ember' }))
+      .addStringOption((o) => o.setName('bg').setDescription('رابط صورة خلفية بطاقتك (https — اكتب none للإلغاء)').setMaxLength(500))
+      .addStringOption((o) => o.setName('color').setDescription('لون بطاقتك بصيغة #RRGGBB (اكتب none للإلغاء)').setMaxLength(7))
+      .addBooleanOption((o) => o.setName('reset').setDescription('ارجع لشكل بطاقة السيرفر الافتراضي'))),
     async execute(i) {
       const u = i.options.getUser('user') || i.user;
+      const levels = require('../../levels');
+      const wantPreset = i.options.getString('preset');
+      const wantBg = i.options.getString('bg');
+      const wantColor = i.options.getString('color');
+      const wantReset = i.options.getBoolean('reset');
+      if (wantPreset || wantBg || wantColor || wantReset) {
+        if (u.id !== i.user.id) return i.reply({ embeds: [err('تقدر تخصّص بطاقتك انت بس.')], flags: EPH });
+        if (wantReset) {
+          try { await levels.clearRankPrefs(i.guild.id, i.user.id); }
+          catch (e) { console.error('[rank:prefs]', e.message); return i.reply({ embeds: [err('معرفتش أحفظ تخصيص البطاقة، جرّب تاني.')], flags: EPH }); }
+        }
+        else {
+          const patch = {};
+          if (wantPreset) patch.preset = wantPreset;
+          if (wantBg) {
+            if (wantBg.toLowerCase() === 'none') patch.bg = '';
+            else if (/^https:\/\/\S+$/.test(wantBg)) patch.bg = wantBg;
+            else return i.reply({ embeds: [err('رابط الخلفية لازم يبدأ بـ https:// أو اكتب none للإلغاء.')], flags: EPH });
+          }
+          if (wantColor) {
+            if (wantColor.toLowerCase() === 'none') patch.color = '';
+            else if (/^#[0-9a-f]{6}$/i.test(wantColor)) patch.color = wantColor;
+            else return i.reply({ embeds: [err('اللون لازم يكون بصيغة #RRGGBB أو اكتب none للإلغاء.')], flags: EPH });
+          }
+          try { await levels.setRankPrefs(i.guild.id, i.user.id, patch); }
+          catch (e) { console.error('[rank:prefs]', e.message); return i.reply({ embeds: [err('معرفتش أحفظ تخصيص البطاقة، جرّب تاني.')], flags: EPH }); }
+        }
+      }
       const row = await db.getUser(i.guild.id, u.id);
       const need = needXp(row.level);
       const { rows } = await db.q(
@@ -115,7 +151,13 @@ module.exports = [
       const lv = await cfg.get(i.guild.id, 'levels');
       try {
         await i.deferReply();
-        const buf = await require('../../rankCard').rankCard({ username: u.username, avatarUrl: u.displayAvatarURL({ extension: 'png', size: 256 }), level: row.level, xp: row.xp, need, rank: rows[0].r, vlevel: row.vlevel, bg: lv.card_bg, color: lv.card_color, prestige: row.prestige || 0 });
+        const prefs = await levels.getRankPrefs(i.guild.id, u.id).catch(() => null);
+        // تفضيل العضو بيكسب على إعداد السيرفر؛ bg فاضي صراحةً (none) معناه بريسيت من غير صورة
+        // اختيار بريسيت شخصي من غير صورة شخصية = البريسيت يظهر (مش صورة السيرفر)
+        const bg = prefs && prefs.bg_url != null ? prefs.bg_url : (prefs && prefs.preset ? '' : lv.card_bg);
+        const color = prefs && prefs.color ? prefs.color : (prefs && prefs.preset ? '' : lv.card_color);
+        const preset = (prefs && prefs.preset) || lv.card_preset || 'violet';
+        const buf = await require('../../rankCard').rankCard({ username: u.username, avatarUrl: u.displayAvatarURL({ extension: 'png', size: 256 }), level: row.level, xp: row.xp, need, rank: rows[0].r, vlevel: row.vlevel, bg, color, preset, prestige: row.prestige || 0 });
         return i.editReply({ files: [{ attachment: buf, name: 'rank.png' }] });
       } catch (e) {
         const filled = Math.min(10, Math.floor((row.xp / need) * 10));
