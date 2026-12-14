@@ -25,14 +25,16 @@ async function applyOutcome(i, outcome) {
 function outcomeText(outcome) {
   if (!outcome) return '';
   if (outcome.kind === 'coins') return ` وكسبت **${num(outcome.amount)}** عملة 🎉`;
-  if (outcome.kind === 'item') return ` وكسبت **${outcome.prize.name}** — اتضاف لمخزونك 🎉`;
+  if (outcome.kind === 'item') return ` وكسبت **${outcome.prize.name}**${outcome.qty > 1 ? ` ×${outcome.qty}` : ''} — اتضاف لمخزونك 🎉`;
   if (outcome.kind === 'xpboost') return ` — XP الرسائل بقى ×${outcome.mult} لمدة ${outcome.hours} ساعة ⚡`;
   return '';
 }
+const outcomesText = (r) => (r.outcomes || [r.outcome]).map(outcomeText).join('');
 
 async function doUse(i, itemId) {
   const r = await econ.useItem(i.guild.id, i.user.id, itemId);
-  const extra = outcomeText(r.outcome) + await applyOutcome(i, r.outcome);
+  let extra = outcomesText(r);
+  for (const o of r.outcomes || [r.outcome]) extra += await applyOutcome(i, o);
   return `استخدمت **${r.item.name}**${extra}`;
 }
 
@@ -56,7 +58,27 @@ module.exports = [
         .addIntegerOption((o) => o.setName('qty').setDescription('الكمية (1-10)').setMinValue(1).setMaxValue(10)))
       .addSubcommand((s) => s.setName('sell').setDescription('بيع صنف من مخزونك بسعر راجع')
         .addIntegerOption((o) => o.setName('id').setDescription('رقم الصنف').setRequired(true))
-        .addIntegerOption((o) => o.setName('qty').setDescription('الكمية (1-10)').setMinValue(1).setMaxValue(10)))),
+        .addIntegerOption((o) => o.setName('qty').setDescription('الكمية (1-10)').setMinValue(1).setMaxValue(10)))
+      .addSubcommand((s) => s.setName('add').setDescription('إضافة صنف مخصص (إدارة)')
+        .addStringOption((o) => o.setName('name').setDescription('اسم الصنف').setMaxLength(80).setRequired(true))
+        .addIntegerOption((o) => o.setName('price').setDescription('السعر بالعملات').setMinValue(0).setRequired(true))
+        .addStringOption((o) => o.setName('effect').setDescription('فعل الاستخدام').addChoices(
+          { name: 'من غير فعل (للاحتفاظ/البيع)', value: 'none' }, { name: 'منح عملات', value: 'money' },
+          { name: 'منح رتبة', value: 'role' }, { name: 'منح صنف تاني', value: 'item' },
+          { name: 'مضاعف XP', value: 'xpboost' }, { name: 'صندوق غموض', value: 'mystery' }))
+        .addIntegerOption((o) => o.setName('amount').setDescription('مبلغ العملات الممنوح (لفعل منح عملات)').setMinValue(0))
+        .addRoleOption((o) => o.setName('role').setDescription('الرتبة الممنوحة (لفعل منح رتبة)'))
+        .addIntegerOption((o) => o.setName('role_hours').setDescription('مدة الرتبة بالساعات (0 = دائمة)').setMinValue(0).setMaxValue(8760))
+        .addIntegerOption((o) => o.setName('item_id').setDescription('رقم الصنف الممنوح (لفعل منح صنف)').setMinValue(1))
+        .addIntegerOption((o) => o.setName('stock').setDescription('الكمية المتاحة (فاضي = غير محدود)').setMinValue(0))
+        .addIntegerOption((o) => o.setName('max_per_user').setDescription('أقصى عدد للعضو (0 = بلا حد)').setMinValue(0))
+        .addRoleOption((o) => o.setName('required_role').setDescription('رتبة مطلوبة للشراء'))
+        .addRoleOption((o) => o.setName('forbidden_role').setDescription('رتبة تمنع الشراء'))
+        .addStringOption((o) => o.setName('description').setDescription('وصف الصنف').setMaxLength(300)))
+      .addSubcommand((s) => s.setName('toggle').setDescription('تفعيل/إيقاف صنف (إدارة)')
+        .addIntegerOption((o) => o.setName('id').setDescription('رقم الصنف').setRequired(true))
+        .addBooleanOption((o) => o.setName('active').setDescription('مفعّل؟').setRequired(true)))
+      .addSubcommand((s) => s.setName('adminlist').setDescription('كل الأصناف بما فيها المتوقفة (إدارة)'))),
     async execute(i) {
       const sub = i.options.getSubcommand();
       if (sub === 'list') {
@@ -64,14 +86,41 @@ module.exports = [
         if (!items.length) return i.reply({ embeds: [err('المتجر فاضي دلوقتي.')], flags: EPH });
         const bal = await econ.wallet(i.guild.id, i.user.id);
         const ec = await cfg.get(i.guild.id, 'economy');
-        const lines = items.map((r) => `**#${r.id}** ${r.name} — **${num(r.price)}** عملة${r.stock >= 0 ? ` · متبقي ${r.stock}` : ''}${r.consumable ? ' · 🧪 بيُستخدم' : ''}${r.description ? `\n> ${r.description}` : ''}`);
+        const lines = items.map((r) => `**#${r.id}** ${r.name} — **${num(r.price)}** عملة${r.stock >= 0 ? ` · متبقي ${r.stock}` : ''}${r.consumable ? ' · 🧪 بيُستخدم' : ''}${r.required_role_id ? ` · 🔐 محتاج <@&${r.required_role_id}>` : ''}${Number(r.max_per_user) > 0 ? ` · حد ${r.max_per_user} للعضو` : ''}${r.description ? `\n> ${r.description}` : ''}`);
         const foot = ec.sellback_enabled !== false ? `\n\n💡 تقدر تبيع أي صنف من مخزونك بـ ${Math.round((Number(ec.sellback_fraction) || 0) * 100)}% من سعره بـ \`/store sell\`` : '';
-        return i.reply({ embeds: [embed(`رصيدك: **${num(bal)}** عملة\n\n${lines.join('\n')}${foot}`, '🛍️ متجر العملات')], components: buyRow(items.slice(0, 10)), flags: EPH });
+        return i.reply({ embeds: [embed(`رصيدك: **${num(bal)}** عملة\n\n${lines.join('\n')}${foot}`, '🛍️ متجر العملات')], components: buyRow(items.slice(0, 10)), flags: EPH, allowedMentions: { parse: [] } });
+      }
+      if (sub === 'add' || sub === 'toggle' || sub === 'adminlist') {
+        if (!i.memberPermissions?.has('ManageGuild'))
+          return i.reply({ embeds: [err('الأمر ده للإدارة بس (Manage Server).')], flags: EPH });
+        try {
+          if (sub === 'adminlist') {
+            const rows = await econ.listAllItems(i.guild.id);
+            if (!rows.length) return i.reply({ embeds: [embed('مفيش أصناف لسه.')], flags: EPH });
+            const lines = rows.map((r) => `${r.active ? '🟢' : '🔴'} **#${r.id}** ${r.name} — ${num(r.price)} عملة · فعل: ${r.effect}${r.stock >= 0 ? ` · متبقي ${r.stock}` : ''}${r.config_key ? ' · من الداشبورد' : ''}`);
+            return i.reply({ embeds: [embed(lines.join('\n'), '🛍️ كل الأصناف')], flags: EPH });
+          }
+          if (sub === 'toggle') {
+            const done = await econ.setItemActive(i.guild.id, i.options.getInteger('id'), i.options.getBoolean('active'));
+            return i.reply({ embeds: [done ? ok('اتعدّل الصنف.') : err('الصنف ده مش موجود.')], flags: EPH });
+          }
+          const it = await econ.createItem(i.guild.id, {
+            name: i.options.getString('name'), price: i.options.getInteger('price'),
+            effect: i.options.getString('effect') || 'none', amount: i.options.getInteger('amount') || 0,
+            role_id: i.options.getRole('role')?.id || null, role_hours: i.options.getInteger('role_hours') || 0,
+            item_id: i.options.getInteger('item_id') || 0, stock: i.options.getInteger('stock'),
+            max_per_user: i.options.getInteger('max_per_user') || 0,
+            required_role_id: i.options.getRole('required_role')?.id || null,
+            forbidden_role_id: i.options.getRole('forbidden_role')?.id || null,
+            description: i.options.getString('description') || '',
+          });
+          return i.reply({ embeds: [ok(`اتعمل الصنف **#${it.id}** ${it.name} بـ **${num(it.price)}** عملة (فعل: ${it.effect}).\nالأعضاء يشتروه بـ \`/eco store buy id:${it.id}\` — وتقدر تعدّل/تضيف أصناف من الداشبورد كمان (الاقتصاد ← أصناف مخصصة).`)], flags: EPH });
+        } catch (e) { return i.reply({ embeds: [err(e.message)], flags: EPH }); }
       }
       const id = i.options.getInteger('id'), qty = i.options.getInteger('qty') || 1;
       try {
         if (sub === 'buy') {
-          const r = await econ.buyItem(i.guild.id, i.user.id, id, qty);
+          const r = await econ.buyItem(i.guild.id, i.user.id, id, qty, i.member?.roles?.cache?.keys());
           const inv = r.item.consumable ? ' استخدمه بـ `/use`.' : '';
           return i.reply({ embeds: [ok(`اشتريت **${r.item.name}** ×${r.qty} بـ **${num(r.total)}** عملة.${inv}`)], flags: EPH });
         }
@@ -203,12 +252,14 @@ module.exports = [
     async execute(i) {
       const target = i.options.getUser('user');
       const ec = await cfg.get(i.guild.id, 'economy');
-      if (ec.rob_enabled === false) return i.reply({ embeds: [err('السرقة مقفولة في السيرفر ده.')], flags: EPH });
+      if (ec.rob_enabled !== true) return i.reply({ embeds: [err('السرقة مقفولة في السيرفر ده (الإدارة تفعّلها من الداشبورد).')], flags: EPH });
       if (target.bot || target.id === i.user.id) return i.reply({ embeds: [err('مينفعش تسرق العضو ده.')], flags: EPH });
       const cd = await econ.tryCooldown(i.guild.id, i.user.id, 'rob', (Number(ec.rob_cooldown_minutes) || 60) * 60);
       if (!cd.ok) return i.reply({ embeds: [err(`الحرامية بتريّح — ارجع بعد ${fmtMs(cd.wait)}`)], flags: EPH });
       const r = await econ.rob(i.guild.id, i.user.id, target.id);
       if (!r.ok && r.reason === 'poor') return i.reply({ embeds: [err(`${target} معهوش فلوس كفاية في محفظته — شكله مودّعها البنك 😅`)], flags: EPH });
+      if (!r.ok && r.reason === 'shield') return i.reply({ embeds: [err(`${target} اتسرق قريب ولسه في فترة حماية — جرّب بعد ${fmtMs(r.wait)} 🛡️`)], flags: EPH });
+      if (!r.ok && r.reason === 'disabled') return i.reply({ embeds: [err('السرقة مقفولة في السيرفر ده.')], flags: EPH });
       if (!r.ok) return i.reply({ embeds: [err(`اتمسكت! 🚔 واتخصم منك غرامة **${num(r.fine)}** عملة.`)] });
       return i.reply({ embeds: [ok(`سرقت **${num(r.amount)}** عملة من ${target} 🥷`)] });
     },
