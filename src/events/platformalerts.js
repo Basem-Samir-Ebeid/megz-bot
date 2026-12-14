@@ -52,7 +52,18 @@ async function fetchText(url) {
     try {
       const r = await fetch(url, { headers: HEADERS, signal: AbortSignal.timeout(15000) });
       if (!r.ok) { lastErr = new Error(`HTTP ${r.status}`); if (r.status === 404) break; continue; }
-      return (await r.text()).slice(0, 4 * 1024 * 1024);
+      // سقف 4MiB أثناء القراءة نفسها (مش بعد تحميل الرد كله في الذاكرة)
+      const CAP = 4 * 1024 * 1024;
+      if (!r.body) return (await r.text()).slice(0, CAP);
+      const reader = r.body.getReader(); const chunks = []; let total = 0;
+      for (;;) {
+        const { done, value } = await reader.read();
+        if (done) break;
+        total += value.byteLength;
+        if (total > CAP) { await reader.cancel().catch(() => {}); throw new Error('الرد أكبر من 4MiB'); }
+        chunks.push(value);
+      }
+      return Buffer.concat(chunks).toString('utf8');
     } catch (e) { lastErr = e; }
   }
   throw lastErr || new Error('fetch failed');
@@ -94,8 +105,16 @@ async function claim(gid, platform, key, id) {
   const { rows } = await db.q('INSERT INTO alerts_seen(guild_id,platform,source_key,item_id) VALUES($1,$2,$3,$4) ON CONFLICT DO NOTHING RETURNING 1', [gid, platform, key, String(id)]);
   return rows.length > 0;
 }
-const release = (gid, platform, key, id) =>
-  db.q('DELETE FROM alerts_seen WHERE guild_id=$1 AND platform=$2 AND source_key=$3 AND item_id=$4', [gid, platform, key, String(id)]).catch(() => {});
+// فك حجز عنصر فشل نشره؛ لو الـ DELETE فشل (DB واقعة) بنحتفظ بيه ونعيد المحاولة
+// كل جولة لحد ما ينجح، بدل ما العنصر يضيع للأبد وهو متسجل «اتشاف».
+const pendingReleases = new Map(); // gid|platform|key|id -> [gid,platform,key,id]
+async function release(gid, platform, key, id) {
+  try {
+    await db.q('DELETE FROM alerts_seen WHERE guild_id=$1 AND platform=$2 AND source_key=$3 AND item_id=$4', [gid, platform, key, String(id)]);
+    pendingReleases.delete(`${gid}|${platform}|${key}|${id}`);
+  } catch { pendingReleases.set(`${gid}|${platform}|${key}|${id}`, [gid, platform, key, id]); }
+}
+async function retryReleases() { for (const v of [...pendingReleases.values()]) await release(...v); }
 
 function postChannel(guild, sub) {
   const out = sub.post_channel && guild.channels.cache.get(sub.post_channel);
@@ -187,7 +206,7 @@ async function sweepFeed(guild, platform, sub) {
   let parsed;
   try {
     parsed = src.parse(await fetchFirst(src.urls));
-    if (!parsed || !parsed.items.length) throw new Error('خلاصة فاضية أو غير صالحة');
+    if (!parsed) throw new Error('خلاصة غير صالحة'); // فاضية بس صالحة: بنهيّئها عادي وأول عنصر بعدين بيتنشر
   } catch (e) { await noteFail(guild, platform, src.key, sub.name || src.fallbackName, e); return; }
   noteOk(guild, platform, src.key);
   const name = sub.name || (platform === 'podcast' ? (parsed.title || src.fallbackName) : src.fallbackName);
@@ -207,7 +226,7 @@ async function sweepFeed(guild, platform, sub) {
     try {
       await post(guild, platform, sub, out, {
         text, title: `${meta.icon} ${it.title}`, url: it.link,
-        description: [it.description, it.duration && `⏱️ مدة الحلقة: ${it.duration}`, it.author && platform === 'reddit' && `✍️ u/${it.author}`].filter(Boolean).join('\n'),
+        description: [it.description, it.duration && `⏱️ مدة الحلقة: ${it.duration}`, it.audio && it.audio !== it.link && `🎧 ${it.audio}`, it.author && platform === 'reddit' && `✍️ u/${it.author}`].filter(Boolean).join('\n'),
         image: it.image, footer: `${meta.label} • ${name}`, timestamp: it.published || null,
       });
       posted++;
@@ -223,6 +242,7 @@ const lastRun = new Map(); // guild|platform -> آخر جولة (إيقاع كل
 async function sweepGuild(guild, force = false) {
   const c = await active(guild.id); if (!c) return;
   await init();
+  await retryReleases().catch(() => {});
   for (const platform of Object.keys(A.PLATFORMS)) {
     const subs = (Array.isArray(c[platform]) ? c[platform] : []).filter((s) => s && s.enabled !== false).slice(0, A.PLATFORMS[platform].cap);
     if (!subs.length) continue;

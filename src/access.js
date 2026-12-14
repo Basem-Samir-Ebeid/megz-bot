@@ -116,6 +116,19 @@ function guardRoleGrant(guild, roleId, context = 'role-grant') {
   return false;
 }
 
+// ===== مستويات الخطط: 0 مجاني، 1 Go، 2 Prime، 3 MêGz =====
+// مضاد التدمير مجاني؛ مضاد الهجوم الجماعي Go+؛ النسخ العميق Prime+.
+const TIER_BY_PLAN = { go: 1, prime: 2, 'mêgz': 3, megz: 3 };
+async function planTier(gid, service) {
+  const p = await platform();
+  if (p.all_premium) return 3;
+  void service; // محجوز لتمييز الخدمة مستقبلًا
+  const s = await subscription(gid).catch(() => null);
+  if (!s) return 0;
+  return TIER_BY_PLAN[String(s.name || '').trim().toLowerCase()] ?? 1; // خطة مدفوعة غير معروفة = Go على الأقل
+}
+const tierName = (t) => ['المجانية', 'Go', 'Prime', 'MêGz'][t] || 'المجانية';
+
 const dashboardUrl = (gid) => (process.env.DASHBOARD_URL ? `${process.env.DASHBOARD_URL.replace(/\/+$/, '')}/dashboard/${gid}/subscription` : '');
 
-module.exports = { userOverride, LABELS, CATEGORY_FEATURE, platform, subscription, state, hasAccess, isOn, ok, dashboardUrl, isGloballyDisabled, isRiskyRole, isRiskyRoleId, assertSafeRole, guardRoleGrant };
+module.exports = { planTier, tierName, userOverride, LABELS, CATEGORY_FEATURE, platform, subscription, state, hasAccess, isOn, ok, dashboardUrl, isGloballyDisabled, isRiskyRole, isRiskyRoleId, assertSafeRole, guardRoleGrant };

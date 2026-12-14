@@ -3,6 +3,7 @@
 const test = require('node:test');
 const assert = require('node:assert');
 const A = require('../src/alertsParse');
+const R = require('../src/rssParse');
 
 test('kickSlug: لينك أو اسم، ويرفض صفحات كيك العامة', () => {
   assert.strictEqual(A.kickSlug('https://kick.com/xQc'), 'xqc');
@@ -121,4 +122,23 @@ test('renderAlert + isFresh + حدود الخطة', () => {
   assert.ok(A.isFresh(0, now, 2 * 864e5));
   for (const p of Object.values(A.PLATFORMS)) assert.strictEqual(p.cap, 10);
   assert.strictEqual(A.PLATFORMS.kick.pollMinutes, 5);
+});
+
+test('parsePodcastFeed: enclosure بعلامات مفردة + خلاصة فاضية صالحة', () => {
+  const xml = `<rss version="2.0"><channel><title>بود</title>
+  <item><title>حلقة</title><guid>ep-x</guid>
+  <enclosure length='100' type='audio/mpeg' url='https://example.com/x.mp3'/></item>
+  </channel></rss>`;
+  const f = A.parsePodcastFeed(xml);
+  assert.strictEqual(f.items[0].audio, 'https://example.com/x.mp3');
+  assert.strictEqual(f.items[0].link, 'https://example.com/x.mp3');
+  const empty = A.parsePodcastFeed('<rss version="2.0"><channel><title>فاضي</title></channel></rss>');
+  assert.deepStrictEqual(empty.items, []); // صالحة وفاضية: مش فشل
+});
+
+test('isSafeFeedUrl: يرفض IPv6 loopback/خاص', () => {
+  assert.strictEqual(R.isSafeFeedUrl('http://[::1]:8080/feed'), false);
+  assert.strictEqual(R.isSafeFeedUrl('http://[fe80::1]/feed'), false);
+  assert.strictEqual(R.isSafeFeedUrl('http://[fd00::1]/feed'), false);
+  assert.strictEqual(R.isSafeFeedUrl('https://example.com/feed.xml'), true);
 });

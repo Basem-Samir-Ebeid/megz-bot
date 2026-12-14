@@ -133,17 +133,17 @@ function parsePodcastFeed(xml) {
   const blocks = [...s.matchAll(/<item(?:\s[^>]*)?>([\s\S]*?)<\/item>/gi)].map((m) => m[1]);
   const chanImg = (() => {
     const head = s.slice(0, Math.max(0, s.search(/<item[\s>]/i)));
-    const m = /<itunes:image[^>]*\bhref\s*=\s*"([^"]+)"/i.exec(head);
-    return m ? R.decodeEntities(m[1]) : '';
+    const m = /<itunes:image[^>]*\bhref\s*=\s*(?:"([^"]+)"|'([^']+)')/i.exec(head);
+    return m ? R.decodeEntities(m[1] || m[2]) : '';
   })();
   const items = parsed.items.map((it, i) => {
     const b = blocks[i] || '';
     const dur = (/<(?:itunes:)?duration>([^<]*)<\/(?:itunes:)?duration>/i.exec(b) || [])[1] || '';
-    const img = (/<itunes:image[^>]*\bhref\s*=\s*"([^"]+)"/i.exec(b) || [])[1] || '';
+    const imgM = /<itunes:image[^>]*\bhref\s*=\s*(?:"([^"]+)"|'([^']+)')/i.exec(b); const img = (imgM && (imgM[1] || imgM[2])) || '';
     const audio = (() => {
       for (const m of b.matchAll(/<enclosure\b[^>]*>/gi)) {
-        const type = (/\btype\s*=\s*"([^"]*)"/i.exec(m[0]) || [])[1] || '';
-        const url = (/\burl\s*=\s*"([^"]*)"/i.exec(m[0]) || [])[1] || '';
+        const typeM = /\btype\s*=\s*(?:"([^"]*)"|'([^']*)')/i.exec(m[0]); const type = (typeM && (typeM[1] ?? typeM[2])) || '';
+        const urlM = /\burl\s*=\s*(?:"([^"]*)"|'([^']*)')/i.exec(m[0]); const url = (urlM && (urlM[1] ?? urlM[2])) || '';
         if (url && (/audio/i.test(type) || /\.(mp3|m4a|ogg|opus)(\?|$)/i.test(url))) return R.decodeEntities(url);
       }
       return '';
