@@ -13,6 +13,7 @@ const sv = require('./services');
 const access = require('./access');
 const { embed } = require('./utils');
 const { log } = require('./log');
+const modCases = require('./modCases');
 const arabicFilter = require('./arabicFilter');
 
 // ===================== ثوابت قائمة التصيّد =====================
@@ -228,6 +229,9 @@ function resolveRule(a, key) {
   const base = {
     action: pick(r.action, a[`${key}_action`], a.action, 'delete'),
     timeout_minutes: num(pick(r.timeout_minutes, a[`${key}_timeout_minutes`], a.timeout_minutes), 5, 1, 40320),
+    // استثناءات لكل قاعدة لوحدها (فوق الاستثناء العام exempt_roles/exempt_channels)
+    exempt_roles: (Array.isArray(r.exempt_roles) ? r.exempt_roles : (Array.isArray(a[`${key}_exempt_roles`]) ? a[`${key}_exempt_roles`] : [])).map(String),
+    exempt_channels: (Array.isArray(r.exempt_channels) ? r.exempt_channels : (Array.isArray(a[`${key}_exempt_channels`]) ? a[`${key}_exempt_channels`] : [])).map(String),
   };
   if (!['delete', 'warn', 'timeout', 'kick'].includes(base.action)) base.action = 'delete';
   switch (key) {
@@ -549,13 +553,65 @@ function aiRateOk(gid, uid, rule) {
   return true;
 }
 
+
+// ===================== استثناءات لكل قاعدة + تصعيد + قضايا مرقمة =================
+function isRuleExempt(a, ruleKey, msg, cid) {
+  if (!ruleKey) return false;
+  const rc = resolveRule(a || {}, ruleKey);
+  if (rc.exempt_channels.includes(String(cid))) return true;
+  return rc.exempt_roles.some((r) => msg.member?.roles?.cache?.has(r));
+}
+// سلّم التصعيد: تحذير → تايم أوت → حظر (الحظر مقفول افتراضيًا: escalation_ban_at=0)
+// الإعدادات مسطّحة في خدمة automod عشان الداشبورد يكتبها من غير سكيمة جديدة.
+function escalationConfig(a = {}) {
+  const num = (v, d, min, max) => { const n = Number(v); return Number.isFinite(n) ? Math.min(max, Math.max(min, Math.floor(n))) : d; };
+  return {
+    enabled: a.escalation_enabled !== false,
+    warn_at: num(a.escalation_warn_at, 2, 0, 100),
+    timeout_at: num(a.escalation_timeout_at, 3, 0, 100),
+    timeout_minutes: num(a.escalation_timeout_minutes, 10, 1, 40320),
+    ban_at: num(a.escalation_ban_at, 0, 0, 100), // 0 = الحظر التلقائي مقفول
+    window_days: num(a.escalation_window_days, 7, 1, 365),
+  };
+}
+// نقية: count = عدد المخالفات في النافذة (شامل الحالية). ruleKey='ai' عمره ما يوصل لحظر.
+function nextEscalation(count, cfg, ruleKey) {
+  if (!cfg.enabled || count < 1) return null;
+  if (cfg.ban_at > 0 && count >= cfg.ban_at && ruleKey !== 'ai') return 'ban';
+  if (cfg.timeout_at > 0 && count >= cfg.timeout_at) return 'timeout';
+  if (cfg.warn_at > 0 && count >= cfg.warn_at) return 'warn';
+  return null;
+}
+let strikesReady = null;
+function ensureStrikes() {
+  if (!strikesReady) strikesReady = db.q(`CREATE TABLE IF NOT EXISTS automod_strikes (
+    guild_id TEXT NOT NULL, user_id TEXT NOT NULL, count INTEGER NOT NULL DEFAULT 0,
+    last_at TIMESTAMPTZ NOT NULL DEFAULT NOW(), PRIMARY KEY (guild_id, user_id))`)
+    .catch((e) => { strikesReady = null; throw e; });
+  return strikesReady;
+}
+// عدّاد مخالفات ثابت (بيعدّي الريستارت) — بيتصفّر لو آخر مخالفة أقدم من النافذة.
+async function recordStrike(gid, uid, windowDays) {
+  await ensureStrikes();
+  const { rows } = await db.q(
+    `INSERT INTO automod_strikes(guild_id,user_id,count,last_at) VALUES($1,$2,1,NOW())
+     ON CONFLICT (guild_id,user_id) DO UPDATE SET
+       count = CASE WHEN automod_strikes.last_at < NOW() - ($3 || ' days')::interval THEN 1 ELSE automod_strikes.count + 1 END,
+       last_at = NOW()
+     RETURNING count`, [gid, uid, String(windowDays)]);
+  return Number(rows[0]?.count) || 1;
+}
+
 // ===================== تنفيذ الإجراء =====================
-async function applyAction(msg, rcfg, reason, ruleKey) {
+async function applyAction(msg, rcfg, reason, ruleKey, a = {}) {
   msg.delete().catch(() => {});
   const w = await msg.channel.send(`${msg.author}، ${reason} ⚠️`).catch(() => null);
   if (w) setTimeout(() => w.delete().catch(() => {}), 5000);
   const gid = msg.guild.id;
-  const vcount = registerViolation(gid, msg.author.id);
+  const esc = escalationConfig(a);
+  let vcount = registerViolation(gid, msg.author.id);
+  try { vcount = await recordStrike(gid, msg.author.id, esc.window_days); } catch { /* fallback: عدّاد الذاكرة */ }
+  let finalAction = rcfg.action || 'delete';
   let extra = '';
   const doTimeout = async (mins, why) => {
     if (msg.member?.moderatable || msg.member?.timeout) {
@@ -572,16 +628,28 @@ async function applyAction(msg, rcfg, reason, ruleKey) {
     await db.q('INSERT INTO warnings(guild_id,user_id,mod_id,reason) VALUES($1,$2,$3,$4)', [gid, msg.author.id, msg.client.user.id, `AutoMod: ${reason}`]).catch(() => {});
     extra = '\n**الإجراء:** تحذير';
   }
-  // تصعيد legacy: تكرار المخالفات (3+ خلال 10 دقائق) مع إجراء خفيف → تايم أوت 10 دقائق
-  if (!extra && vcount >= 3) {
-    await doTimeout(10, 'AutoMod: تكرار المخالفات');
-    if (extra) extra += ` (مخالفة متكررة #${vcount})`;
-    else if (vcount === 3) msg.author.send(`⚠️ تحذير من **${msg.guild.name}**: تكرار المخالفات في الأوتومود (${reason}).`).catch(() => {});
-  } else if (!extra && vcount === 2) {
-    msg.author.send(`⚠️ تحذير من **${msg.guild.name}**: رسالتك اتحذفت بواسطة الأوتومود (${reason}). تكرار المخالفة ممكن يؤدي لتايم أوت.`).catch(() => {});
-    extra = '\n**الإجراء:** تحذير خاص (مخالفة #2)';
+  // سلّم التصعيد (warn → timeout → ban) — بيشتغل بس لو الإجراء الأساسي أخف من خطوة السلّم،
+  // والحظر مستحيل من قاعدة الذكاء لوحدها (nextEscalation بيقصّه عند التايم أوت).
+  const step = nextEscalation(vcount, esc, ruleKey);
+  const rank = { delete: 0, alert: 0, warn: 1, timeout: 2, kick: 3, ban: 4 };
+  if (step && rank[step] > (rank[finalAction] ?? 0)) {
+    if (step === 'warn') {
+      await db.q('INSERT INTO warnings(guild_id,user_id,mod_id,reason) VALUES($1,$2,$3,$4)', [gid, msg.author.id, msg.client.user.id, `AutoMod: ${reason} (مخالفة #${vcount})`]).catch(() => {});
+      msg.author.send(`⚠️ تحذير من **${msg.guild.name}**: رسالتك اتحذفت بواسطة الأوتومود (${reason}). دي مخالفة #${vcount} — تكرارها ممكن يؤدي لتايم أوت.`).catch(() => {});
+      extra = `\n**الإجراء:** تحذير (تصعيد — مخالفة #${vcount})`; finalAction = 'warn';
+    } else if (step === 'timeout') {
+      await doTimeout(esc.timeout_minutes, `AutoMod: تصعيد بعد ${vcount} مخالفات (${reason})`);
+      if (extra) { extra += ` (تصعيد — مخالفة #${vcount})`; finalAction = 'timeout'; }
+    } else if (step === 'ban') {
+      const banned = msg.member?.bannable ? await msg.member.ban({ reason: `AutoMod: تصعيد بعد ${vcount} مخالفات (${reason})` }).then(() => true, () => false) : false;
+      extra = banned ? `\n**الإجراء:** حظر (تصعيد — مخالفة #${vcount})` : '\n**الإجراء:** حذف فقط (الحظر غير متاح)';
+      if (banned) finalAction = 'ban';
+    }
   }
-  log(msg.guild, embed(`**العضو:** ${msg.author}\n**السبب:** ${reason}\n**القاعدة:** ${ruleKey}\n**الروم:** ${msg.channel}${extra}`, '🤖 AutoMod'), 'moderation');
+  // قضية مرقمة في سجل الإشراف (mod_cases) لكل تنفيذ أوتومود
+  let caseNo = null;
+  try { caseNo = await modCases.createCase(gid, msg.author.id, msg.client.user.id, `automod:${ruleKey}:${finalAction}`, `${reason} (مخالفة #${vcount})`); } catch { /* السجل اختياري الفشل */ }
+  log(msg.guild, embed(`**العضو:** ${msg.author}\n**السبب:** ${reason}\n**القاعدة:** ${ruleKey}\n**الروم:** ${msg.channel}\n**المخالفات في النافذة:** ${vcount}${caseNo ? `\n**قضية:** #${caseNo}` : ''}${extra}`, '🤖 AutoMod'), 'moderation');
   return true;
 }
 
@@ -635,7 +703,7 @@ async function applyAiVerdict(msg, rc, verdict) {
     return false;
   }
   recordAiUsage(msg.guild.id, 'enforced');
-  const done = await applyAction(msg, rc, `رسالة مخالفة (${label}) — فحص ذكي`, 'ai');
+  const done = await applyAction(msg, rc, `رسالة مخالفة (${label}) — فحص ذكي`, 'ai', msg._automodCfg || {});
   if (rc.confirm_action !== 'none') await sendAiAlert(msg, rc, verdict, '⚡ تنفيذ + إجراء مقترح');
   return done;
 }
@@ -676,8 +744,10 @@ async function handle(msg, s, cid) {
   if ((a.exempt_roles || []).some((r) => msg.member.roles.cache.has(r))) return false;
   if (!updaterStarted) startPhishingUpdater(); // lazy: بيضمن تحديث قائمة التصيّد من غير تعديل jobs.js
 
+  msg._automodCfg = a;
   const text = msg.content || '';
   let reason = null, ruleKey = null;
+  const skipExempt = () => { if (reason && isRuleExempt(a, ruleKey, msg, cid)) { reason = null; ruleKey = null; } };
   const R = (k) => resolveRule(a, k);
 
   // 1) تصيّد/نصب (أولوية قصوى) — دومينات الرسالة ضد العالمية + قوائم السيرفر
@@ -692,6 +762,7 @@ async function handle(msg, s, cid) {
       }
     }
   }
+  skipExempt();
   // 2) دعوات سيرفرات تانية
   if (!reason && text && /(discord\.gg\/|discord(app)?\.com\/invite\/)/i.test(text)) {
     const rc = R('invites');
@@ -703,6 +774,7 @@ async function handle(msg, s, cid) {
       if (!own) { reason = 'دعوات سيرفرات تانية ممنوعة هنا'; ruleKey = 'invites'; }
     }
   }
+  skipExempt();
   // 3) الروابط العامة
   if (!reason && s.automod_links && /(https?:\/\/|discord\.gg\/|discord(app)?\.com\/invite\/)/i.test(text)) {
     const allow = allowedDomains(a);
@@ -710,6 +782,7 @@ async function handle(msg, s, cid) {
     const exempt = allow.length && hosts.length && hosts.every((h) => allow.some((d) => h === d || h.endsWith('.' + d)));
     if (!exempt) { reason = 'الروابط ممنوعة هنا'; ruleKey = 'links'; }
   }
+  skipExempt();
   // 4) كلمات ممنوعة
   if (!reason && s.automod_words) {
     const words = s.automod_words.split(/[,،]/).map((w) => w.trim()).filter(Boolean);
@@ -719,6 +792,7 @@ async function handle(msg, s, cid) {
       && !!arabicFilter.findBanned(text, words);
     if (exact || smart) { reason = 'رسالتك فيها كلمة ممنوعة'; ruleKey = 'words'; }
   }
+  skipExempt();
   // 5) ريجكس المشرفين
   if (!reason && text) {
     const rc = R('regex');
@@ -727,13 +801,16 @@ async function handle(msg, s, cid) {
       if (regexes.length && regexHit(text, regexes)) { reason = 'رسالتك مخالفة لقواعد السيرفر (فلتر مخصص)'; ruleKey = 'regex'; }
     }
   }
+  skipExempt();
   // 6) منشنات
   if (!reason) { const rc = R('mentions'); if (rc.enabled && msg.mentions.users.size + msg.mentions.roles.size >= rc.limit) { reason = 'منشنات كتير'; ruleKey = 'mentions'; } }
+  skipExempt();
   // 7) إيموجي
   if (!reason) {
     const rc = R('emoji');
     if (rc.enabled) { const n = (text.match(/\p{Extended_Pictographic}|<a?:\w+:\d+>/gu) || []).length; if (n >= rc.limit) { reason = 'إيموجي كتير'; ruleKey = 'emoji'; } }
   }
+  skipExempt();
   // 8) كابس
   if (!reason) {
     const rc = R('caps');
@@ -742,6 +819,7 @@ async function handle(msg, s, cid) {
       if (letters.length >= 8 && (letters.replace(/[^A-Z]/g, '').length / letters.length) * 100 >= rc.percent) { reason = 'حروف كبيرة كتير'; ruleKey = 'caps'; }
     }
   }
+  skipExempt();
   // 9) تكرار
   if (!reason && text.length > 3) {
     const rc = R('repeat');
@@ -751,6 +829,7 @@ async function handle(msg, s, cid) {
       if (repeats.get(k).n >= rc.count) { reason = 'رسائل مكررة'; ruleKey = 'repeat'; repeats.delete(k); }
     }
   }
+  skipExempt();
   // 10) المرفقات: نوع/امتداد/حجم + سبام مرفقات
   if (!reason && msg.attachments?.size) {
     const rc = R('attachments');
@@ -766,6 +845,7 @@ async function handle(msg, s, cid) {
       if (arr.length >= limit) { reason = 'سبام مرفقات'; ruleKey = 'attachments'; attachSpam.delete(k); }
     }
   }
+  skipExempt();
   // 11) سبام سرعة
   if (!reason && s.automod_spam) {
     const rc = R('spam');
@@ -774,11 +854,12 @@ async function handle(msg, s, cid) {
     arr.push(now); spam.set(k, arr);
     if (arr.length >= rc.limit) { reason = 'سبام'; ruleKey = 'spam'; spam.delete(k); }
   }
+  skipExempt();
   // 12) رقابة دلالية بالذكاء — بعد ما كل القواعد الحتمية عدّت. مراقبة = تسجيل بس، تنفيذ = إجراء مقصوص
   // (حذف/تحذير/تايم أوت/تنبيه) والطرد/الحظر بتأكيد مشرف بس. بيرجع true لو الرسالة اتحذفت فعلًا.
   if (!reason && text) {
     const rc = R('ai');
-    if (rc.enabled && aiInFlight < 2 && aiShouldScan(text, rc)
+    if (rc.enabled && !isRuleExempt(a, 'ai', msg, cid) && aiInFlight < 2 && aiShouldScan(text, rc)
         && (await hasAiModPlan(gid, msg.guild.ownerId, rc))
         && aiRateOk(gid, msg.author.id, rc)) {
       aiInFlight++;
@@ -795,11 +876,12 @@ async function handle(msg, s, cid) {
     }
   }
 
+  skipExempt();
   if (!reason) return false;
   const rcfg = R(ruleKey);
   // توافق legacy: سبام السرعة كان دايمًا بيفرض تايم أوت دقيقة واحدة، إلا لو في إجراء مخصوص مضبوط لقاعدة السبام نفسها
   if (ruleKey === 'spam' && !a.rules?.spam?.action && !a.spam_action) { rcfg.action = 'timeout'; rcfg.timeout_minutes = 1; }
-  return applyAction(msg, rcfg, reason, ruleKey);
+  return applyAction(msg, rcfg, reason, ruleKey, a);
 }
 
 module.exports = {
@@ -810,5 +892,6 @@ module.exports = {
   regexHit, checkAttachment, isBorderline, aiJudge, PHISHING_SOURCE_URL, PHISHING_FALLBACK_URL,
   AI_CATEGORIES, AI_CATEGORY_LABELS, parseCustomRules, sensitivityThreshold, isTopPlan, hasAiModPlan,
   aiShouldScan, buildAiPrompt, parseAiVerdict, aiDecide, recordAiUsage, getAiUsage, buttons: aiButtons,
+  isRuleExempt, escalationConfig, nextEscalation, recordStrike,
   _test: { setBlocklist: (arr) => { blocklist = new Set(arr); }, getBlocklist: () => blocklist, aiHits, aiGuildHits, aiLast },
 };
