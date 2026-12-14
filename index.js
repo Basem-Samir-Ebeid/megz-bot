@@ -1,6 +1,4 @@
 require('dotenv').config();
-const fs = require('fs');
-const path = require('path');
 const { Client, GatewayIntentBits, Partials, Collection } = require('discord.js');
 
 if (!process.env.DISCORD_TOKEN || !process.env.DATABASE_URL) {
@@ -37,19 +35,37 @@ const client = new Client({
 
 client.commands = new Collection();
 
-const load = (dir, fn) => {
-  for (const f of fs.readdirSync(path.join(__dirname, 'src', dir)).filter((x) => x.endsWith('.js'))) {
-    for (const item of [].concat(require(`./src/${dir}/${f}`))) fn(item);
-  }
-};
+// تحميل ملف-ملف مع تخطّي البايظ (src/loader.js): ملف واحد بايظ مبيوقّعش الإقلاع كله
+// ولا يدخّل الـ watchdog في crash-loop. كل export بيتحقق من شكله قبل التسجيل،
+// والعنصر البايظ بيتلوّج باسم ملفه ويتخطّى.
+const { loadDir, validateCommand, validateEvent } = require('./src/loader');
+// ملفات حماية/تشغيل حرجة: لو أي واحد اتخطّى، البوت بيكمّل (مفيش crash-loop)
+// وبيتسجل تنبيه في error_log (بيظهر في لوحة الأدمن) وبيتبعت للمالك فورًا لو
+// ERROR_WEBHOOK_URL مضبوط — الحماية دي واقعة لحد الإصلاح والـ restart.
+const CRITICAL_EVENTS = ['antinuke.js', 'cmdperms.js', 'protection.js', 'interactionCreate.js', 'ready.js', 'zbridge.js'];
 
-load('commands', (c) => client.commands.set(c.data.name, c));
-load('events', (e) => {
+const cmdLoad = loadDir(__dirname, 'commands', (c) => {
+  validateCommand(c);
+  client.commands.set(c.data.name, c);
+});
+const evtLoad = loadDir(__dirname, 'events', (e) => {
+  validateEvent(e);
   const run = async (...args) => {
     try { await e.execute(...args); } catch (err) { console.error(`[event:${e.name}]`, err); errors.report(`event:${e.name}`, err); }
   };
   client[e.once ? 'once' : 'on'](e.name, run);
-});
+}, { critical: CRITICAL_EVENTS });
+
+// حالة التحميل مكشوفة لباقي البوت (نشر الأوامر/اللوحة) ومبلّغة للمالك لو فيه تخطّي.
+client.loadReport = { commands: cmdLoad, events: evtLoad };
+if (evtLoad.criticalSkipped.length) {
+  errors.report('loader:critical', new Error(
+    `ملفات حماية حرجة اتخطّت وقت الإقلاع: ${evtLoad.criticalSkipped.join(', ')} — الحماية دي مش شغالة لحد ما تتصلّح ويتعمل restart`));
+}
+if (cmdLoad.skipped.length || evtLoad.skipped.length) {
+  errors.report('loader', new Error(
+    `ملفات اتخطّت وقت الإقلاع — commands: [${cmdLoad.skipped.join(', ')}] events: [${evtLoad.skipped.join(', ')}]`));
+}
 
 require('./src/music').initMusic(client).catch((e) => console.error('[music:init]', e));
 
