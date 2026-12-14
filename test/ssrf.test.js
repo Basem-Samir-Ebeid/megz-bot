@@ -38,7 +38,7 @@ test('safeFetch: روابط داخلية/ممنوعة بتترفض قبل الا
   for (const u of ['http://127.0.0.1:8080/admin', 'http://10.0.0.5/', 'http://192.168.1.1/',
     'http://169.254.169.254/latest/meta-data/', 'http://[::1]/', 'http://[::ffff:127.0.0.1]/',
     'http://localhost:3000/', 'https://user:pass@8.8.8.8/', 'ftp://8.8.8.8/file',
-    'http://0x7f000001/', 'http://2130706433/']) {
+    'http://0x7f000001/', 'http://2130706433/', 'http://8.8.8.8:22/', 'https://8.8.8.8:5060/']) {
     await assert.rejects(() => safeFetch(u, { timeoutMs: 1000 }), undefined, u);
   }
 });

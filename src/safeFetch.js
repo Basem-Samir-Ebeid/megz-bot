@@ -89,8 +89,17 @@ async function resolvePublic(hostname) {
   return all[0];
 }
 
+// بورتات fetch الممنوعة (cross-protocol): مينفعش رابط ويبهوك/مقطع يكلّم
+// خدمات بروتوكولات تانية حتى لو العنوان عام.
+const BLOCKED_PORTS = new Set([1, 7, 9, 11, 13, 15, 17, 19, 20, 21, 22, 23, 25, 37, 42, 43, 53,
+  69, 77, 79, 87, 95, 101, 102, 103, 104, 109, 110, 111, 113, 115, 117, 119, 123, 135, 137,
+  139, 143, 161, 179, 389, 427, 465, 512, 513, 514, 515, 526, 530, 531, 532, 540, 548, 554,
+  556, 563, 587, 601, 636, 989, 990, 993, 995, 1719, 1720, 1723, 2049, 3659, 4045, 5060,
+  5061, 6000, 6566, 6665, 6666, 6667, 6668, 6669, 6697, 10080]);
+
 function requestOnce(url, pinned, { method, headers, body, deadline, timeoutMs }) {
   return new Promise((resolve, reject) => {
+    if (deadline - Date.now() <= 0) return reject(new Error('timeout'));
     const lib = url.protocol === 'https:' ? https : http;
     const req = lib.request(url, {
       method,
@@ -105,10 +114,8 @@ function requestOnce(url, pinned, { method, headers, body, deadline, timeoutMs }
       req.setTimeout(timeoutMs, () => req.destroy(new Error('timeout'))); // مهلة خمول أثناء قراءة الرد
       resolve(res);
     });
-    const left = deadline - Date.now();
-    if (left <= 0) { req.destroy(); return reject(new Error('timeout')); }
-    req.setTimeout(left, () => req.destroy(new Error('timeout')));
-    req.on('error', reject);
+    req.on('error', reject); // قبل أي destroy عشان الخطأ ميوصلش uncaught
+    req.setTimeout(Math.max(1, deadline - Date.now()), () => req.destroy(new Error('timeout')));
     if (body != null) req.write(body);
     req.end();
   });
@@ -129,7 +136,14 @@ async function safeFetch(rawUrl, { method = 'GET', headers = {}, body = null, ti
   for (let hop = 0; hop <= maxRedirects; hop++) {
     if (url.protocol !== 'http:' && url.protocol !== 'https:') throw new Error('http(s) only');
     if (url.username || url.password) throw new Error('credentials in URL not allowed');
-    const pinned = await resolvePublic(url.hostname);
+    if (url.port && BLOCKED_PORTS.has(Number(url.port))) throw new Error('blocked port');
+    // حل الـ DNS نفسه جوه مهلة الطلب (مش براها)
+    const leftMs = deadline - Date.now();
+    if (leftMs <= 0) throw new Error('timeout');
+    const pinned = await Promise.race([
+      resolvePublic(url.hostname),
+      new Promise((_, rej) => setTimeout(() => rej(new Error('timeout')), leftMs).unref()),
+    ]);
     const sendHeaders = { ...hdrs };
     if (payload != null) sendHeaders['Content-Length'] = Buffer.byteLength(payload);
     const res = await requestOnce(url, pinned, { method: m, headers: sendHeaders, body: payload, deadline, timeoutMs });
@@ -159,9 +173,13 @@ async function safeFetch(rawUrl, { method = 'GET', headers = {}, body = null, ti
 }
 
 // بيستهلك جسم الرد لحد سقف بايتات وبعدين يدمّره (للويبهوكات: الحالة بس اللي تهم).
-function discardBody(stream, maxBytes = 64 * 1024) {
+function discardBody(stream, maxBytes = 64 * 1024, timeoutMs = 2000) {
   return new Promise((resolve) => {
     if (!stream) return resolve();
+    // سقف زمني مطلق: رد بيقطّر بايت كل كام ثانية مينفعش يعلّق المستدعي
+    const timer = setTimeout(() => { stream.destroy(); resolve(); }, timeoutMs);
+    timer.unref();
+    stream.on('close', () => clearTimeout(timer));
     let size = 0;
     stream.on('data', (ch) => { size += ch.length; if (size > maxBytes) stream.destroy(); });
     stream.on('end', resolve);

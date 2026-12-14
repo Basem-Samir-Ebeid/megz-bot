@@ -78,7 +78,14 @@ async function playClip(guild, voiceChannel, clip, conf) {
     return { ok: false, reason: 'busy' };
   }
   const player = V.createAudioPlayer();
-  const input = await resolveInput(clip.source);
+  let input;
+  try {
+    input = await resolveInput(clip.source);
+  } catch (e) {
+    // رفض الرابط (SSRF/HTTP) ميسيبش البوت معلّق في الروم وحاجب باقي الصوتيات
+    if (own) { try { conn.destroy(); } catch { /* ignore */ } }
+    throw e;
+  }
   const resource = V.createAudioResource(input, { inlineVolume: true });
   resource.volume?.setVolume(0.9);
   conn.subscribe(player);
