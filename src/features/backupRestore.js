@@ -1,6 +1,7 @@
 const { PermissionsBitField, AttachmentBuilder } = require('discord.js');
 const db = require('../db');
 const cfg = require('../config');
+const access = require('../access');
 
 // ============================================================
 // النسخ الاحتياطي والاستعادة (MeGz) — النسخة المعمّقة
@@ -167,8 +168,37 @@ async function currentState(guild, need = {}) {
   return cur;
 }
 
+// ---------- إعدادات جاهزة للاستعادة (presets) + حدود الخطط ----------
+// safe: ملء الناقص بنية بس (مجاني) | structure: بنية كاملة | members: أعضاء وحظر وإيموجي
+// settings: إعدادات البوت بس | full: كل حاجة (Prime+)
+const PRESETS = {
+  safe: { mode: 'merge', components: ['roles', 'categories', 'channels', 'permissions'] },
+  structure: { mode: 'full', components: ['roles', 'categories', 'channels', 'permissions'] },
+  members: { mode: 'full', components: ['roles', 'bans', 'emojis', 'members'] },
+  settings: { mode: 'merge', components: ['settings'] },
+  full: { mode: 'full', components: [...COMPONENTS] },
+};
+function presetOf(payload) {
+  const name = String(payload?.preset || '').toLowerCase();
+  return PRESETS[name] ? { name, ...PRESETS[name] } : null;
+}
+// حدود كل خطة: المجاني محدود، Go أوسع، Prime+ الاستعادة العميقة (كاملة/حذف زائد/قوالب/رسائل)
+function tierLimits(tier) {
+  if (tier >= 2) return { keep: 10, minIntervalHours: 1, deep: true };
+  if (tier >= 1) return { keep: 5, minIntervalHours: 12, deep: false };
+  return { keep: 3, minIntervalHours: 24, deep: false };
+}
+// تأكيد بكتابة اسم السيرفر: إلزامي للحذف الزائد، واختياري (إعداد) للاستعادة الكاملة
+function typedConfirmOk(guildName, payload, bc) {
+  const need = !!payload?.delete_extra || (bc?.require_typed_confirm && payload?.mode === 'full');
+  if (!need) return true;
+  return String(payload?.confirm_name || '').trim() === String(guildName || '').trim();
+}
+
 // ---------- اختيار المكوّنات ----------
 function selectComponents(payload) {
+  const preset = presetOf(payload);
+  if (preset && !(Array.isArray(payload?.components) && payload.components.length)) return [...preset.components];
   if (Array.isArray(payload?.components) && payload.components.length) {
     return COMPONENTS.filter((c) => payload.components.includes(c));
   }
@@ -640,8 +670,17 @@ async function runRestore(guild, data, cmd, { backupId = null } = {}) {
   const me = guild.members.me;
   if (!me.permissions.has(PermissionsBitField.Flags.ManageRoles) || !me.permissions.has(PermissionsBitField.Flags.ManageChannels)) throw new Error('البوت محتاج صلاحيتي Manage Roles وManage Channels');
   guardDestructive(guild, cmd, payload);
-  const mode = payload.mode === 'full' ? 'full' : 'merge';
+  const bc0 = await backupCfg(guild.id);
+  if (!typedConfirmOk(guild.name, payload, bc0)) throw new Error(`للتأكيد اكتب اسم السيرفر بالظبط في confirm_name: «${guild.name}»`);
+  const preset = presetOf(payload);
+  const mode = payload.mode ? (payload.mode === 'full' ? 'full' : 'merge') : (preset?.mode || 'merge');
   const components = selectComponents(payload);
+  // الاستعادة العميقة (كاملة/حذف زائد/مكوّنات أعمق من البنية) Prime فأعلى
+  const deep = mode === 'full' || !!payload.delete_extra || components.some((c) => !LEGACY_COMPONENTS.includes(c));
+  if (deep) {
+    const tier = await access.planTier(guild.id, 'backup').catch(() => 0);
+    if (!tierLimits(tier).deep) throw new Error('الاستعادة الكاملة/العميقة متاحة من خطة Prime. المجاني وGo: استعادة «ملء الناقص» للبنية (preset: safe).');
+  }
   const need = { bans: components.includes('bans'), members: components.includes('members') };
   const cur = await currentState(guild, need);
   cur.guildProps = (await buildSnapshot(guild, { light: true })).guild;
@@ -654,8 +693,16 @@ async function runRestore(guild, data, cmd, { backupId = null } = {}) {
   if (!total) return 'مفيش أي تغيير مطلوب: السيرفر مطابق للنسخة في المكوّنات المختارة.';
   activeGuilds.add(guild.id);
   try {
+    // نسخة أمان من الحالة الحالية قبل أي استعادة — لو فشلت بنوقف (ما نستعيدش من غير شبكة أمان)
+    let safetyId = null;
+    if (bc.safety_copy !== false) {
+      const snap = await buildSnapshot(guild);
+      const { rows } = await db.q('INSERT INTO backups(guild_id,kind,data) VALUES($1,$2,$3) RETURNING id', [guild.id, 'pre-restore', JSON.stringify(snap)]);
+      safetyId = rows[0]?.id || null;
+      await db.q(`DELETE FROM backups WHERE guild_id=$1 AND kind='pre-restore' AND id NOT IN (SELECT id FROM backups WHERE guild_id=$1 AND kind='pre-restore' ORDER BY id DESC LIMIT 3)`, [guild.id]).catch(() => {});
+    }
     const res = await enqueue(() => executePlan(guild, data, plan, { actor: cmd.created_by || null, backupId }));
-    return summarize(res, plan);
+    return summarize(res, plan) + (safetyId ? `\n🛟 نسخة أمان من قبل الاستعادة: #${safetyId} (تقدر ترجع لها لو حصل أي حاجة).` : '');
   } finally { activeGuilds.delete(guild.id); }
 }
 
@@ -682,7 +729,8 @@ function init(client, register) {
     const data = await buildSnapshot(guild);
     const { rows } = await db.q('INSERT INTO backups(guild_id,kind,data) VALUES($1,$2,$3) RETURNING id', [guild.id, 'manual', JSON.stringify(data)]);
     const bc = await backupCfg(guild.id);
-    const keep = Math.min(10, Math.max(1, Number(bc.keep) || 5));
+    const tier = await access.planTier(guild.id, 'backup').catch(() => 0);
+    const keep = Math.min(tierLimits(tier).keep, Math.max(1, Number(bc.keep) || 5));
     await db.q(`DELETE FROM backups WHERE guild_id=$1 AND kind='manual' AND id NOT IN (SELECT id FROM backups WHERE guild_id=$1 AND kind='manual' ORDER BY id DESC LIMIT $2)`, [guild.id, keep]).catch(() => {});
     return `اتعملت نسخة احتياطية غنية #${rows[0].id}: ${data.roles.length} رتبة، ${data.channels.length} روم، ${data.bans.length} محظور، ${data.emojis.length} إيموجي، ${data.members.length} عضو (كنية ورتب).`;
   });
@@ -691,7 +739,7 @@ function init(client, register) {
     const guild = getGuild(c, cmd);
     const payload = cmd.payload || {};
     const data = await load(guild.id, payload.backup_id, payload.source_guild_id);
-    const mode = payload.mode === 'full' ? 'full' : 'merge';
+    const mode = payload.mode ? (payload.mode === 'full' ? 'full' : 'merge') : (presetOf(payload)?.mode || 'merge');
     const components = selectComponents(payload);
     const cur = await currentState(guild, { bans: components.includes('bans'), members: components.includes('members') });
     cur.guildProps = (await buildSnapshot(guild, { light: true })).guild;
@@ -734,6 +782,7 @@ function init(client, register) {
   // تصدير سجل رسائل روم واحدة (حتى 1000) — بيتحفظ منفصل عن النسخة البنيوية
   register('backup_export_messages', async (c, cmd) => {
     const guild = getGuild(c, cmd);
+    if (!tierLimits(await access.planTier(guild.id, 'backup').catch(() => 0)).deep) throw new Error('الميزة دي من الاستعادة العميقة ومتاحة من خطة Prime.');
     const payload = cmd.payload || {};
     const ch = await guild.channels.fetch(String(payload.channel_id)).catch(() => null);
     if (!ch || !ch.isTextBased()) throw new Error('الروم مش موجود أو مش نصي');
@@ -796,6 +845,7 @@ function init(client, register) {
   // نشر نسخة كقالب بكود مشاركة (بنية فقط)
   register('backup_template_publish', async (c, cmd) => {
     const guild = getGuild(c, cmd);
+    if (!tierLimits(await access.planTier(guild.id, 'backup').catch(() => 0)).deep) throw new Error('الميزة دي من الاستعادة العميقة ومتاحة من خطة Prime.');
     const data = await load(guild.id, cmd.payload?.backup_id, cmd.payload?.source_guild_id);
     const tpl = toTemplateData(data);
     const alphabet = 'ABCDEFGHJKMNPQRSTUVWXYZ23456789';
@@ -813,6 +863,7 @@ function init(client, register) {
   // استيراد قالب بكوده إلى السيرفر الحالي
   register('backup_template_import', async (c, cmd) => {
     const guild = getGuild(c, cmd);
+    if (!tierLimits(await access.planTier(guild.id, 'backup').catch(() => 0)).deep) throw new Error('الميزة دي من الاستعادة العميقة ومتاحة من خطة Prime.');
     const code = String(cmd.payload?.code || '').trim().toUpperCase();
     const { rows } = await db.q('SELECT * FROM backup_templates WHERE code=$1', [code]);
     if (!rows[0]) throw new Error('كود القالب مش موجود');
@@ -876,5 +927,5 @@ function init(client, register) {
 module.exports = {
   init,
   // مُصدَّرة للاختبارات والأدوات الخارجية
-  buildPlan, buildRevertPlan, buildSnapshot, toTemplateData, selectComponents, messagesToHtml, channelToSnapshot, roleToSnapshot, planSize,
+  buildPlan, buildRevertPlan, buildSnapshot, toTemplateData, selectComponents, messagesToHtml, channelToSnapshot, roleToSnapshot, planSize, PRESETS, presetOf, tierLimits, typedConfirmOk, runRestore,
 };

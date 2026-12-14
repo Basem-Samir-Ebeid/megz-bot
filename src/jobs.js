@@ -20,7 +20,9 @@ async function makeBackup(client, guild, kind = 'auto') {
     data.settings = { service_config: sc.rows, guild_settings: gs.rows[0] || null, service_state: ss.rows };
   } catch (e) { console.error('[backup:settings]', e.message); data.settings = null; }
   await db.q('INSERT INTO backups(guild_id,kind,data) VALUES($1,$2,$3)', [guild.id, kind, JSON.stringify(data)]);
-  const keep = kind === 'manual' ? 10 : Math.min(10, Math.max(1, Number((await cfg.get(guild.id, 'backup')).keep) || 5));
+  const tier = await access.planTier(guild.id, 'backup').catch(() => 0);
+  const keepCap = tier >= 2 ? 10 : tier >= 1 ? 5 : 3;
+  const keep = Math.min(keepCap, Math.max(1, Number((await cfg.get(guild.id, 'backup')).keep) || 5));
   await db.q(
     `DELETE FROM backups WHERE guild_id=$1 AND kind=$2 AND id NOT IN (
        SELECT id FROM backups WHERE guild_id=$1 AND kind=$2 ORDER BY id DESC LIMIT $3)`, [guild.id, kind, keep]);
@@ -62,7 +64,21 @@ async function autoBackups(client) {
     if (!b.auto || !(await access.ok(g.id, 'backup'))) continue;
     const { rows } = await db.q("SELECT MAX(created_at) AS t FROM backups WHERE guild_id=$1 AND kind='auto'", [g.id]);
     const last = rows[0].t ? new Date(rows[0].t).getTime() : 0;
-    if (Date.now() - last >= Math.max(1, Number(b.interval_hours) || 24) * 36e5) await makeBackup(client, g, 'auto');
+    const tier = await access.planTier(g.id, 'backup').catch(() => 0);
+    const minH = tier >= 2 ? 1 : tier >= 1 ? 12 : 24; // جدول أسرع من اليومي = Prime+
+    const everyH = Math.max(minH, Number(b.interval_hours) || 24);
+    if (Date.now() - last < everyH * 36e5) continue;
+    // وقت يومي ثابت اختياري (HH:MM بتوقيت schedule_tz) — بيتنفذ في أول فحص بعد الوقت ده
+    if (/^\d{1,2}:\d{2}$/.test(String(b.schedule_time || ''))) {
+      const nowTz = new Date().toLocaleTimeString('en-GB', { timeZone: b.schedule_tz || 'Africa/Cairo', hour12: false }).slice(0, 5);
+      const [hh, mm] = String(b.schedule_time).split(':').map(Number);
+      const target = `${String(hh).padStart(2, '0')}:${String(mm).padStart(2, '0')}`;
+      if (nowTz < target) continue;
+      const lastDay = last ? new Date(last).toLocaleDateString('en-CA', { timeZone: b.schedule_tz || 'Africa/Cairo' }) : '';
+      const today = new Date().toLocaleDateString('en-CA', { timeZone: b.schedule_tz || 'Africa/Cairo' });
+      if (lastDay === today) continue;
+    }
+    await makeBackup(client, g, 'auto');
   }
 }
 
