@@ -77,16 +77,20 @@ async function ensureTables() {
 
 async function getConfig(gid) {
   const c = cfgCache.get(gid);
-  if (c && Date.now() - c.t < 30000) return c.v;
+  if (c && Date.now() - c.t < 300000) return c.v; // تخفيض Neon: كاش 5 دقايق
   await ensureTables();
   const { rows } = await db.q('SELECT * FROM stream_config WHERE guild_id=$1', [gid]);
   const v = rows[0] || null;
   cfgCache.set(gid, { v, t: Date.now() });
   return v;
 }
+let enabledCache = { t: 0, v: null };
 async function enabledConfigs() {
+  // تخفيض Neon: كاش 5 دقايق — تفعيل/تعطيل الستريم من الداشبورد يظهر خلال 5 دقايق بالكتير
+  if (enabledCache.v && Date.now() - enabledCache.t < 300000) return enabledCache.v;
   await ensureTables();
   const { rows } = await db.q('SELECT * FROM stream_config WHERE enabled=true');
+  enabledCache = { t: Date.now(), v: rows };
   return rows;
 }
 
@@ -556,10 +560,12 @@ async function tickLive(client) {
   }
 }
 async function tickMinute(client) {
-  for (const cfg of await enabledConfigs()) {
+  const cfgs = await enabledConfigs();
+  for (const cfg of cfgs) {
     if (await openSession(cfg)) await awardMinute(client, cfg).catch((e) => console.error('[stream] award', e.message));
   }
-  await payoutClosedPredictions().catch((e) => console.error('[stream] payout tick', e.message));
+  // مفيش سيرفرات مفعّلة الستريم: منضربش استعلامات صرف التوقعات على الفاضي
+  if (cfgs.length) await payoutClosedPredictions().catch((e) => console.error('[stream] payout tick', e.message));
 }
 let started = false;
 function start(client) {

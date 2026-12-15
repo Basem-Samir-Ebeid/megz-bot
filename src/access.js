@@ -16,7 +16,7 @@ const CATEGORY_FEATURE = {
   '🎮 ترفيه': 'fun', '🧰 أدوات': 'general', '🎫 التذاكر': 'tickets', '🎁 السحوبات': 'giveaways', '🚨 البلاغات': 'reports', '🕹️ الألعاب': 'fun', '📻 قوائم التشغيل': 'music', '🛡️ الحماية': 'protection', '🎙️ الرومات المؤقتة': 'tempvoice', '📋 التقديمات': 'applications', '🤖 الذكاء الاصطناعي': 'aichat', '🛒 متجر الرتب': 'roleshop', '📅 الأحداث': 'events', '🔔 الهايلايتس': 'highlights', '⏰ التذكيرات': 'reminders', '⭐ السمعة': 'reputation', '🗺️ المهام': 'quests',
 };
 
-const TTL = 30000;
+const TTL = 300000; // تخفيض Neon: كاش 5 دقايق
 let pc = { t: 0, v: null };
 async function platform() {
   if (pc.v && Date.now() - pc.t < TTL) return pc.v;

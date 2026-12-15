@@ -30,7 +30,7 @@ module.exports = [
       setInterval(() => tk.sweep(client).catch((e) => console.error('[tickets:sweep]', e.message)), 5 * 60000).unref();
       setTimeout(() => tk.sweep(client).catch(() => {}), 90000).unref();
       // نشر ردود الداشبورد المعلّقة في رومات التذاكر
-      setInterval(() => staffTools.sweepReplies(client).catch((e) => console.error('[tickets:dash-replies]', e.message)), 30000).unref();
+      setInterval(() => staffTools.sweepReplies(client).catch((e) => console.error('[tickets:dash-replies]', e.message)), 60000).unref();
       setTimeout(() => staffTools.sweepReplies(client).catch(() => {}), 45000).unref();
       // تنضيف روابط النسخ العامة المنتهية
       setInterval(() => staffTools.pruneTranscripts().catch(() => {}), 24 * 3600000).unref();

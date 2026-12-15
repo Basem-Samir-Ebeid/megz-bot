@@ -44,7 +44,7 @@ async function check(client) {
 function startPaymentNotify(client) {
   const run = () => check(client).catch((e) => console.error('[payment-notify]', e.message));
   setTimeout(run, 15000);
-  setInterval(run, 60000);
+  setInterval(run, 5 * 60000); // تخفيض Neon: إشعار طلبات الدفع كل 5 دقايق
 }
 
 module.exports = { startPaymentNotify };

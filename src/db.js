@@ -185,7 +185,7 @@ async function init() {
 const cache = new Map();
 async function getSettings(gid) {
   const c = cache.get(gid);
-  if (c && Date.now() - c.t < 30000) return c.v;
+  if (c && Date.now() - c.t < 300000) return c.v; // تخفيض Neon: كاش 5 دقايق
   await q('INSERT INTO guild_settings(guild_id) VALUES($1) ON CONFLICT DO NOTHING', [gid]);
   const { rows } = await q('SELECT * FROM guild_settings WHERE guild_id=$1', [gid]);
   cache.set(gid, { v: rows[0], t: Date.now() });
