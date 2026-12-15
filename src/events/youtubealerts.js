@@ -60,13 +60,15 @@ async function feed(ytId) {
   // محاولتين بهيدرز متصفح (يوتيوب أحيانًا بيحظر طلبات من غير User-Agent بـ403/429).
   // الفشل بيترمي بسبب واضح (HTTP status أو خطأ شبكة) بدل null صامت عشان التنبيه يقول السبب الحقيقي.
   let lastErr;
-  for (let attempt = 0; attempt < 2; attempt++) {
-    if (attempt) await new Promise((res) => setTimeout(res, 3000));
+  for (let attempt = 0; attempt < 3; attempt++) {
+    if (attempt) await new Promise((res) => setTimeout(res, 3000 * attempt));
     try {
       const r = await fetch(`https://www.youtube.com/feeds/videos.xml?channel_id=${ytId}`, { headers: FEED_HEADERS, signal: AbortSignal.timeout(15000) });
       if (!r.ok) { lastErr = new Error(`HTTP ${r.status}`); if (r.status === 404) break; continue; }
       const xml = await r.text();
-      return parseFeed(xml);
+      const parsed = parseFeed(xml);
+      if (!parsed.author && !parsed.entries.length) { lastErr = new Error('خلاصة يوتيوب غير صالحة (صفحة حجب/موافقة غالبًا)'); continue; }
+      return parsed;
     } catch (e) { lastErr = e; }
   }
   throw lastErr || new Error('feed failed');
@@ -102,6 +104,7 @@ async function sweepGuild(guild) {
         errors.report('youtubealerts feed ' + yt, feedErr);
         const hint = /404/.test(why) ? 'القناة مش موجودة أو اتحذفت — راجع إعداد القناة.'
           : /403|429/.test(why) ? 'يوتيوب رافض الطلب من شبكة جهاز البوت (حظر مؤقت على الـ IP غالبًا).'
+          : /502|503|504/.test(why) ? 'يوتيوب/بوابة الشبكة ردّت بخطأ خادم مؤقت (503) من شبكة جهاز البوت — غالبًا حجب أو ضغط على مخرج الشبكة، مش مشكلة إعداد القناة. التنبيهات هترجع لوحدها لما الرد يتصلح.'
           : 'ممكن وصول الشبكة ليوتيوب واقف من جهاز البوت (فايروول/أنتي فايرس).';
         await notifyOwner(guild, `تنبيهات يوتيوب: مقدرتش أوصل لخلاصة قناة «${sub.name || sub.channel}» بقالي فترة. السبب: ${why}. ${hint} التنبيهات واقفة لحد ما ترجع.`);
       }

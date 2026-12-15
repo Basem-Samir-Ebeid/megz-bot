@@ -66,13 +66,13 @@ function redditTarget(input) {
   let m = /reddit\.com\/(?:r)\/([A-Za-z0-9_]{2,30})/i.exec(s) || /^\/?r\/([A-Za-z0-9_]{2,30})$/i.exec(s);
   if (m) {
     const name = m[1];
-    return { kind: 'sub', name, key: `r/${name.toLowerCase()}`,
+    return { kind: 'sub', name, key: `r/${name.toLowerCase()}`, oauthPath: `/r/${name}/new?limit=25&raw_json=1`,
       urls: [`https://www.reddit.com/r/${name}/new.rss`, `https://old.reddit.com/r/${name}/new.rss`] };
   }
   m = /reddit\.com\/(?:user|u)\/([A-Za-z0-9_-]{2,30})/i.exec(s) || /^\/?(?:u|user)\/([A-Za-z0-9_-]{2,30})$/i.exec(s);
   if (m) {
     const name = m[1];
-    return { kind: 'user', name, key: `u/${name.toLowerCase()}`,
+    return { kind: 'user', name, key: `u/${name.toLowerCase()}`, oauthPath: `/user/${name}/submitted?sort=new&limit=25&raw_json=1`,
       urls: [`https://www.reddit.com/user/${name}/submitted.rss?sort=new`, `https://old.reddit.com/user/${name}/submitted.rss?sort=new`] };
   }
   return null;
@@ -91,6 +91,20 @@ function parseRedditFeed(xml) {
     image: it.image || '',
   })).filter((it) => it.id && it.link);
   return { title: parsed.title, items };
+}
+
+// رد OAuth JSON (oauth.reddit.com): نفس شكل عناصر الخلاصة عشان الفلو ميفرقش.
+function parseRedditJson(json) {
+  const children = json && json.data && Array.isArray(json.data.children) ? json.data.children : null;
+  if (!children) return null;
+  const items = children.map((c) => (c && c.data) || {}).filter((d) => d.id && d.title).map((d) => ({
+    id: String(d.name || d.id), title: String(d.title),
+    link: d.permalink ? `https://www.reddit.com${d.permalink}` : String(d.url || ''),
+    author: String(d.author || ''), published: (Number(d.created_utc) || 0) * 1000,
+    description: String(d.selftext || '').slice(0, 500),
+    image: /^https?:\/\//i.test(d.thumbnail || '') ? d.thumbnail : '',
+  })).filter((it) => it.link);
+  return { title: 'Reddit', items };
 }
 
 // ---------- ستيم ----------
@@ -136,7 +150,7 @@ function parsePodcastFeed(xml) {
     const m = /<itunes:image[^>]*\bhref\s*=\s*(?:"([^"]+)"|'([^']+)')/i.exec(head);
     return m ? R.decodeEntities(m[1] || m[2]) : '';
   })();
-  const items = parsed.items.map((it, i) => {
+  const items = parsed.items.slice(0, 25).map((it, i) => { // الأحدث أولًا في خلاصات البودكاست؛ 25 كفاية للتنبيه والتهيئة
     const b = blocks[i] || '';
     const dur = (/<(?:itunes:)?duration>([^<]*)<\/(?:itunes:)?duration>/i.exec(b) || [])[1] || '';
     const imgM = /<itunes:image[^>]*\bhref\s*=\s*(?:"([^"]+)"|'([^']+)')/i.exec(b); const img = (imgM && (imgM[1] || imgM[2])) || '';
@@ -178,7 +192,7 @@ const isFresh = (published, now, freshMs) => !published || (now - published) <= 
 module.exports = {
   PLATFORMS, DEFAULT_MESSAGES,
   kickSlug, parseKickChannel,
-  redditTarget, parseRedditFeed,
+  redditTarget, parseRedditFeed, parseRedditJson,
   steamAppId, steamFeedUrl, parseSteamFeed,
   fmtDuration, parsePodcastFeed,
   renderAlert, isFresh,
