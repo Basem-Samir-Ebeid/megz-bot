@@ -91,19 +91,28 @@ async function enabledConfigs() {
 }
 
 async function addEvent(gid, type, username, message) {
-  await db.q('INSERT INTO stream_events(guild_id,type,username,message) VALUES($1,$2,$3,$4)',
-    [gid, type, username || null, message ? String(message).slice(0, 500) : null]).catch(() => {});
+  try {
+    await db.q('INSERT INTO stream_events(guild_id,type,username,message) VALUES($1,$2,$3,$4)',
+      [gid, type, username || null, message ? String(message).slice(0, 500) : null]);
+    return true;
+  } catch { return false; }
+}
+async function bannedWords(gid) { // بترمي لو القراءة فشلت — السياسة المجهولة مش سياسة فاضية
+  const { rows } = await db.q('SELECT automod_words FROM guild_settings WHERE guild_id=$1', [gid]);
+  return String(rows[0]?.automod_words || '').split(/[\s,،]+/).filter(Boolean);
 }
 
 // ---------- المشاهدين والنقاط ----------
 async function touchViewer(gid, platform, username, discordId) {
-  const name = String(username || '').trim().slice(0, 80);
+  // مفتاح ثابت: صفوف ديسكورد بتتخزن برقم الحساب مش اليوزرنيم (قابل للتغيير وإعادة الاستخدام)
+  const name = platform === 'discord' && discordId ? String(discordId)
+    : String(username || '').trim().slice(0, 80);
   if (!name) return null;
   const { rows } = await db.q(
     `INSERT INTO stream_viewers(guild_id,platform,username,discord_id,first_seen,last_seen)
      VALUES($1,$2,$3,$4,now(),now())
      ON CONFLICT(guild_id,platform,username) DO UPDATE SET last_seen=now(),
-       discord_id=COALESCE(EXCLUDED.discord_id, stream_viewers.discord_id)
+       discord_id=COALESCE(stream_viewers.discord_id, EXCLUDED.discord_id)
      RETURNING *`, [gid, platform, name, discordId || null]);
   let m = active.get(gid);
   if (!m) { m = new Map(); active.set(gid, m); }
@@ -147,9 +156,9 @@ async function awardMinute(client, cfg) {
     `SELECT DISTINCT ON (discord_id) username, discord_id FROM viewer_queue
      WHERE guild_id=$1 AND status='waiting' AND discord_id IS NOT NULL`, [cfg.guild_id]);
   for (const w of waiting) {
-    const k = `discord:${String(w.username || w.discord_id).toLowerCase()}`;
+    const k = `discord:${w.discord_id}`;
     if (![...targets.values()].some((t) => t.discordId === w.discord_id)) {
-      targets.set(k, { platform: 'discord', username: w.username || w.discord_id, discordId: w.discord_id });
+      targets.set(k, { platform: 'discord', username: w.discord_id, discordId: w.discord_id });
     }
   }
   for (const t of targets.values()) {
@@ -159,7 +168,7 @@ async function awardMinute(client, cfg) {
        ON CONFLICT(guild_id,platform,username) DO UPDATE SET
          points=stream_viewers.points+EXCLUDED.points,
          watch_minutes=stream_viewers.watch_minutes+1, last_seen=now(),
-         discord_id=COALESCE(EXCLUDED.discord_id, stream_viewers.discord_id)
+         discord_id=COALESCE(stream_viewers.discord_id, EXCLUDED.discord_id)
        RETURNING *`, [cfg.guild_id, t.platform, t.username, t.discordId || null, per, core.levelForPoints(per)]);
     const v = rows[0];
     if (!v) continue;
@@ -272,7 +281,8 @@ async function ytGet(path, params) {
 // (~3 وحدات/فحص) وبندور على فيديو liveStreamingDetails شغال دلوقتي.
 async function youtubeLive(cfg) {
   if (!process.env.YOUTUBE_API_KEY || !cfg.youtube_channel_id) return null;
-  const st = ytState.get(cfg.guild_id) || {};
+  let st = ytState.get(cfg.guild_id) || {};
+  if (st.channelId !== cfg.youtube_channel_id) st = { channelId: cfg.youtube_channel_id }; // قناة اتغيرت: ارمي الحالة القديمة
   if (!st.uploadsId) {
     const j = await ytGet('channels', { part: 'contentDetails', id: cfg.youtube_channel_id });
     st.uploadsId = j?.items?.[0]?.contentDetails?.relatedPlaylists?.uploads || null;
@@ -393,11 +403,11 @@ async function handleCommand(ctx, parsed) {
       if (Date.now() - (ttsLast.get(key) || 0) < 30000) return '🔊 استنى شوية قبل طلب TTS تاني';
       const ok = core.ttsTextOk(parsed.args);
       if (!ok.ok) return ok.reason === 'long' ? '🔊 النص طويل (200 حرف max)' : '🔊 النص ده مش مقبول';
-      const { rows } = await db.q('SELECT automod_words FROM guild_settings WHERE guild_id=$1', [gid]).catch(() => ({ rows: [] }));
-      const banned = String(rows[0]?.automod_words || '').split(/[\s,،]+/).filter(Boolean);
+      let banned;
+      try { banned = await bannedWords(gid); } catch { return '🔊 مش قادر أتحقق من النص دلوقتي، جرّب كمان شوية'; }
       if (banned.length && findBanned(ok.text, banned)) return '🔊 النص فيه كلمة محظورة';
+      if (!(await addEvent(gid, 'tts', ctx.username, ok.text))) return '🔊 الطلب متسجلش، جرّب تاني';
       ttsLast.set(key, Date.now());
-      await addEvent(gid, 'tts', ctx.username, ok.text);
       return `🔊 اتبعت للأوفرلاي: ${ok.text}`;
     }
     case 'link':
@@ -490,6 +500,7 @@ async function payoutClosedPredictions() {
 // ---------- شات يوتيوب: قراءة + أوامر + فلاج مخالفات ----------
 async function pollYoutubeChat(client, cfg) {
   const st = ytState.get(cfg.guild_id);
+  if (st && st.channelId !== cfg.youtube_channel_id) { ytState.delete(cfg.guild_id); return; }
   if (!st?.liveChatId || Date.now() < (st.nextPollAt || 0)) return;
   const params = { liveChatId: st.liveChatId, part: 'snippet,authorDetails', maxResults: '200' };
   if (st.pageToken) params.pageToken = st.pageToken;
@@ -499,8 +510,8 @@ async function pollYoutubeChat(client, cfg) {
   // كوتا-واعي: 60 ثانية على الأقل، أو اللي يوتيوب بيقترحه لو أكبر
   st.nextPollAt = Date.now() + Math.max(60000, Number(j.pollingIntervalMillis) || 0);
   ytState.set(cfg.guild_id, st);
-  const { rows } = await db.q('SELECT automod_words FROM guild_settings WHERE guild_id=$1', [cfg.guild_id]).catch(() => ({ rows: [] }));
-  const banned = String(rows[0]?.automod_words || '').split(/[\s,،]+/).filter(Boolean);
+  let banned;
+  try { banned = await bannedWords(cfg.guild_id); } catch { return; } // سياسة مجهولة: منعالجش الدفعة
   for (const item of j.items || []) {
     const text = item.snippet?.displayMessage || '';
     const username = item.authorDetails?.displayName || 'viewer';
@@ -530,6 +541,9 @@ async function flagToDiscord(client, cfg, text) {
 // ---------- البولرز ----------
 async function tickLive(client) {
   for (const cfg of await enabledConfigs()) {
+    await db.q(`UPDATE stream_sessions SET ended_at=now() WHERE guild_id=$1 AND ended_at IS NULL AND started_at < now() - interval '24 hours'`, [cfg.guild_id]).catch(() => {});
+    if (!cfg.kick_channel) await setLive(cfg, 'kick', false).catch(() => {});
+    if (!cfg.youtube_channel_id) await setLive(cfg, 'youtube', false).catch(() => {});
     if (cfg.kick_channel) {
       await kickLive(cfg).then((r) => r && setLive(cfg, 'kick', r.live, r.title))
         .catch((e) => console.error('[stream] kick', cfg.guild_id, e.message));
@@ -566,7 +580,7 @@ async function handleDiscordMessage(msg) {
   if (!parsed) return false;
   const cfg = await getConfig(msg.guild.id).catch(() => null);
   if (!cfg?.enabled) return false; // الخدمة مقفولة في السيرفر ده: سيب الرسالة لباقي البوت
-  if (cfg.discord_channel_id && msg.channelId !== cfg.discord_channel_id) return false;
+  if (!cfg.discord_channel_id || msg.channelId !== cfg.discord_channel_id) return false; // fail-closed: لازم روم مضبوط
   const key = `${msg.guild.id}:${msg.author.id}`;
   if (Date.now() - (cmdLast.get(key) || 0) < 2000) return true;
   cmdLast.set(key, Date.now());
