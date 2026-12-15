@@ -142,3 +142,18 @@ test('isSafeFeedUrl: يرفض IPv6 loopback/خاص', () => {
   assert.strictEqual(R.isSafeFeedUrl('http://[fd00::1]/feed'), false);
   assert.strictEqual(R.isSafeFeedUrl('https://example.com/feed.xml'), true);
 });
+
+test('parseRedditJson: عناصر OAuth + رد غير صالح', () => {
+  const f = A.parseRedditJson({ data: { children: [{ data: { id: 'a1', name: 't3_a1', title: 'منشور', permalink: '/r/x/comments/a1/t/', author: 'u1', created_utc: 1700000000, thumbnail: 'self' } }] } });
+  assert.strictEqual(f.items[0].link, 'https://www.reddit.com/r/x/comments/a1/t/');
+  assert.strictEqual(f.items[0].image, '');
+  assert.strictEqual(A.parseRedditJson({}), null);
+  assert.ok(A.redditTarget('r/PUBGMobile').oauthPath.includes('/r/PUBGMobile/new'));
+});
+
+test('parsePodcastFeed: بيقتصر على أحدث 25 حلقة', () => {
+  const items = Array.from({ length: 40 }, (_, i) => `<item><title>ح${i}</title><guid>g${i}</guid></item>`).join('');
+  const f = A.parsePodcastFeed(`<rss version="2.0"><channel><title>بود</title>${items}</channel></rss>`);
+  assert.strictEqual(f.items.length, 25);
+  assert.strictEqual(f.items[0].title, 'ح0');
+});

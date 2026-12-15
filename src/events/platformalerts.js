@@ -44,40 +44,79 @@ async function active(gid) {
   return c;
 }
 
-// جلب بهيدرز متصفح ومحاولتين (نفس إصلاح يوتيوب): الفشل بيترمي بسبب واضح.
-async function fetchText(url) {
+// سقوف الحجم أثناء القراءة نفسها: البودكاست خلاصاته كبيرة (فنجان ~4.9MiB و364 حلقة)
+// فله 16MiB، والباقي 4MiB. رابط البودكاست بيتحكم فيه أدمن السيرفر والبوت جوه شبكة
+// الشغل، فبيتحقق من الرابط وكل redirect بـ isSafeFeedUrl (نفس حارس SSRF الحالي؛
+// safeFetch بتثبيت IP بيكسر شبكات الـ fake-IP اللي بتحلّل الهوستات العامة لـ 198.18.x).
+const CAPS = { podcast: 16 * 1024 * 1024, default: 4 * 1024 * 1024 };
+const REDDIT_UA = process.env.REDDIT_USER_AGENT || 'MeGzBot/1.0 (Discord platform alerts; +https://bot.megzstore.shop)';
+async function readCapped(stream, cap, isNodeStream) {
+  const chunks = []; let total = 0;
+  const push = (v) => { total += v.byteLength ?? v.length; if (total > cap) throw new Error(`الرد أكبر من ${Math.round(cap / 1048576)}MiB`); chunks.push(Buffer.from(v)); };
+  if (isNodeStream) { for await (const v of stream) push(v); }
+  else { const reader = stream.getReader(); for (;;) { const { done, value } = await reader.read(); if (done) break; push(value); } }
+  return Buffer.concat(chunks).toString('utf8');
+}
+async function fetchText(url, { cap = CAPS.default, headers = HEADERS, safe = false } = {}) {
   let lastErr;
   for (let attempt = 0; attempt < 2; attempt++) {
     if (attempt) await new Promise((res) => setTimeout(res, 3000));
     try {
-      const r = await fetch(url, { headers: HEADERS, signal: AbortSignal.timeout(15000) });
+      let r;
+      if (safe) { // redirects يدويًا عشان كل hop يعدّي على حارس SSRF
+        let current = url;
+        for (let hop = 0; hop <= 3; hop++) {
+          if (!R.isSafeFeedUrl(current)) throw new Error('رابط خلاصة غير آمن');
+          r = await fetch(current, { headers, redirect: 'manual', signal: AbortSignal.timeout(30000) });
+          if (![301, 302, 303, 307, 308].includes(r.status)) break;
+          const loc = r.headers.get('location'); await r.body?.cancel().catch(() => {});
+          if (!loc || hop === 3) throw new Error('redirect غير صالح');
+          current = new URL(loc, current).href;
+        }
+      } else r = await fetch(url, { headers, signal: AbortSignal.timeout(15000) });
       if (!r.ok) { lastErr = new Error(`HTTP ${r.status}`); if (r.status === 404) break; continue; }
-      // سقف 4MiB أثناء القراءة نفسها (مش بعد تحميل الرد كله في الذاكرة)
-      const CAP = 4 * 1024 * 1024;
-      if (!r.body) return (await r.text()).slice(0, CAP);
-      const reader = r.body.getReader(); const chunks = []; let total = 0;
-      for (;;) {
-        const { done, value } = await reader.read();
-        if (done) break;
-        total += value.byteLength;
-        if (total > CAP) { await reader.cancel().catch(() => {}); throw new Error('الرد أكبر من 4MiB'); }
-        chunks.push(value);
-      }
-      return Buffer.concat(chunks).toString('utf8');
-    } catch (e) { lastErr = e; }
+      if (!r.body) { const t = await r.text(); if (Buffer.byteLength(t) > cap) throw new Error(`الرد أكبر من ${Math.round(cap / 1048576)}MiB`); return t; }
+      return await readCapped(r.body, cap, false);
+    } catch (e) { lastErr = e; if (/أكبر من/.test(e.message)) break; }
   }
   throw lastErr || new Error('fetch failed');
 }
-async function fetchFirst(urls) {
+async function fetchFirst(urls, opts) {
   let lastErr;
-  for (const u of urls) { try { return await fetchText(u); } catch (e) { lastErr = e; } }
+  for (const u of urls) { try { return await fetchText(u, opts); } catch (e) { lastErr = e; } }
   throw lastErr || new Error('fetch failed');
+}
+// ريديت بيحجب الطلبات من غير تسجيل دخول من شبكات كتير (اتأكد 2026-12-15: RSS بيرد
+// 404 «Not Found» وJSON بيرد 403 من IP مركز بيانات). الطريق الرسمي المجاني: تطبيق
+// Reddit من نوع script + OAuth client_credentials (app-only) من env اختياري —
+// من غيره بنرجع لخلاصة RSS بـ User-Agent خاص بالبوت زي ما ريديت بيطلب.
+let redditToken = null; // { value, expiresAt }
+async function redditOAuth(path) {
+  const id = process.env.REDDIT_CLIENT_ID, secret = process.env.REDDIT_CLIENT_SECRET;
+  if (!id || !secret) return null;
+  if (!redditToken || redditToken.expiresAt < Date.now() + 60000) {
+    const r = await fetch('https://www.reddit.com/api/v1/access_token', {
+      method: 'POST',
+      headers: { Authorization: 'Basic ' + Buffer.from(`${id}:${secret}`).toString('base64'), 'Content-Type': 'application/x-www-form-urlencoded', 'User-Agent': REDDIT_UA },
+      body: 'grant_type=client_credentials', signal: AbortSignal.timeout(15000),
+    });
+    if (!r.ok) throw new Error(`Reddit OAuth HTTP ${r.status}`);
+    const j = await r.json();
+    if (!j.access_token) throw new Error('Reddit OAuth: رد من غير توكن');
+    redditToken = { value: j.access_token, expiresAt: Date.now() + (Number(j.expires_in) || 3600) * 1000 };
+  }
+  const text = await fetchText(`https://oauth.reddit.com${path}`, {
+    headers: { Authorization: `Bearer ${redditToken.value}`, 'User-Agent': REDDIT_UA, Accept: 'application/json' },
+  });
+  const parsed = A.parseRedditJson(JSON.parse(text));
+  if (!parsed) throw new Error('رد ريديت غير صالح');
+  return parsed;
 }
 
 const fails = new Map(); // guild|platform|source -> فشلات متتالية (لكل مصدر لوحده)
 const HINTS = {
   kick: 'كيك ممكن يكون حاجب طلبات شبكة جهاز البوت (Cloudflare) — التنبيهات هترجع لوحدها لو الحجب اتشال.',
-  reddit: 'ريديت بيحجب الطلبات من غير تسجيل دخول من شبكات كتير — ممكن يكون الحجب على شبكة جهاز البوت.',
+  reddit: 'ريديت بيحجب الطلبات من غير تسجيل دخول من شبكات كتير. الحل الرسمي: تطبيق Reddit (script) من reddit.com/prefs/apps وحط REDDIT_CLIENT_ID وREDDIT_CLIENT_SECRET في .env البوت وريستارت.',
   steam: 'راجع رقم اللعبة (App ID) — لو صح، يبقى وصول الشبكة لستيم واقف من جهاز البوت.',
   podcast: 'راجع رابط خلاصة البودكاست — ممكن يكون اتغير أو الموقع واقع.',
 };
@@ -185,7 +224,7 @@ async function resolveFeed(platform, sub) {
   if (platform === 'reddit') {
     const t = A.redditTarget(sub.target);
     if (!t) return { error: `تنبيهات ريديت: مقدرتش أحدد مصدر «${sub.name || sub.target}». حط r/اسم_السابريديت أو u/اسم_المستخدم أو اللينك.` };
-    return { key: t.key, urls: t.urls, parse: A.parseRedditFeed, fallbackName: t.kind === 'sub' ? `r/${t.name}` : `u/${t.name}` };
+    return { key: t.key, urls: t.urls, oauthPath: t.oauthPath, parse: A.parseRedditFeed, fallbackName: t.kind === 'sub' ? `r/${t.name}` : `u/${t.name}` };
   }
   if (platform === 'steam') {
     const appId = A.steamAppId(sub.target);
@@ -194,7 +233,7 @@ async function resolveFeed(platform, sub) {
   }
   const url = String(sub.target || '').trim();
   if (!R.isSafeFeedUrl(url)) return { error: `تنبيهات بودكاست: رابط الخلاصة «${sub.name || sub.target}» مش صالح. حط رابط RSS البودكاست المباشر.` };
-  return { key: `pod:${url}`, urls: [url], parse: A.parsePodcastFeed, fallbackName: sub.name || 'بودكاست' };
+  return { key: `pod:${url}`, urls: [url], parse: A.parsePodcastFeed, fallbackName: sub.name || 'بودكاست', fetchOpts: { cap: CAPS.podcast, safe: true } };
 }
 
 async function sweepFeed(guild, platform, sub) {
@@ -205,7 +244,8 @@ async function sweepFeed(guild, platform, sub) {
   if (!out) { await notifyOwner(guild, platform, `تنبيهات ${meta.label}: روم النشر لمصدر «${sub.name || src.fallbackName}» مش متحدد أو البوت مش قادر يبعت فيه (محتاج View وSend وEmbed Links).`); return; }
   let parsed;
   try {
-    parsed = src.parse(await fetchFirst(src.urls));
+    if (platform === 'reddit' && src.oauthPath) parsed = await redditOAuth(src.oauthPath).catch((e) => { console.error('[platformalerts] reddit oauth', e.message); return null; });
+    if (!parsed) parsed = src.parse(await fetchFirst(src.urls, src.fetchOpts || (platform === 'reddit' ? { headers: { ...HEADERS, 'User-Agent': REDDIT_UA } } : undefined)));
     if (!parsed) throw new Error('خلاصة غير صالحة'); // فاضية بس صالحة: بنهيّئها عادي وأول عنصر بعدين بيتنشر
   } catch (e) { await noteFail(guild, platform, src.key, sub.name || src.fallbackName, e); return; }
   noteOk(guild, platform, src.key);
@@ -264,3 +304,4 @@ module.exports = [{
   },
 }];
 module.exports.sweepGuild = sweepGuild;
+module.exports._test = { fetchText, CAPS };
