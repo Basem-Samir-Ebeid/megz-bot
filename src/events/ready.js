@@ -121,6 +121,6 @@ module.exports = {
         const { rows } = await db.q('SELECT * FROM giveaways WHERE ended=FALSE AND ends_at<=NOW()');
         for (const g of rows) await endGiveaway(client, g);
       } catch (e) { console.error('[giveaway-loop]', e.message); }
-    }, 15000);
+    }, 60000); // تخفيض Neon: إنهاء السحوبات كل دقيقة بدل 15 ثانية
   },
 };

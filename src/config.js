@@ -59,7 +59,7 @@ const cache = new Map();
 async function get(gid, service) {
   const key = `${gid}:${service}`;
   const c = cache.get(key);
-  if (c && Date.now() - c.t < 30000) return c.v;
+  if (c && Date.now() - c.t < 300000) return c.v; // تخفيض Neon: كاش 5 دقايق (تعديل الداشبورد يظهر خلال 5 دقايق بالكتير)
   const { rows } = await db.q('SELECT config FROM service_config WHERE guild_id=$1 AND service=$2', [gid, service]);
   const v = { ...(DEFAULTS[service] || {}), ...(rows[0]?.config || {}) };
   cache.set(key, { v, t: Date.now() });

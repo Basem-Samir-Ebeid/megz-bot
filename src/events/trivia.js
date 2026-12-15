@@ -289,7 +289,7 @@ async function tick(client) {
 async function command(i) { return start(i).catch((e) => { console.error('[trivia]', e); return (i.replied || i.deferred ? i.followUp : i.reply).call(i, { embeds: [embed('حصل خطأ، جرب تاني.')], flags: EPH }).catch(() => {}); }); }
 
 module.exports = [
-  { name: Events.ClientReady, once: true, execute: (client) => { setInterval(() => tick(client).catch(() => {}), 10000).unref(); } },
+  { name: Events.ClientReady, once: true, execute: (client) => { setInterval(() => tick(client).catch(() => {}), 60000).unref(); } },
   { name: Events.InteractionCreate, execute: onButton },
 ];
 module.exports._t = { T, pickQuestions, safeAmount, prize, start, onButton, tick, init, view };

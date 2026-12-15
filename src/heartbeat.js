@@ -2,13 +2,17 @@ const db = require('./db');
 
 const started = new Date();
 
+let beatCount = 0;
 async function beat(client) {
+  // تخفيض Neon: نبضة bot_status كل دقيقة، ومزامنة bot_guilds + churn كل 5 نبضات (5 دقايق)
+  const syncGuilds = beatCount++ % 5 === 0;
   const gs = [...client.guilds.cache.values()];
   await db.q(
     `INSERT INTO bot_status(id,last_heartbeat,guild_count,ping,started_at,tag,uptime_s,mem_mb) VALUES(1,NOW(),$1,$2,$3,$4,$5,$6)
      ON CONFLICT (id) DO UPDATE SET last_heartbeat=NOW(), guild_count=$1, ping=$2, started_at=$3, tag=$4, uptime_s=$5, mem_mb=$6`,
     [gs.length, Math.max(0, Math.round(client.ws.ping)), started, client.user.tag,
      Math.floor(process.uptime()), Math.round(process.memoryUsage().rss / 1048576)]);
+  if (!syncGuilds) return;
   // كاش فاضي (بداية تشغيل/خلل مؤقت): بنمسح من غير تسجيل churn عشان منسجّلش خروج وهمي
   if (!gs.length) return db.q('DELETE FROM bot_guilds');
   await db.q(
@@ -35,7 +39,7 @@ function startHeartbeat(client) {
   })();
   const run = () => { ready.then(() => beat(client)).catch((e) => console.error('[heartbeat]', e.message)); };
   run();
-  setInterval(run, 30000);
+  setInterval(run, 60000);
 }
 
 module.exports = { startHeartbeat };

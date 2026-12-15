@@ -82,8 +82,11 @@ async function startBridge(client) {
     try { await tick(client); } catch (e) { console.error('[bridge]', e.message); }
     busy = false;
   };
-  // الاحتياط الدائم: فحص كل ثانيتين (بيفضل شغال حتى لو الـLISTEN وقع)
-  setInterval(poll, 2000);
+  // LISTEN/NOTIFY هو الأساسي (تنفيذ فوري)؛ الفحص ده احتياطي بس لو الـLISTEN وقع،
+  // فكل 5 دقايق كفاية (تخفيض استهلاك Neon). فحص فوري مرة عند البدء عشان أي
+  // أوامر معلّقة من قبل الريستارت متستناش أول دورة.
+  poll();
+  setInterval(poll, 5 * 60000);
   // LISTEN/NOTIFY: الداشبورد بيبعت pg_notify('megz_bot_commands') بعد كل إدراج،
   // فالأمر بيتنفّذ فورًا. اتصال مخصص منفصل عن الـPool، ولو فشل بنكمّل بالفحص بس.
   try {

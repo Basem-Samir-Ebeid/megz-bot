@@ -116,10 +116,10 @@ module.exports = {
     // سحوبات الريأكشن: لوب الإنهاء الأصلي في ready.js مش بيجمع الريأكشن، فبنسبقه ونجمعها قبل الميعاد بثواني
     setInterval(async () => {
       try {
-        const { rows } = await db.q("SELECT * FROM giveaways WHERE ended=FALSE AND entry_mode='reaction' AND ends_at<=NOW() + INTERVAL '20 seconds'");
+        const { rows } = await db.q("SELECT * FROM giveaways WHERE ended=FALSE AND entry_mode='reaction' AND ends_at<=NOW() + INTERVAL '130 seconds'");
         for (const g of rows) await collectReactions(client, g);
       } catch (e) { console.error('[giveawayDash]', e.message); }
-    }, 10000);
+    }, 60000); // تخفيض Neon: جمع الريأكشن كل دقيقة، والنافذة 130 ثانية عشان منفوّتش قبل الإنهاء
     // عدّاد المشاركين الحي: بنزامن رقم المشاركين في إمبيد كل سحب شغال لو اتغيّر
     setInterval(async () => {
       try {
@@ -129,7 +129,7 @@ module.exports = {
           await refreshCounter(client, g);
         }
       } catch (e) { console.error('[giveawayDash] counter', e.message); }
-    }, 45000);
+    }, 2 * 60000); // تخفيض Neon: عدّاد المشاركين كل دقيقتين
     console.log('[giveawayDash] ready');
   },
 };
