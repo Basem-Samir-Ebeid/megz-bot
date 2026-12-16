@@ -15,9 +15,13 @@ const config = require('../config');
 const db = require('../db');
 const core = require('../voiceGuardCore');
 
-let voiceLib = null; let prism = null;
-try { voiceLib = require('@discordjs/voice'); } catch { /* موجود عادة مع discord-player */ }
+let voiceLib = null; let prism = null; let voipLib = null;
+// الاستماع يحتاج @discordjs/voice (فيها VoiceReceiver) + prism-media لفك Opus.
+// البوت أصلًا على discord-voip للموسيقى/الإذاعة، ودي نسخة مقصوصة بلا مستقبِل صوت،
+// فالمكتبتين دول لازم يتثبتوا صراحة (package.json) — من غيرهم الحارس مش هيدخل أي روم.
+try { voiceLib = require('@discordjs/voice'); } catch { /* ناقصة: يتلوّج بوضوح تحت */ }
 try { prism = require('prism-media'); } catch { /* فك Opus */ }
+try { voipLib = require('discord-voip'); } catch { /* لفحص تعارض اتصال الموسيقى/الإذاعة */ }
 
 const sessions = new Map(); // guildId -> { conn, channelId }
 const strikes = new Map();  // guildId:userId -> { n, t }
@@ -198,7 +202,17 @@ async function syncGuild(client, guild) {
     if (cur) { cur.conn.destroy(); sessions.delete(guild.id); }
     return;
   }
-  if (!voiceLib) { console.error('[voiceguard] @discordjs/voice غير متاح'); return; }
+  if (!voiceLib || !prism?.opus?.Decoder) {
+    // تنبيه مرة واحدة في روم اللوج بدل الفشل الصامت: الحل npm install في مجلد البوت.
+    console.error('[voiceguard] @discordjs/voice أو prism-media غير مثبّتة — شغّل npm install في مجلد البوت');
+    const k = `missing:${guild.id}`;
+    if (cfg.log_channel && Date.now() - (lastNotice.get(k) || 0) > NOTICE_COOLDOWN_MS) {
+      lastNotice.set(k, Date.now());
+      const logCh = guild.channels.cache.get(cfg.log_channel);
+      if (logCh?.isTextBased?.()) logCh.send('⚠️ حارس الصوت مفعّل بس مكتبات الاستماع (@discordjs/voice + prism-media) مش مثبّتة على جهاز البوت. شغّل `npm install` في مجلد البوت وبعدين ريستارت.').catch(() => {});
+    }
+    return;
+  }
   // الروم المطلوبة: محددة في وضع single، أو الأكثر نشاطًا في وضع all (تنقّل لا تزامن:
   // اتصال صوتي واحد فقط لكل سيرفر، فالبوت يراقب روم واحدة في كل لحظة).
   const targetId = allMode
@@ -211,6 +225,14 @@ async function syncGuild(client, guild) {
   const channel = guild.channels.cache.get(targetId);
   if (!channel?.isVoiceBased?.()) return;
   const existing = voiceLib.getVoiceConnection(guild.id);
+  // الموسيقى/الإذاعة على discord-voip وسجل اتصالاتها منفصل عن @discordjs/voice،
+  // فلازم نفحص المكتبتين وإلا الحارس يسرق الاتصال من الموسيقى.
+  const voipExisting = voipLib?.getVoiceConnection?.(guild.id);
+  if (voipExisting) {
+    if (cur) { cur.conn.destroy(); sessions.delete(guild.id); }
+    console.log(`[voiceguard] ${guild.name}: الاتصال الصوتي مشغول (موسيقى/إذاعة)، الحارس مستني`);
+    return;
+  }
   if (existing && (!cur || existing !== cur.conn)) {
     // الموسيقى/إذاعة القرآن مستخدمة الاتصال — الحارس يتنازل ومش بيزاحمها.
     if (cur) sessions.delete(guild.id);
