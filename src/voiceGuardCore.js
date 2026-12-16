@@ -14,6 +14,9 @@ const SEVERE_WORDS = ['ابن الكلب', 'ابن وسخه', 'يلعن ابوك
 
 const DEFAULTS = {
   enabled: false, channel: null, log_channel: null,
+  mode: 'single',            // single = روم واحدة محددة | all = كل الرومات (تنقّل للأكثر نشاطًا)
+  exempt_channels: [],       // رومات صوتية مستثناة من وضع «كل الرومات»
+  min_dwell_seconds: 120,    // مهلة بقاء دنيا في الروم قبل التنقل (ضد التنقل العصبي)
   warn_first: true,          // تحذير قبل الطرد (افتراضي آمن ضد خطأ النسخ)
   strikes_to_kick: 2,        // عدد المخالفات قبل الطرد
   severe_kick: false,        // طرد فوري للإهانة الشديدة
@@ -67,4 +70,30 @@ function pcmToWav(pcm, sampleRate = 48000, channels = 2) {
   return Buffer.concat([header, pcm]);
 }
 
-module.exports = { DEFAULTS, DEFAULT_WORDS, SEVERE_WORDS, wordList, detect, isExempt, decide, pcmToWav };
+// اختيار روم المراقبة في وضع «كل الرومات».
+// حقيقة Discord: اتصال صوتي واحد فقط لكل سيرفر، فالمراقبة متنقّلة لا متزامنة:
+// البوت يقعد في روم واحدة في كل لحظة ويتنقل للأكثر نشاطًا.
+// rooms: [{ id, members, lastActivity }] — members = أعضاء غير بوتات،
+// lastActivity = آخر نشاط صوتي معروف (ms epoch) أو 0.
+// currentId/joinedAt: الروم الحالية ووقت دخولها. يرجع id الروم المطلوبة أو null (اخرج/استنى).
+function pickRoom(rooms, cfg, currentId, joinedAt, now) {
+  const c = { ...DEFAULTS, ...(cfg || {}) };
+  const exempt = new Set((c.exempt_channels || []).map(String));
+  const candidates = (rooms || [])
+    .filter((r) => r && r.id && !exempt.has(String(r.id)) && (r.members || 0) > 0)
+    .sort((a, b) => (b.members - a.members) || ((b.lastActivity || 0) - (a.lastActivity || 0)));
+  if (!candidates.length) return null;
+  const best = candidates[0];
+  const current = candidates.find((r) => String(r.id) === String(currentId));
+  if (!current) return best.id; // مش قاعد في روم صالحة (فاضية/مستثناة/مش موجودة): روح للأفضل فورًا
+  if (String(best.id) === String(current.id)) return current.id;
+  // مهلة البقاء الدنيا: ما نتنقلش قبل ما تعدي، عشان ما نبقاش بنتنطط بين الرومات.
+  const dwellMs = Math.max(0, Number(c.min_dwell_seconds) || 0) * 1000;
+  if (joinedAt && now - joinedAt < dwellMs) return current.id;
+  // بعد المهلة: نتنقل بس لو الروم التانية أنشط فعلًا (أعضاء أكتر، أو نفس العدد ونشاط أحدث بفرق واضح).
+  if (best.members > current.members) return best.id;
+  if (best.members === current.members && (best.lastActivity || 0) > (current.lastActivity || 0) + 60000) return best.id;
+  return current.id;
+}
+
+module.exports = { DEFAULTS, DEFAULT_WORDS, SEVERE_WORDS, wordList, detect, isExempt, decide, pcmToWav, pickRoom };

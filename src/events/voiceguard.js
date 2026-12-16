@@ -1,4 +1,5 @@
-// 🎙️ حارس الصوت: البوت يقعد في روم صوتية محددة، يسمع لحظيًا (بلا تسجيل دائم)،
+// 🎙️ حارس الصوت: البوت يقعد في روم صوتية محددة أو يتنقل بين كل الرومات للأكثر نشاطًا
+// (وضع all)، يسمع لحظيًا (بلا تسجيل دائم)،
 // يحوّل الكلام لنص عبر Gemini، ولو فيه شتيمة/إهانة: تحذير ثم طرد حسب إعدادات الأدمن.
 //
 // حدود صريحة:
@@ -70,6 +71,7 @@ async function act(guild, member, cfg, detection, transcript, channelId) {
 function listen(guild, conn, cfg) {
   const receiver = conn.receiver;
   receiver.speaking.on('start', (userId) => {
+    cfg = sessions.get(guild.id)?.cfg || cfg; // أحدث إعدادات من آخر مزامنة
     const member = guild.members.cache.get(userId);
     if (!member || core.isExempt({
       bot: member.user.bot, isOwner: guild.ownerId === userId,
@@ -95,45 +97,96 @@ function listen(guild, conn, cfg) {
   });
 }
 
+const lastActivity = new Map(); // guildId:channelId -> ms (آخر دخول/حركة صوتية معروفة)
+const lastNotice = new Map();   // guildId:channelId -> ms (ضد تكرار تنبيه «الروم مراقب»)
+const NOTICE_COOLDOWN_MS = 30 * 60 * 1000;
+let clientRef = null;
+const syncTimers = new Map();
+
+function roomsOf(guild) {
+  const rooms = [];
+  for (const ch of guild.channels.cache.values()) {
+    if (!ch?.isVoiceBased?.() || ch.id === guild.afkChannelId) continue;
+    const members = [...(ch.members?.values?.() || [])].filter((m) => !m.user.bot).length;
+    rooms.push({ id: ch.id, members, lastActivity: lastActivity.get(`${guild.id}:${ch.id}`) || 0 });
+  }
+  return rooms;
+}
+
 async function syncGuild(client, guild) {
   const cfg = { ...core.DEFAULTS, ...(await config.get(guild.id, 'voiceguard').catch(() => ({}))) };
   const cur = sessions.get(guild.id);
-  if (!cfg.enabled || !cfg.channel) {
+  const allMode = cfg.mode === 'all';
+  if (!cfg.enabled || (!allMode && !cfg.channel)) {
     if (cur) { cur.conn.destroy(); sessions.delete(guild.id); }
     return;
   }
   if (!voiceLib) { console.error('[voiceguard] @discordjs/voice غير متاح'); return; }
-  const channel = guild.channels.cache.get(cfg.channel);
+  // الروم المطلوبة: محددة في وضع single، أو الأكثر نشاطًا في وضع all (تنقّل لا تزامن:
+  // اتصال صوتي واحد فقط لكل سيرفر، فالبوت يراقب روم واحدة في كل لحظة).
+  const targetId = allMode
+    ? core.pickRoom(roomsOf(guild), cfg, cur?.channelId || null, cur?.joinedAt || 0, Date.now())
+    : cfg.channel;
+  if (!targetId) { // كل الرومات فاضية/مستثناة: اخرج واستنى نشاط
+    if (cur) { cur.conn.destroy(); sessions.delete(guild.id); }
+    return;
+  }
+  const channel = guild.channels.cache.get(targetId);
   if (!channel?.isVoiceBased?.()) return;
   const existing = voiceLib.getVoiceConnection(guild.id);
-  if (existing && existing.joinConfig.channelId !== cfg.channel && !cur) {
-    // الموسيقى/الإذاعة مستخدمة الاتصال في روم تانية — منزاحمش.
+  if (existing && (!cur || existing !== cur.conn)) {
+    // الموسيقى/إذاعة القرآن مستخدمة الاتصال — الحارس يتنازل ومش بيزاحمها.
+    if (cur) sessions.delete(guild.id);
     console.log(`[voiceguard] ${guild.name}: الاتصال الصوتي مشغول (موسيقى/إذاعة)، الحارس مستني`);
     return;
   }
-  if (cur && cur.channelId === cfg.channel) return;
+  if (cur && cur.channelId === targetId) { cur.cfg = cfg; return; }
   if (cur) cur.conn.destroy();
   const conn = voiceLib.joinVoiceChannel({
-    channelId: cfg.channel, guildId: guild.id,
+    channelId: targetId, guildId: guild.id,
     adapterCreator: guild.voiceAdapterCreator, selfDeaf: false, selfMute: true,
   });
-  sessions.set(guild.id, { conn, channelId: cfg.channel });
+  sessions.set(guild.id, { conn, channelId: targetId, joinedAt: Date.now(), cfg });
   listen(guild, conn, cfg);
-  if (cfg.notice && cfg.log_channel) {
+  const noticeKey = `${guild.id}:${targetId}`;
+  if (cfg.notice && cfg.log_channel && Date.now() - (lastNotice.get(noticeKey) || 0) > NOTICE_COOLDOWN_MS) {
+    lastNotice.set(noticeKey, Date.now());
     const logCh = guild.channels.cache.get(cfg.log_channel);
-    if (logCh?.isTextBased?.()) logCh.send(`🎙️ حارس الصوت شغال في <#${cfg.channel}>: الروم مراقب لحظيًا ضد الشتائم (بلا تسجيل دائم).`).catch(() => {});
+    if (logCh?.isTextBased?.()) logCh.send(`🎙️ حارس الصوت شغال في <#${targetId}>${allMode ? ' (وضع كل الرومات: بيتنقل للروم الأكثر نشاطًا)' : ''}: الروم مراقب لحظيًا ضد الشتائم (بلا تسجيل دائم).`).catch(() => {});
   }
   if (!process.env.AI_API_KEY) console.error('[voiceguard] AI_API_KEY غير مضبوط — المراقبة بلا نسخ/إجراءات');
   if (!prism?.opus?.Decoder) console.error('[voiceguard] prism-media غير متاح — فك الصوت مش شغال');
 }
 
-module.exports = {
-  name: Events.ClientReady,
-  once: true,
-  async execute(client) {
-    await ensureTable().catch(() => {});
-    const tick = async () => { for (const g of client.guilds.cache.values()) await syncGuild(client, g).catch(() => {}); };
-    await tick();
-    setInterval(tick, 60000).unref?.();
+function scheduleSync(guild) {
+  if (!clientRef || syncTimers.has(guild.id)) return;
+  syncTimers.set(guild.id, setTimeout(() => {
+    syncTimers.delete(guild.id);
+    syncGuild(clientRef, guild).catch(() => {});
+  }, 3000).unref?.());
+}
+
+module.exports = [
+  {
+    name: Events.ClientReady,
+    once: true,
+    async execute(client) {
+      clientRef = client;
+      await ensureTable().catch(() => {});
+      const tick = async () => { for (const g of client.guilds.cache.values()) await syncGuild(client, g).catch(() => {}); };
+      await tick();
+      setInterval(tick, 30000).unref?.();
+    },
   },
-};
+  {
+    // نشاط صوتي جديد (دخول/تنقل/فك كتم): حدّث آخر نشاط وجدول مزامنة سريعة
+    // عشان وضع «كل الرومات» يلحق الروم النشطة بدل انتظار الدورة الدورية.
+    name: Events.VoiceStateUpdate,
+    execute(oldState, newState) {
+      const guild = newState.guild;
+      if (!guild || newState.member?.user?.bot) return;
+      if (newState.channelId) lastActivity.set(`${guild.id}:${newState.channelId}`, Date.now());
+      if (oldState.channelId !== newState.channelId || (oldState.selfMute && !newState.selfMute)) scheduleSync(guild);
+    },
+  },
+];
