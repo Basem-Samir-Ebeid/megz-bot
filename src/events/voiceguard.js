@@ -26,7 +26,20 @@ try { voipLib = require('discord-voip'); } catch { /* لفحص تعارض اتص
 const sessions = new Map(); // guildId -> { conn, channelId }
 const strikes = new Map();  // guildId:userId -> { n, t }
 const STRIKE_WINDOW_MS = 30 * 60 * 1000;
-const MAX_SEGMENT_MS = 15000;
+// كشف أثناء الكلام لا بعد نهايته: نوافذ قصيرة متداخلة تُنسخ بالتوازي،
+// وأول لفظ محظور يظهر ينفّذ فورًا. الحد الواقعي: النسخ السحابي يحتاج
+// حدًا أدنى من الصوت + زمن طلب، فالهدف أقرب ما يمكن للفوري لا صفر ثانية.
+const PCM_BYTES_PER_SEC = 48000 * 2 * 2; // ستيريو 48kHz 16-bit
+const SILENCE_END_MS = 300;              // كان 800: انتظار الصمت قبل أي معالجة
+const FIRST_WINDOW_MS = 900;             // أول نافذة بعد بدء الكلام
+const WINDOW_EVERY_MS = 1200;            // ثم نافذة كل 1.2 ثانية أثناء استمرار الكلام
+const WINDOW_SECONDS = 3;                // طول النافذة المتداخلة (آخر 3 ثوانٍ)
+const MIN_WINDOW_SECONDS = 0.4;          // أقل من كده ضوضاء/نقرة
+const MAX_INFLIGHT_PER_SPEAKER = 3;      // توازٍ محدود: نافذة لاحقة تشمل الكلمة لو تخطينا واحدة
+const MAX_INFLIGHT_GLOBAL = 8;           // حماية كوتا Gemini عند كذا متكلم
+const CLAIM_WINDOW_MS = 10000;           // منع تكرار العقوبة على نفس الكلام في النوافذ المتداخلة
+const claims = new Map();                // guildId:userId:word -> ms آخر تنفيذ
+let inflightGlobal = 0;
 
 async function ensureTable() {
   await db.q(`CREATE TABLE IF NOT EXISTS voice_guard_log (
@@ -48,8 +61,9 @@ async function ensureTable() {
 // مرة واحدة على نفس الموديل بعد وقفة قصيرة، ثم ننتقل للموديل التالي بدل رمي المقطع.
 const MODEL_CHAIN = ['gemini-3.5-flash-lite', 'gemini-3.8-flash', 'gemini-2.5-flash'];
 const TRANSIENT_STATUSES = new Set([502, 503, 504]);
-const RETRY_DELAY_MS = 1500;
+const RETRY_DELAY_MS = 400; // كان 1500: الوقفة الطويلة كانت جزءًا من التأخير المحسوس
 let workingModel = null;
+let rateLimitedUntil = 0; // 429: تهدئة قصيرة بدل إغراق الكوتا بنوافذ متداخلة
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 
 // سبب فشل fetch الحقيقي: «fetch failed» وحدها لا تقول شيئًا؛ السبب في e.cause
@@ -61,16 +75,20 @@ function fetchCause(e) {
   return code ? `${code}: ${detail}` : detail;
 }
 
-async function transcribe(wav) {
+async function transcribe(wav, { fast = true } = {}) {
   const key = process.env.AI_API_KEY;
   if (!key) return { text: null, error: 'AI_API_KEY غير مضبوط في .env بتاع البوت' };
+  if (Date.now() < rateLimitedUntil) return { text: null, error: 'Gemini رد 429 (كوتا) — تهدئة قصيرة', rateLimited: true };
   const envModel = process.env.VOICE_GUARD_MODEL || null;
-  const chain = [...new Set([workingModel, envModel, ...MODEL_CHAIN].filter(Boolean))];
+  // المسار السريع: أسرع موديل ناجح معروف أولًا، وبديل واحد فقط — النافذة
+  // المتداخلة التالية تعيد المحاولة طبيعيًا، فلا داعي لسلسلة طويلة تؤخر الأكشن.
+  const chain = [...new Set([workingModel, envModel, ...MODEL_CHAIN].filter(Boolean))].slice(0, fast ? 2 : 4);
   const payload = JSON.stringify({
     contents: [{ parts: [
-      { text: 'انسخ الكلام في المقطع الصوتي حرفيًا كما قيل (عربي أو إنجليزي)، بما فيه الشتائم والألفاظ البذيئة كما هي تمامًا: لا تحذفها ولا تلطّفها ولا تستبدلها بنجوم أو كلمات أخف، لأن النسخ لمراقبة الإهانات. لو مفيش كلام واضح ارجع بسطر فاضي. النص فقط بلا شرح.' },
+      { text: 'انسخ الكلام حرفيًا كما قيل، بما فيه الشتائم كما هي بلا حذف أو تلطيف أو نجوم. لو مفيش كلام واضح ارجع فاضي. النص فقط.' },
       { inlineData: { mimeType: 'audio/wav', data: wav.toString('base64') } },
     ] }],
+    generationConfig: { maxOutputTokens: 128 },
     // بلا temperature: الموديلات الجديدة ألغت معاملات العيّنة.
   });
   let lastError = null;
@@ -79,9 +97,10 @@ async function transcribe(wav) {
   for (let mi = 0; mi < chain.length; mi++) {
     const model = chain[mi];
     const nextModel = chain[mi + 1] || null;
-    // محاولتان لكل موديل: فشل شبكي أو 502/503/504 يُعاد مرة بعد وقفة قصيرة،
-    // ولو فشلت المحاولة الثانية ننتقل للموديل التالي؛ 404 ينتقل للبديل فورًا.
-    for (let attempt = 0; attempt < 2; attempt++) {
+    // محاولتان لكل موديل في المسار العادي؛ السريع محاولة واحدة ثم البديل
+    // (النافذة التالية بعد 1.2 ثانية هي إعادة المحاولة الطبيعية).
+    // 404 ينتقل للبديل فورًا في الحالتين.
+    for (let attempt = 0; attempt < (fast ? 1 : 2); attempt++) {
       let res;
       try {
         res = await fetch(`https://generativelanguage.googleapis.com/v1beta/models/${model}:generateContent`, {
@@ -89,12 +108,12 @@ async function transcribe(wav) {
           // المفتاح في هيدر لا في الرابط (نفس أسلوب شات AI العامل بـBearer).
           headers: { 'Content-Type': 'application/json', 'x-goog-api-key': key },
           body: payload,
-          signal: AbortSignal.timeout(30000),
+          signal: AbortSignal.timeout(fast ? 10000 : 30000),
         });
       } catch (e) {
         lastError = `فشل شبكي في طلب Gemini (${fetchCause(e)})`;
         console.error('[voiceguard] Gemini fetch', model, lastError);
-        if (attempt === 0) {
+        if (attempt === 0 && !fast) {
           note(`إعادة محاولة النسخ على ${model} بعد فشل شبكي`);
           await sleep(RETRY_DELAY_MS); continue;
         }
@@ -111,12 +130,16 @@ async function transcribe(wav) {
           break;
         }
         if (TRANSIENT_STATUSES.has(res.status)) {
-          if (attempt === 0) {
+          if (attempt === 0 && !fast) {
             note(`إعادة محاولة النسخ على ${model} بعد ${res.status}`);
             await sleep(RETRY_DELAY_MS); continue;
           }
           if (nextModel) note(`تبديل موديل النسخ: ${model} ← ${nextModel} بعد ${res.status} متكرر`);
           break; // جرّب الموديل التالي بدل رمي المقطع
+        }
+        if (res.status === 429) {
+          rateLimitedUntil = Date.now() + 20000;
+          return { text: null, error: lastError, rateLimited: true };
         }
         return { text: null, error: lastError };
       }
@@ -168,7 +191,14 @@ async function punish(guild, member, action, minutes, reason) {
   }
 }
 
-async function act(guild, member, cfg, detection, transcript, channelId) {
+async function act(guild, member, cfg, detection, transcript, channelId, timing = {}) {
+  const actStartedAt = Date.now();
+  const timingText = () => {
+    const total = timing.windowStartedAt ? ((Date.now() - timing.windowStartedAt) / 1000).toFixed(1) : '?';
+    const tx = timing.transcribeMs != null ? (timing.transcribeMs / 1000).toFixed(1) : '?';
+    const actMs = ((Date.now() - actStartedAt) / 1000).toFixed(1);
+    return ` ⏱️ نسخ ${tx}ث، إجراء ${actMs}ث، إجمالي من أول النافذة ${total}ث`;
+  };
   const key = `${guild.id}:${member.id}`;
   const now = Date.now();
   const s = strikes.get(key);
@@ -183,10 +213,12 @@ async function act(guild, member, cfg, detection, transcript, channelId) {
   if (action === 'warn') {
     const next = ACTION_LABEL[core.punishmentAction(cfg)];
     member.send(`⚠️ تحذير من حارس الصوت في **${guild.name}**: اتسمعت إهانة («${detection.word}»). التكرار ممكن يؤدي لـ${next}.`).catch(() => {});
-    sendLog(`🎙️ حارس الصوت: <@${member.id}> قال «${String(transcript).slice(0, 200)}» (لفظ: ${detection.word}) — الإجراء: تحذير`);
+    sendLog(`🎙️ حارس الصوت: <@${member.id}> قال «${String(transcript).slice(0, 200)}» (لفظ: ${detection.word}) — الإجراء: تحذير${timingText()}`);
   } else {
-    // DM قبل التنفيذ (الطرد بيقطع إمكانية الإرسال بعده).
-    await member.send(`🎙️ حارس الصوت في **${guild.name}**: اتسمعت إهانة («${detection.word}») — العقوبة: ${ACTION_LABEL[action]}${durTxt}.`).catch(() => {});
+    // DM لا يحجب العقوبة: الكتم يتنفذ فورًا والرسالة تمشي بالتوازي،
+    // والطرد وحده ينتظر الرسالة بحد أقصى 700ms (لأنه يقطع إمكانية الإرسال بعده).
+    const dm = member.send(`🎙️ حارس الصوت في **${guild.name}**: اتسمعت إهانة («${detection.word}») — العقوبة: ${ACTION_LABEL[action]}${durTxt}.`).catch(() => {});
+    if (action === 'kick') await Promise.race([dm, sleep(700)]);
     const reason = `حارس الصوت: إهانة صوتية (${detection.word})`;
     let res = await punish(guild, member, action, minutes, reason);
     if (!res.ok && action !== 'kick' && cfg.fallback_to_kick === true) {
@@ -194,13 +226,13 @@ async function act(guild, member, cfg, detection, transcript, channelId) {
       const fb = await punish(guild, member, 'kick', minutes, reason);
       if (fb.ok) {
         outcome = 'kick_fallback';
-        sendLog(`🎙️ حارس الصوت: <@${member.id}> قال «${String(transcript).slice(0, 200)}» (لفظ: ${detection.word}) — تعذر ${ACTION_LABEL[action]}${durTxt} (${res.why})، واتنفذ الاحتياطي المختار: طرد`);
+        sendLog(`🎙️ حارس الصوت: <@${member.id}> قال «${String(transcript).slice(0, 200)}» (لفظ: ${detection.word}) — تعذر ${ACTION_LABEL[action]}${durTxt} (${res.why})، واتنفذ الاحتياطي المختار: طرد${timingText()}`);
       } else {
         outcome = `${action}_failed`;
         sendLog(`⚠️ حارس الصوت: تعذر ${ACTION_LABEL[action]}${durTxt} على <@${member.id}> (${res.why})، وتعذر الاحتياطي (طرد) كمان (${fb.why}).`);
       }
     } else if (res.ok) {
-      sendLog(`🎙️ حارس الصوت: <@${member.id}> قال «${String(transcript).slice(0, 200)}» (لفظ: ${detection.word}) — الإجراء: ${ACTION_LABEL[action]}${durTxt}`);
+      sendLog(`🎙️ حارس الصوت: <@${member.id}> قال «${String(transcript).slice(0, 200)}» (لفظ: ${detection.word}) — الإجراء: ${ACTION_LABEL[action]}${durTxt}${timingText()}`);
     } else {
       outcome = `${action}_failed`;
       sendLog(`⚠️ حارس الصوت: تعذر ${ACTION_LABEL[action]}${durTxt} على <@${member.id}> — ${res.why}.`);
@@ -262,21 +294,27 @@ function noteDecryptError(guild, cfg, err) {
 
 function listen(guild, conn, cfg) {
   const receiver = conn.receiver;
-  receiver.speaking.on('start', async (userId) => {
+  receiver.speaking.on('start', (userId) => {
     try {
       cfg = sessions.get(guild.id)?.cfg || cfg; // أحدث إعدادات من آخر مزامنة
-      let member = guild.members.cache.get(userId);
-      if (!member) member = await guild.members.fetch(userId).catch(() => null);
-      if (!member) { diag(guild, cfg, 'member', `مش قادر أجيب بيانات العضو ${userId} من ديسكورد`); return; }
-      const exempt = core.isExempt({
-        bot: member.user.bot, isOwner: guild.ownerId === userId,
-        isAdmin: member.permissions.has(PermissionFlagsBits.Administrator),
-        roleIds: [...member.roles.cache.keys()],
-      }, cfg);
-      if (exempt) {
-        if (process.env.VOICE_GUARD_DEBUG === '1') diag(guild, cfg, `exempt:${userId}`, `<@${userId}> اتكلم بس مستثنى (مالك/أدمن/رول مستثنى) — مفيش إجراء`);
-        return;
-      }
+      const speakingStartedAt = Date.now();
+      // جلب العضو بالتوازي مع الاشتراك في الصوت: انتظار fetch قبل الاشتراك
+      // كان يضيّع أول الكلام ويؤخر كل شيء لو العضو مش في الكاش.
+      const memberPromise = (async () => {
+        let member = guild.members.cache.get(userId);
+        if (!member) member = await guild.members.fetch(userId).catch(() => null);
+        if (!member) { diag(guild, cfg, 'member', `مش قادر أجيب بيانات العضو ${userId} من ديسكورد`); return null; }
+        const exempt = core.isExempt({
+          bot: member.user.bot, isOwner: guild.ownerId === userId,
+          isAdmin: member.permissions.has(PermissionFlagsBits.Administrator),
+          roleIds: [...member.roles.cache.keys()],
+        }, cfg);
+        if (exempt) {
+          if (process.env.VOICE_GUARD_DEBUG === '1') diag(guild, cfg, `exempt:${userId}`, `<@${userId}> اتكلم بس مستثنى (مالك/أدمن/رول مستثنى) — مفيش إجراء`);
+          return null;
+        }
+        return member;
+      })();
       // prism-media محتاج مكتبة Opus فعلية (@discordjs/opus أو opusscript)؛
       // من غيرها إنشاء الـDecoder بيرمي وبيوقع العملية كلها (ريستارت + تكرار تنبيه).
       let decoder;
@@ -286,28 +324,94 @@ function listen(guild, conn, cfg) {
         diag(guild, cfg, 'opus', `مكتبة فك Opus ناقصة (${String(e?.message || e).slice(0, 120)}) — شغّل npm install في مجلد البوت وبعدين ريستارت`);
         return;
       }
-      const opus = receiver.subscribe(userId, { end: { behavior: voiceLib.EndBehaviorType.AfterSilence, duration: 800 } });
-      const chunks = []; let bytes = 0; let finished = false;
-      const cap = 48000 * 2 * 2 * (MAX_SEGMENT_MS / 1000);
-      const finish = async () => {
-        if (finished) return; finished = true;
-        try {
-          if (bytes < 48000 * 2 * 2 * 0.7) return; // أقصر من 0.7 ثانية: ضوضاء
-          const st = decryptStat(guild.id);
-          st.errors = 0; st.lastSuccessAt = Date.now(); // صوت ناجح: صفّر عدّاد أخطاء التشفير
-          // مونو 16kHz بدل ستيريو 48kHz: سدس الحجم، يكفي للنسخ ولا يُقطع في الشبكة.
-          const wav = core.pcmToWav(core.downmixMono16k(Buffer.concat(chunks)), 16000, 1);
-          const { text, error } = await transcribe(wav).catch((e) => ({ text: null, error: String(e?.message || e).slice(0, 150) }));
-          if (!text) { diag(guild, cfg, 'transcribe', `سمعت <@${userId}> بس النسخ فشل: ${error || 'سبب غير معروف'}`); return; }
-          const detection = core.detect(text, cfg);
-          if (!detection) {
-            if (process.env.VOICE_GUARD_DEBUG === '1') diag(guild, cfg, `nodetect:${userId}`, `اتنسخ من <@${userId}>: «${String(text).slice(0, 150)}» — مفيش لفظ ممنوع (ألفاظ إضافية محمّلة: ${String(cfg.extra_words || 'لا شيء').slice(0, 200)})`);
-            return;
+      const opus = receiver.subscribe(userId, { end: { behavior: voiceLib.EndBehaviorType.AfterSilence, duration: SILENCE_END_MS } });
+      // بافر PCM منزلق: نحتفظ بآخر ~6 ثوانٍ فقط (النافذة 3 ثوانٍ + هامش)،
+      // فالكلام الطويل لا يتراكم ولا ينتظر نهاية مقطع 15 ثانية كما قبل.
+      let chunks = []; let baseBytes = 0; let totalBytes = 0;
+      let ended = false; let inflight = 0; let timer = null;
+      const snapshot = (endBytes) => {
+        const windowBytes = Math.min(endBytes, WINDOW_SECONDS * PCM_BYTES_PER_SEC);
+        const startBytes = endBytes - windowBytes;
+        const parts = []; let pos = baseBytes;
+        for (const c of chunks) {
+          const cEnd = pos + c.length;
+          if (cEnd > startBytes && pos < endBytes) {
+            parts.push(c.subarray(Math.max(0, startBytes - pos), Math.min(c.length, endBytes - pos)));
           }
-          await act(guild, member, cfg, detection, text, conn.joinConfig.channelId);
-        } catch (e) {
-          diag(guild, cfg, 'segment', `خطأ أثناء معالجة مقطع صوتي: ${String(e?.message || e).slice(0, 150)}`);
+          pos = cEnd;
+          if (pos >= endBytes) break;
         }
+        return { pcm: Buffer.concat(parts), startBytes };
+      };
+      const prune = () => {
+        const keepFrom = totalBytes - 6 * PCM_BYTES_PER_SEC;
+        while (chunks.length && baseBytes + chunks[0].length <= keepFrom) {
+          baseBytes += chunks[0].length; chunks.shift();
+        }
+      };
+      // معالجة نافذة واحدة بالتوازي مع باقي النوافذ: أول كشف ينفّذ فورًا،
+      // والمطالبة (claim) تمنع تكرار العقوبة على نفس الكلام المتداخل.
+      const processWindow = async (isFinal) => {
+        const endBytes = totalBytes;
+        if (endBytes < MIN_WINDOW_SECONDS * PCM_BYTES_PER_SEC) return;
+        if (inflight >= MAX_INFLIGHT_PER_SPEAKER || inflightGlobal >= MAX_INFLIGHT_GLOBAL) return; // النافذة التالية تشمل الكلمة
+        const member = await memberPromise;
+        if (!member) return;
+        const { pcm, startBytes } = snapshot(endBytes);
+        // مونو 16kHz + قص صمت: أصغر طلب ممكن بجودة نسخ كافية.
+        const mono = core.trimSilenceMono(core.downmixMono16k(pcm));
+        if (mono.length < MIN_WINDOW_SECONDS * 16000 * 2) return;
+        const st = decryptStat(guild.id);
+        st.errors = 0; st.lastSuccessAt = Date.now();
+        const wav = core.pcmToWav(mono, 16000, 1);
+        const windowStartedAt = speakingStartedAt + (startBytes / PCM_BYTES_PER_SEC) * 1000;
+        const txStartedAt = Date.now();
+        inflight += 1; inflightGlobal += 1;
+        let result;
+        try {
+          result = await transcribe(wav, { fast: true });
+        } catch (e) {
+          result = { text: null, error: String(e?.message || e).slice(0, 150) };
+        } finally {
+          inflight -= 1; inflightGlobal -= 1;
+        }
+        const transcribeMs = Date.now() - txStartedAt;
+        const { text, error } = result;
+        if (!text) {
+          // فشل نافذة متداخلة لا يُعلن كل مرة (النافذة التالية تعيد المحاولة)؛
+          // الإعلان عند النافذة الأخيرة فقط، و429 مهدّأ أصلًا.
+          if (isFinal && !result.rateLimited) diag(guild, cfg, 'transcribe', `سمعت <@${userId}> بس النسخ فشل: ${error || 'سبب غير معروف'}`);
+          return;
+        }
+        const detection = core.detect(text, cfg);
+        if (!detection) {
+          if (process.env.VOICE_GUARD_DEBUG === '1') diag(guild, cfg, `nodetect:${userId}`, `اتنسخ من <@${userId}>: «${String(text).slice(0, 150)}» — مفيش لفظ ممنوع (ألفاظ إضافية محمّلة: ${String(cfg.extra_words || 'لا شيء').slice(0, 200)})`);
+          return;
+        }
+        // مطالبة ذرية قبل التنفيذ: نوافذ متداخلة كثيرة قد ترى نفس الشتيمة،
+        // واحدة فقط تنفّذ. المقايضة: تكرار نفس اللفظ خلال 10 ثوانٍ يُحسب مرة.
+        const claimKey = `${guild.id}:${userId}:${detection.word}`;
+        const now = Date.now();
+        if (now - (claims.get(claimKey) || 0) < CLAIM_WINDOW_MS) return;
+        claims.set(claimKey, now);
+        if (claims.size > 500) { for (const [k, t] of claims) if (now - t > CLAIM_WINDOW_MS) claims.delete(k); }
+        console.log(`[voiceguard] كشف «${detection.word}» من ${userId} — نسخ ${(transcribeMs / 1000).toFixed(1)}ث، من أول النافذة ${((now - windowStartedAt) / 1000).toFixed(1)}ث`);
+        await act(guild, member, cfg, detection, text, conn.joinConfig.channelId, { windowStartedAt, transcribeMs });
+      };
+      const scheduleWindow = (delay) => {
+        if (ended) return;
+        timer = setTimeout(() => {
+          processWindow(false).catch((e) => diag(guild, cfg, 'segment', `خطأ أثناء معالجة نافذة صوتية: ${String(e?.message || e).slice(0, 150)}`));
+          scheduleWindow(WINDOW_EVERY_MS);
+        }, delay);
+        timer.unref?.();
+      };
+      scheduleWindow(FIRST_WINDOW_MS);
+      const finish = () => {
+        if (ended) return; ended = true;
+        if (timer) clearTimeout(timer);
+        // نافذة أخيرة فورية عند الصمت (300ms) بدل انتظار نهاية مقطع طويل.
+        processWindow(true).catch((e) => diag(guild, cfg, 'segment', `خطأ أثناء معالجة مقطع صوتي: ${String(e?.message || e).slice(0, 150)}`));
       };
       opus.on('error', (e) => {
         // خطأ فك تشفير DAVE: عدّه وتخطَّ الإطار بدل إعلان مخيف أو موت المجرى.
@@ -318,14 +422,13 @@ function listen(guild, conn, cfg) {
       // كتابة يدوية بدل pipe: إطار غير قابل للفك يتخطى بدل ما يموت مجرى Opus كله.
       opus.on('data', (chunk) => { try { decoder.write(chunk); } catch { /* إطار تالف: تخطي */ } });
       opus.on('end', () => { try { decoder.end(); } catch { finish(); } });
-      decoder.on('data', (d) => { if (bytes < cap) { chunks.push(d); bytes += d.length; } });
+      decoder.on('data', (d) => { chunks.push(d); totalBytes += d.length; prune(); });
       decoder.on('end', finish);
     } catch (e) {
       diag(guild, cfg, 'speaking', `خطأ في معالج الكلام: ${String(e?.message || e).slice(0, 150)}`);
     }
   });
 }
-
 const lastActivity = new Map(); // guildId:channelId -> ms (آخر دخول/حركة صوتية معروفة)
 const lastNotice = new Map();   // guildId:channelId -> ms (ضد تكرار تنبيه «الروم مراقب»)
 const NOTICE_COOLDOWN_MS = 30 * 60 * 1000;

@@ -120,6 +120,23 @@ function downmixMono16k(pcm) {
   return out;
 }
 
+// قصّ الصمت من أول/آخر PCM مونو 16-bit قبل النسخ: النوافذ المتداخلة فيها
+// صمت انتظار، وحذفه يصغّر الطلب ويسرّع Gemini من غير ما يمس الكلام نفسه.
+// threshold محافظ (ضوضاء خفيفة)، مع إبقاء هامش صغير حول الكلام عشان أول/آخر حرف ما يتقصش.
+function trimSilenceMono(pcm, sampleRate = 16000, threshold = 350, padMs = 120) {
+  if (!pcm || pcm.length < 2) return pcm || Buffer.alloc(0);
+  const samples = Math.floor(pcm.length / 2);
+  let first = -1; let last = -1;
+  for (let i = 0; i < samples; i++) {
+    if (Math.abs(pcm.readInt16LE(i * 2)) >= threshold) { if (first < 0) first = i; last = i; }
+  }
+  if (first < 0) return Buffer.alloc(0); // صمت كامل: لا طلب نسخ أصلًا
+  const pad = Math.round(sampleRate * padMs / 1000);
+  const start = Math.max(0, first - pad);
+  const end = Math.min(samples, last + 1 + pad);
+  return pcm.subarray(start * 2, end * 2);
+}
+
 // اختيار روم المراقبة في وضع «كل الرومات».
 // حقيقة Discord: اتصال صوتي واحد فقط لكل سيرفر، فالمراقبة متنقّلة لا متزامنة:
 // البوت يقعد في روم واحدة في كل لحظة ويتنقل للأكثر نشاطًا.
@@ -146,4 +163,4 @@ function pickRoom(rooms, cfg, currentId, joinedAt, now) {
   return current.id;
 }
 
-module.exports = { DEFAULTS, DEFAULT_WORDS, SEVERE_WORDS, PUNISHMENTS, MAX_TIMEOUT_MINUTES, wordList, detect, isExempt, decide, punishmentAction, clampTimeoutMinutes, formatDuration, pcmToWav, downmixMono16k, pickRoom };
+module.exports = { DEFAULTS, DEFAULT_WORDS, SEVERE_WORDS, PUNISHMENTS, MAX_TIMEOUT_MINUTES, wordList, detect, isExempt, decide, punishmentAction, clampTimeoutMinutes, formatDuration, pcmToWav, downmixMono16k, trimSilenceMono, pickRoom };
