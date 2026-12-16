@@ -3,7 +3,7 @@ const { SlashCommandBuilder: B, InteractionContextType, PermissionFlagsBits } = 
 const db = require('../db');
 const cfg = require('../config');
 const levels = require('../levels');
-const { embed, ok, err, EPH } = require('../utils');
+const { embed, ok, err, EPH, memberLabels } = require('../utils');
 const { log } = require('../log');
 
 const lvl = '⭐ المستويات';
@@ -78,11 +78,12 @@ module.exports = [
       if (!rows.length) return i.reply({ embeds: [embed('لسه مفيش بيانات في الفترة دي.')], flags: EPH });
       const lv = await cfg.get(i.guild.id, 'levels');
       const medals = ['🥇', '🥈', '🥉'];
+      const labels = await memberLabels(i.guild, rows.map((r) => r.user_id));
       const lines = rows.map((r, n) => {
         const right = period === 'all'
           ? `لفل **${r.level}** (${r.xp}/${levels.needFor(lv, r.level)} XP)`
           : `**${(r.gained || 0).toLocaleString()}** XP`;
-        return `${medals[n] || `**${n + 1}.**`} <@${r.user_id}> — ${right}`;
+        return `${medals[n] || `**${n + 1}.**`} ${labels.get(String(r.user_id))} — ${right}`;
       });
       const title = `${track === 'voice' ? '🎙️' : '🏆'} المتصدرين — ${period === 'week' ? 'الأسبوع ده' : period === 'month' ? 'الشهر ده' : 'الكل'}${track === 'voice' ? ' (صوتي)' : ''}`;
       return i.reply({ embeds: [embed(lines.join('\n'), title)], allowedMentions: { parse: [] } });
