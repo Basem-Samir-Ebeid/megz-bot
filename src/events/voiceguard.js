@@ -47,37 +47,61 @@ async function ensureTable() {
 const MODEL_CHAIN = ['gemini-3.5-flash-lite', 'gemini-3.8-flash', 'gemini-2.5-flash'];
 let workingModel = null;
 
+// سبب فشل fetch الحقيقي: «fetch failed» وحدها لا تقول شيئًا؛ السبب في e.cause
+// (ENOTFOUND = DNS/حظر، ECONNRESET = قطع اتصال، UND_ERR_CONNECT_TIMEOUT = مهلة اتصال...).
+function fetchCause(e) {
+  const c = e?.cause;
+  const code = c?.code || (e?.name === 'TimeoutError' ? 'TIMEOUT' : null);
+  const detail = String(c?.message || e?.message || e).slice(0, 120);
+  return code ? `${code}: ${detail}` : detail;
+}
+
 async function transcribe(wav) {
   const key = process.env.AI_API_KEY;
   if (!key) return { text: null, error: 'AI_API_KEY غير مضبوط في .env بتاع البوت' };
   const envModel = process.env.VOICE_GUARD_MODEL || null;
   const chain = [...new Set([workingModel, envModel, ...MODEL_CHAIN].filter(Boolean))];
+  const payload = JSON.stringify({
+    contents: [{ parts: [
+      { text: 'انسخ الكلام في المقطع الصوتي حرفيًا كما قيل (عربي أو إنجليزي). لو مفيش كلام واضح ارجع بسطر فاضي. النص فقط بلا شرح.' },
+      { inlineData: { mimeType: 'audio/wav', data: wav.toString('base64') } },
+    ] }],
+    // بلا temperature: الموديلات الجديدة ألغت معاملات العيّنة.
+  });
   let lastError = null;
   for (const model of chain) {
-    const res = await fetch(`https://generativelanguage.googleapis.com/v1beta/models/${model}:generateContent?key=${key}`, {
-      method: 'POST', headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({
-        contents: [{ parts: [
-          { text: 'انسخ الكلام في المقطع الصوتي حرفيًا كما قيل (عربي أو إنجليزي). لو مفيش كلام واضح ارجع بسطر فاضي. النص فقط بلا شرح.' },
-          { inlineData: { mimeType: 'audio/wav', data: wav.toString('base64') } },
-        ] }],
-        // بلا temperature: الموديلات الجديدة ألغت معاملات العيّنة.
-      }),
-    });
-    if (!res.ok) {
-      const body = await res.text().catch(() => '');
-      console.error('[voiceguard] Gemini', res.status, model, body.slice(0, 200));
-      lastError = `Gemini رد ${res.status} (الموديل ${model})`;
-      if (res.status === 404) { if (workingModel === model) workingModel = null; continue; }
-      return { text: null, error: lastError };
+    // محاولتان لكل موديل: فشل شبكي مؤقت (قطع/مهلة) يُعاد مرة، و404 ينتقل للبديل.
+    for (let attempt = 0; attempt < 2; attempt++) {
+      let res;
+      try {
+        res = await fetch(`https://generativelanguage.googleapis.com/v1beta/models/${model}:generateContent`, {
+          method: 'POST',
+          // المفتاح في هيدر لا في الرابط (نفس أسلوب شات AI العامل بـBearer).
+          headers: { 'Content-Type': 'application/json', 'x-goog-api-key': key },
+          body: payload,
+          signal: AbortSignal.timeout(30000),
+        });
+      } catch (e) {
+        lastError = `فشل شبكي في طلب Gemini (${fetchCause(e)})`;
+        console.error('[voiceguard] Gemini fetch', model, lastError);
+        if (attempt === 0) { await new Promise((r) => setTimeout(r, 1500)); continue; }
+        break; // جرّب الموديل التالي في السلسلة
+      }
+      if (!res.ok) {
+        const body = await res.text().catch(() => '');
+        console.error('[voiceguard] Gemini', res.status, model, body.slice(0, 200));
+        lastError = `Gemini رد ${res.status} (الموديل ${model})`;
+        if (res.status === 404) { if (workingModel === model) workingModel = null; break; }
+        return { text: null, error: lastError };
+      }
+      if (workingModel !== model) {
+        workingModel = model;
+        console.log(`[voiceguard] موديل النسخ الناجح: ${model}`);
+      }
+      const j = await res.json().catch(() => null);
+      const text = j?.candidates?.[0]?.content?.parts?.map((p) => p.text || '').join(' ').trim() || null;
+      return { text, model, error: text ? null : 'النسخ رجع فاضي (مفيش كلام واضح أو الموديل ما سمعش)' };
     }
-    if (workingModel !== model) {
-      workingModel = model;
-      console.log(`[voiceguard] موديل النسخ الناجح: ${model}`);
-    }
-    const j = await res.json().catch(() => null);
-    const text = j?.candidates?.[0]?.content?.parts?.map((p) => p.text || '').join(' ').trim() || null;
-    return { text, model, error: text ? null : 'النسخ رجع فاضي (مفيش كلام واضح أو الموديل ما سمعش)' };
   }
   return { text: null, error: lastError || 'كل موديلات النسخ ردت 404' };
 }
@@ -244,7 +268,8 @@ function listen(guild, conn, cfg) {
           if (bytes < 48000 * 2 * 2 * 0.7) return; // أقصر من 0.7 ثانية: ضوضاء
           const st = decryptStat(guild.id);
           st.errors = 0; st.lastSuccessAt = Date.now(); // صوت ناجح: صفّر عدّاد أخطاء التشفير
-          const wav = core.pcmToWav(Buffer.concat(chunks));
+          // مونو 16kHz بدل ستيريو 48kHz: سدس الحجم، يكفي للنسخ ولا يُقطع في الشبكة.
+          const wav = core.pcmToWav(core.downmixMono16k(Buffer.concat(chunks)), 16000, 1);
           const { text, error } = await transcribe(wav).catch((e) => ({ text: null, error: String(e?.message || e).slice(0, 150) }));
           if (!text) { diag(guild, cfg, 'transcribe', `سمعت <@${userId}> بس النسخ فشل: ${error || 'سبب غير معروف'}`); return; }
           const detection = core.detect(text, cfg);
