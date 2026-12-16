@@ -4,6 +4,7 @@ const sv = require('./services');
 const access = require('./access');
 const msgs = require('./message');
 const dialect = require('./dialect');
+const { memberLabels } = require('./utils');
 
 // منحنى XP الافتراضي: الاحتياج من لفل l للفل اللي بعده. ممنوع تغيير دلالته — المنحنيات التانية بتتضرب عليه.
 const needXp = (l) => 5 * l * l + 50 * l + 100;
@@ -434,7 +435,8 @@ async function maybeHighlights(guild, lv) {
   if (rows.length) {
     const { embed } = require('./utils');
     const medals = ['🥇', '🥈', '🥉'];
-    const lines = rows.map((r, n) => `${medals[n] || `**${n + 1}.**`} <@${r.user_id}> — **${(Number(r.gained) || 0).toLocaleString()}** XP`);
+    const labels = await memberLabels(guild, rows.map((r) => r.user_id));
+    const lines = rows.map((r, n) => `${medals[n] || `**${n + 1}.**`} ${labels.get(String(r.user_id))} — **${(Number(r.gained) || 0).toLocaleString()}** XP`);
     const d = await dialect.forGuild(guild.id).catch(() => 'masri');
     await ch.send({ embeds: [embed(lines.join('\n'), dialect.t(d, 'highlightsTitle'))], allowedMentions: { parse: [] } }).catch(() => {});
   }
