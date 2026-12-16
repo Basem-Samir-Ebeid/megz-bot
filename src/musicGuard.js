@@ -3,6 +3,7 @@
 const { useMainPlayer, QueryType } = require('discord-player');
 const { PermissionFlagsBits } = require('discord.js');
 const cfg = require('./config');
+const ops = require('./musicOps');
 
 const DEF_MAX_QUEUE = 200;
 const DEF_MAX_MINUTES = 60;
@@ -31,36 +32,64 @@ function tooLong(t, mc) {
 const usedSlots = (q) => (q ? q.tracks.size + (q.currentTrack ? 1 : 0) : 0);
 const freeSlots = (mc, q) => Math.max(0, limits(mc).maxQueue - usedSlots(q));
 
-// فلترة نتائج بحث قبل التشغيل: بتشيل المقاطع الأطول من الحد، وبتقصّ عند سعة القائمة.
+// فلترة نتائج بحث قبل التشغيل: بتشيل المحظور والأطول من الحد، وبتقصّ عند سعة القائمة.
 // نتيجة عادية (مش قائمة تشغيل): أول نتيجة بس هي اللي بتتشغّل فبتتفحص لوحدها.
-// بترجع { tracks, droppedLong, droppedCap }
+// بترجع { tracks, droppedLong, droppedCap, droppedBlocked, blocked }
 function applyLimits(mc, q, tracks, isPlaylist) {
   const maxMS = limits(mc).maxMinutes * 60000;
   if (!isPlaylist) {
     const t = tracks?.[0];
-    if (!t) return { tracks: [], droppedLong: 0, droppedCap: 0 };
-    if (tooLong(t, mc)) return { tracks: [], droppedLong: 1, droppedCap: 0 };
-    if (freeSlots(mc, q) < 1) return { tracks: [], droppedLong: 0, droppedCap: 1 };
-    return { tracks: [t], droppedLong: 0, droppedCap: 0 };
+    if (!t) return { tracks: [], droppedLong: 0, droppedCap: 0, droppedBlocked: 0, blocked: null };
+    const reason = ops.blockedReason(t, mc);
+    if (reason) return { tracks: [], droppedLong: 0, droppedCap: 0, droppedBlocked: 1, blocked: { track: t, reason } };
+    if (tooLong(t, mc)) return { tracks: [], droppedLong: 1, droppedCap: 0, droppedBlocked: 0, blocked: null };
+    if (freeSlots(mc, q) < 1) return { tracks: [], droppedLong: 0, droppedCap: 1, droppedBlocked: 0, blocked: null };
+    return { tracks: [t], droppedLong: 0, droppedCap: 0, droppedBlocked: 0, blocked: null };
   }
-  let droppedLong = 0;
-  const okDur = [];
+  let droppedLong = 0; let droppedBlocked = 0; let blocked = null;
+  const ok = [];
   for (const t of tracks || []) {
+    const reason = ops.blockedReason(t, mc);
+    if (reason) { droppedBlocked++; if (!blocked) blocked = { track: t, reason }; continue; }
     const ms = trackMS(t);
     if (ms > 0 && ms > maxMS) { droppedLong++; continue; }
-    okDur.push(t);
+    ok.push(t);
   }
-  const take = okDur.slice(0, freeSlots(mc, q));
-  return { tracks: take, droppedLong, droppedCap: okDur.length - take.length };
+  const take = ok.slice(0, freeSlots(mc, q));
+  return { tracks: take, droppedLong, droppedCap: ok.length - take.length, droppedBlocked, blocked };
 }
 
-// سطر تنبيه بيتضاف لرسالة التشغيل لو في مقاطع اتشالت بالحدود ('' لو مفيش)
+// سطر تنبيه بيتضاف لرسالة التشغيل لو في مقاطع اتشالت بالحدود/الحظر ('' لو مفيش)
 function trimNote(lim, mc) {
   const { maxQueue, maxMinutes } = limits(mc);
   const notes = [];
+  if (lim.droppedBlocked) notes.push(`🚫 ${lim.droppedBlocked} مقطع اتشال لأنه في قائمة الحظر`);
   if (lim.droppedLong) notes.push(`⏱️ ${lim.droppedLong} مقطع اتشال لأنه أطول من حد ${maxMinutes} دقيقة`);
   if (lim.droppedCap) notes.push(`📃 ${lim.droppedCap} مقطع اتشال لأن القائمة آخرها ${maxQueue} مقطع`);
   return notes.length ? `\n⚠️ ${notes.join(' · ')}` : '';
+}
+
+// بحث + فلترة (حظر/مدة/سعة) من غير تشغيل — لكل مسارات الطلب.
+async function prepareQuery(player, query, requestedBy, mc, q) {
+  const res = await player.search(query, { requestedBy }).catch(() => null);
+  const playlist = res?.playlist || null;
+  const lim = applyLimits(mc, q, res?.tracks || [], !!playlist);
+  return { res, playlist, lim, tracks: lim.tracks };
+}
+
+// تشغيل طلب (أغنية أو قائمة) بعد تطبيق الحظر والحدود. بيرمي Error برسالة
+// عربية جاهزة للعرض لو مفيش حاجة مسموحة، وبيرجع { queue, track, playlist, lim }.
+async function playFiltered({ player, vc, query, requestedBy, nodeOptions, mc, queue }) {
+  const { playlist, lim, tracks } = await prepareQuery(player, query, requestedBy, mc, queue);
+  if (!tracks.length) {
+    if (lim.blocked) throw new Error(ops.blockedMessage(lim.blocked.track, lim.blocked.reason));
+    if (lim.droppedLong) throw new Error(`⏱️ المقطع أطول من حد ${limits(mc).maxMinutes} دقيقة المضبوط في إعدادات الموسيقى.`);
+    if (lim.droppedCap) throw new Error(`📃 قائمة الانتظار ممتلئة (الحد ${limits(mc).maxQueue} مقطع).`);
+    throw new Error('مالقيتش نتيجة للطلب ده.');
+  }
+  const res = await player.play(vc, tracks[0], { requestedBy, nodeOptions });
+  if (tracks.length > 1 && res.queue) res.queue.addTrack(tracks.slice(1));
+  return { queue: res.queue, track: tracks[0], playlist, lim };
 }
 
 // ===== قاعدة DJ (بتتطبق في الأوامر ولوحة الأزرار وجسر الداشبورد) =====
@@ -99,7 +128,8 @@ async function autocomplete(i) {
     const hit = acCache.get(key);
     if (hit && Date.now() - hit.t < 30000) return await i.respond(hit.v);
     const res = await useMainPlayer().search(query, { requestedBy: i.user, searchEngine: QueryType.YOUTUBE_SEARCH }).catch(() => null);
-    const choices = (res?.tracks || []).slice(0, 10).map((t) => ({
+    const mc = await musicCfg(i.guild.id).catch(() => ({}));
+    const choices = (res?.tracks || []).filter((t) => !ops.blockedReason(t, mc)).slice(0, 10).map((t) => ({
       name: `${t.title} — ${t.author}${t.duration ? ` (${t.duration})` : ''}`.slice(0, 100),
       value: String(t.url).slice(0, 100),
     }));
@@ -111,4 +141,4 @@ async function autocomplete(i) {
 
 const musicCfg = (gid) => cfg.get(gid, 'music').catch(() => ({}));
 
-module.exports = { limits, trackMS, tooLong, usedSlots, freeSlots, applyLimits, trimNote, djError, djErrorForBridge, autocomplete, musicCfg };
+module.exports = { limits, trackMS, tooLong, usedSlots, freeSlots, applyLimits, trimNote, prepareQuery, playFiltered, djError, djErrorForBridge, autocomplete, musicCfg };

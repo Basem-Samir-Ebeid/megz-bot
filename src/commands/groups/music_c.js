@@ -4,6 +4,7 @@ const cfg = require('../../config');
 const ops = require('../../musicOps');
 const session = require('../../musicSession');
 const panel = require('../../musicPanel');
+const guardSvc = require('../../musicGuard');
 const { embed, ok, err, EPH } = require('../../utils');
 
 const category = '🎵 الموسيقى';
@@ -127,9 +128,10 @@ module.exports = [
       const d = await djDeny(i); if (d) return deny(i, d);
       await i.deferReply();
       const q = useQueue(i.guild.id);
-      const r = await useMainPlayer().search(i.options.getString('query'), { requestedBy: i.user }).catch(() => null);
-      const t = r?.tracks?.[0];
-      if (!t) return i.editReply({ embeds: [err('مالقيتش نتيجة.')] });
+      const mc = await cfg.get(i.guild.id, 'music');
+      const { tracks, lim } = await guardSvc.prepareQuery(useMainPlayer(), i.options.getString('query'), i.user, mc, q);
+      const t = tracks[0];
+      if (!t) return i.editReply({ embeds: [err(lim.blocked ? ops.blockedMessage(lim.blocked.track, lim.blocked.reason) : 'مالقيتش نتيجة مسموحة.')] });
       q.insertTrack(t, 0);
       session.resetVotes(i.guild.id);
       q.node.skip();

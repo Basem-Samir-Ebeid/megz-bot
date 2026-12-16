@@ -173,11 +173,17 @@ Object.assign(buttons, {
   tvpu: tvc.onPanelUser,
   mp: require('./musicPanel').onButton,
   async mps(i) {
-    const { useMainPlayer } = require('discord-player');
+    const { useMainPlayer, useQueue } = require('discord-player');
+    const cfg = require('./config');
+    const guardSvc = require('./musicGuard');
     const vc = i.member.voice.channel;
     if (!vc) return i.reply({ embeds: [err('ادخل روم صوتي الأول.')], flags: EPH });
     await i.deferUpdate();
-    try { await useMainPlayer().play(vc, i.values[0], { requestedBy: i.user, nodeOptions: { metadata: { channel: i.channel }, selfDeaf: true } }); i.editReply({ content: '▶️ اتضاف للتشغيل', components: [] }); } catch { i.editReply({ content: '❌ معرفتش أشغّله', components: [] }); }
+    try {
+      const mc = await cfg.get(i.guild.id, 'music');
+      await guardSvc.playFiltered({ player: useMainPlayer(), vc, query: i.values[0], requestedBy: i.user, mc, queue: useQueue(i.guild.id), nodeOptions: { metadata: { channel: i.channel }, selfDeaf: true } });
+      i.editReply({ content: '▶️ اتضاف للتشغيل', components: [] });
+    } catch (e) { i.editReply({ content: `❌ ${e.message || 'معرفتش أشغّله'}`, components: [] }); }
   },
   async tcu(i) {
     const action = i.customId.split(':')[1];

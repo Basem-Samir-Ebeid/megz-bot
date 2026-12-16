@@ -22,23 +22,82 @@ const FILTERS = {
 };
 const FILTER_KEYS = Object.keys(FILTERS);
 
-// خطة تبديل نقية: من المفعّل حاليًا (أسماء مكتبة) والمطلوب (مفتاح واجهة أو 'off')
-// → { disable: [...dpNames], enable: [...dpNames] } — فلتر واحد بس في المرة (سلوك /filter الحالي).
+// خطة تبديل نقية: كل ضغطة تبدّل الفلتر المطلوب بس وتسيب الباقي شغال،
+// فممكن دمج لحد MAX_FILTERS معًا. فلاتر السرعة (nightcore/vaporwave/lofi)
+// كلها بتغيّر asetrate، فاختيار واحد منها يستبدل أي فلتر سرعة تاني بدل
+// ما يركبوا فوق بعض بنتيجة مش متوقعة. 'off' يقفل الكل.
+const MAX_FILTERS = 3;
+const SPEED_FILTERS = ['nightcore', 'vaporwave', 'lofi'];
 function planFilterToggle(enabledDpNames, requestedKey) {
-  const enabled = Array.isArray(enabledDpNames) ? enabledDpNames : [];
+  const enabled = Array.isArray(enabledDpNames) ? [...new Set(enabledDpNames)] : [];
   if (!requestedKey || requestedKey === 'off') return { disable: [...enabled], enable: [] };
   const def = FILTERS[requestedKey];
   if (!def) return { disable: [], enable: [], invalid: true };
-  return {
-    disable: enabled.filter((n) => n !== def.dp),
-    enable: enabled.includes(def.dp) ? [] : [def.dp],
-  };
+  if (enabled.includes(def.dp)) return { disable: [def.dp], enable: [] };
+  const disable = SPEED_FILTERS.includes(requestedKey)
+    ? enabled.filter((n) => SPEED_FILTERS.some((k) => FILTERS[k].dp === n))
+    : [];
+  if (enabled.length - disable.length >= MAX_FILTERS) return { disable: [], enable: [], limit: true, max: MAX_FILTERS };
+  return { disable, enable: [def.dp] };
 }
 
-// بناء وسيط -af من قائمة مفاتيح واجهة (للتوثيق/الاختبار — المسار الفعلي بيمر بالمكتبة).
+// بناء وسيط -af بترتيب ثابت (ترتيب FILTER_KEYS) مهما كان ترتيب التفعيل،
+// عشان تركيب الفلاتر يبقى متوقع: سرعة/نغمة، ثم bass، ثم 8D، ثم karaoke
+// حسب ترتيب التعريف الحالي. (للتوثيق/الاختبار — المسار الفعلي بالمكتبة.)
 function buildFilterArg(keys) {
-  const graphs = (keys || []).map((k) => FILTERS[k]?.af).filter(Boolean);
+  const wanted = new Set(keys || []);
+  const graphs = FILTER_KEYS.filter((k) => wanted.has(k)).map((k) => FILTERS[k].af);
   return graphs.length ? ['-af', graphs.join(',')] : [];
+}
+
+// ---------- قوائم الحظر (أغاني/فنانين/كلمات) ----------
+// تطبيع للمقارنة: حروف صغيرة، من غير تشكيل/تطويل، توحيد ة/ه وى/ي والهمزات،
+// وشيل علامات الترقيم. كده «عمرو دياب» و«عمرو دياب!» و«AMR DIAB» يتقارنوا صح.
+function normalizeMusicText(v) {
+  return String(v || '')
+    .toLowerCase()
+    .normalize('NFKD').replace(/[\u0300-\u036f]/g, '')
+    .replace(/[\u064B-\u065F\u0670\u0640]/g, '')
+    .replace(/[إأآ]/g, 'ا').replace(/ة/g, 'ه').replace(/ى/g, 'ي').replace(/ؤ/g, 'و').replace(/ئ/g, 'ي')
+    .replace(/[^\p{L}\p{N}]+/gu, ' ')
+    .replace(/\s+/g, ' ').trim();
+}
+// قائمة من الداشبورد: سطر أو فاصلة (عربية/إنجليزية) لكل عنصر، بحد أمان.
+function parseBlockList(v) {
+  const raw = Array.isArray(v) ? v : String(v || '').split(/[\n,،;؛]+/);
+  const seen = new Set(); const out = [];
+  for (const item of raw) {
+    const term = String(item || '').trim().slice(0, 200);
+    const key = normalizeMusicText(term) || term.toLowerCase();
+    if (!term || seen.has(key)) continue;
+    seen.add(key); out.push(term);
+    if (out.length >= 200) break;
+  }
+  return out;
+}
+// بيرجع { kind:'song'|'artist'|'word', term } لو المقطع محظور، أو null.
+// الأغاني: عنوان أو رابط. الفنانين: اسم الفنان أو العنوان. الكلمات: العنوان.
+function blockedReason(track, mc) {
+  if (!track || !mc) return null;
+  const title = normalizeMusicText(track.title);
+  const author = normalizeMusicText(track.author);
+  const url = String(track.url || '').toLowerCase();
+  const hit = (terms, haystacks, kind) => {
+    for (const term of parseBlockList(terms)) {
+      const n = normalizeMusicText(term);
+      if (n && haystacks.some((h) => h && h.includes(n))) return { kind, term };
+      if (kind === 'song' && /^https?:\/\//i.test(term) && url.includes(term.toLowerCase())) return { kind, term };
+    }
+    return null;
+  };
+  return hit(mc.blocked_songs, [title], 'song')
+    || hit(mc.blocked_artists, [author, title], 'artist')
+    || hit(mc.blocked_words, [title], 'word');
+}
+const BLOCK_KIND_AR = { song: 'الأغنية دي', artist: 'الفنان ده', word: 'الكلمة دي في العنوان' };
+function blockedMessage(track, reason) {
+  const what = BLOCK_KIND_AR[reason?.kind] || 'المقطع ده';
+  return `🚫 مش هقدر أشغّل **${track?.title || 'المقطع ده'}** لأن ${what} (${reason?.term || ''}) في قائمة الحظر بتاعة السيرفر.`;
 }
 
 // ---------- عمليات القائمة (نقية، بتشتغل على arrays من كائنات شبه المقطع) ----------
@@ -180,7 +239,8 @@ function buildResumePlan(session, mc) {
 }
 
 module.exports = {
-  FILTERS, FILTER_KEYS, planFilterToggle, buildFilterArg,
+  FILTERS, FILTER_KEYS, MAX_FILTERS, planFilterToggle, buildFilterArg,
+  normalizeMusicText, parseBlockList, blockedReason, blockedMessage,
   moveTrack, swapTracks, sortTracks, reverseTracks, removeRange, shuffleTracks,
   durationSeconds, paginate, cleanTrackTitle, splitLyrics, voteSkipNeeded,
   trackToPlain, serializeSession, buildResumePlan,

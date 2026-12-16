@@ -3,6 +3,7 @@ const { useMainPlayer, useQueue, QueueRepeatMode } = require('discord-player');
 const cfg = require('../../config');
 const session = require('../../musicSession');
 const ops = require('../../musicOps');
+const guardSvc = require('../../musicGuard');
 const { embed, ok, err, EPH } = require('../../utils');
 
 const category = '🎵 الموسيقى';
@@ -39,8 +40,9 @@ module.exports = [
       await i.deferReply();
       const mc = await require('../../config').get(i.guild.id, 'music');
       try {
-        const res = await useMainPlayer().play(vc, i.options.getString('query'), {
-          requestedBy: i.user,
+        const res = await guardSvc.playFiltered({
+          player: useMainPlayer(), vc, query: i.options.getString('query'), requestedBy: i.user, mc,
+          queue: useQueue(i.guild.id),
           nodeOptions: {
             metadata: { channel: i.channel },
             volume: Number(mc.default_volume) || 50,
@@ -49,13 +51,13 @@ module.exports = [
             leaveOnEnd: !mc.stay247, leaveOnEndCooldown: 60000,
           },
         });
-        const pl = res.searchResult?.playlist;
+        const pl = res.playlist;
         if (res.queue) { session.ensureOwner(res.queue, i.user.id); session.scheduleSave(i.guild.id); }
-        const text = pl ? `📃 أُضيفت قائمة **${pl.title}** (${pl.tracks.length} مقطع)` : `🎶 أُضيف: **${res.track.title}**\n${res.track.author} · ${res.track.duration}`;
+        const text = (pl ? `📃 أُضيفت قائمة **${pl.title}** (${res.lim.tracks.length} مقطع)` : `🎶 أُضيف: **${res.track.title}**\n${res.track.author} · ${res.track.duration}`) + guardSvc.trimNote(res.lim, mc);
         return i.editReply({ embeds: [embed(text)] });
       } catch (e) {
         console.error('[play]', e.message);
-        return i.editReply({ embeds: [err('معرفتش أشغّل الطلب ده. جرّب اسم تاني أو رابط مختلف.')] });
+        return i.editReply({ embeds: [err(e.message || 'معرفتش أشغّل الطلب ده. جرّب اسم تاني أو رابط مختلف.')] });
       }
     },
   },

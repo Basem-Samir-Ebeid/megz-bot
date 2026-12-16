@@ -5,6 +5,7 @@ const cfg = require('../../config');
 const session = require('../../musicSession');
 const ops = require('../../musicOps');
 const lyricsSvc = require('../../musicLyrics');
+const guardSvc = require('../../musicGuard');
 const { embed, ok, err, EPH } = require('../../utils');
 
 const category = '🎵 الموسيقى';
@@ -38,9 +39,10 @@ module.exports = [
     async execute(i) {
       const g = guard(i); if (g) return deny(i, g);
       await i.deferReply();
-      const r = await useMainPlayer().search(i.options.getString('query'), { requestedBy: i.user }).catch(() => null);
-      const t = r?.tracks?.[0];
-      if (!t) return i.editReply({ embeds: [err('مالقيتش نتيجة.')] });
+      const mc = await cfg.get(i.guild.id, 'music');
+      const { tracks, lim } = await guardSvc.prepareQuery(useMainPlayer(), i.options.getString('query'), i.user, mc, useQueue(i.guild.id));
+      const t = tracks[0];
+      if (!t) return i.editReply({ embeds: [err(lim.blocked ? ops.blockedMessage(lim.blocked.track, lim.blocked.reason) : 'مالقيتش نتيجة مسموحة.')] });
       useQueue(i.guild.id).insertTrack(t, 0);
       session.scheduleSave(i.guild.id);
       return i.editReply({ embeds: [ok(`➡️ هيتشغّل بعد الحالي: **${t.title}**`)] });
@@ -122,8 +124,9 @@ module.exports = [
     async execute(i) {
       const g = guard(i, false); if (g) return deny(i, g);
       await i.deferReply({ flags: EPH });
+      const mc = await cfg.get(i.guild.id, 'music');
       const r = await useMainPlayer().search(i.options.getString('query'), { requestedBy: i.user }).catch(() => null);
-      const tracks = (r?.tracks || []).slice(0, 10);
+      const tracks = (r?.tracks || []).filter((t) => !ops.blockedReason(t, mc)).slice(0, 10);
       if (!tracks.length) return i.editReply({ embeds: [err('مالقيتش نتائج.')] });
       const menu = new StringSelectMenuBuilder().setCustomId('mps').setPlaceholder('اختار مقطع')
         .addOptions(tracks.map((t) => ({ label: t.title.slice(0, 100), description: `${t.author} · ${t.duration}`.slice(0, 100), value: t.url.slice(0, 100) })));
@@ -132,7 +135,7 @@ module.exports = [
   },
   {
     category,
-    data: cmd('filter', 'فلاتر الصوت ffmpeg (bassboost / nightcore / 8D / karaoke / vaporwave / lofi)')
+    data: cmd('filter', 'فلاتر الصوت: بدّل فلتر وسيب الباقي (دمج لحد 3 معًا)')
       .addStringOption((o) => o.setName('name').setDescription('الفلتر').setRequired(true)
         .addChoices(
           { name: 'إيقاف الفلاتر', value: 'off' },
@@ -150,13 +153,12 @@ module.exports = [
       try {
         // التبديل بيتم على مسار ffmpeg بتاع discord-player وبيعاد إنشاء البث
         // من نفس موضع التشغيل — والموضع بيتحقق منه جوه applyFilter.
-        await session.applyFilter(q, name);
+        var activeFilters = await session.applyFilter(q, name);
       } catch (e) {
         console.error('[filter]', e.message);
         return deny(i, e.message || 'معرفتش أطبّق الفلتر ده.');
       }
-      const labels = { off: 'اتقفلت كل الفلاتر', bassboost: 'Bassboost 🔊 اتفعّل', nightcore: 'Nightcore ⚡ اتفعّل', '8d': '8D 🎧 اتفعّل', karaoke: 'Karaoke 🎤 اتفعّل', vaporwave: 'Vaporwave 🌆 اتفعّل', lofi: 'Lo-Fi 📻 اتفعّل' };
-      return i.reply({ embeds: [ok(labels[name])] });
+      return i.reply({ embeds: [ok(activeFilters.length ? `🎚️ الفلاتر الشغالة دلوقتي: ${activeFilters.join(' + ')}` : '🚫 اتقفلت كل الفلاتر')] });
     },
   },
   {
@@ -254,7 +256,10 @@ module.exports = [
         if (query) { await i.deferReply({ flags: EPH }); t = (await useMainPlayer().search(query, { requestedBy: i.user }).catch(() => null))?.tracks?.[0]; }
         else t = useQueue(gid)?.currentTrack;
         if (!t) return (i.deferred ? i.editReply({ embeds: [err('مالقيتش مقطع.')] }) : deny(i, 'مفيش مقطع شغّال. اكتب query.'));
-        pl.tracks.push({ title: t.title, url: t.url, duration: t.duration });
+        const mcAdd = await cfg.get(gid, 'music');
+        const reasonAdd = ops.blockedReason(t, mcAdd);
+        if (reasonAdd) { const m = { embeds: [err(ops.blockedMessage(t, reasonAdd))] }; return i.deferred ? i.editReply(m) : i.reply({ ...m, flags: EPH }); }
+        pl.tracks.push({ title: t.title, url: t.url, author: t.author || '', duration: t.duration });({ title: t.title, url: t.url, duration: t.duration });
         await db.q('UPDATE playlists SET tracks=$2 WHERE id=$1', [pl.id, JSON.stringify(pl.tracks)]);
         const r = { embeds: [ok(`➕ اتضافت **${t.title}** لـ ${pl.name}`)] };
         return i.deferred ? i.editReply(r) : i.reply({ ...r, flags: EPH });
@@ -265,10 +270,21 @@ module.exports = [
       await i.deferReply();
       try {
         const player = useMainPlayer();
-        const res = await player.play(i.member.voice.channel, pl.tracks[0].url, { requestedBy: i.user, nodeOptions: await nodeOpts(i) });
-        for (const t of pl.tracks.slice(1, 50)) { const r = await player.search(t.url, { requestedBy: i.user }).catch(() => null); if (r?.tracks?.[0]) res.queue.addTrack(r.tracks[0]); }
+        const mc = await cfg.get(gid, 'music');
+        const allowed = []; let droppedBlocked = 0; let firstBlocked = null;
+        for (const saved of pl.tracks.slice(0, 50)) {
+          const r = await player.search(saved.url, { requestedBy: i.user }).catch(() => null);
+          const t = r?.tracks?.[0];
+          if (!t) continue;
+          const reason = ops.blockedReason(t, mc);
+          if (reason) { droppedBlocked++; if (!firstBlocked) firstBlocked = { track: t, reason }; continue; }
+          allowed.push(t);
+        }
+        if (!allowed.length) return i.editReply({ embeds: [err(firstBlocked ? ops.blockedMessage(firstBlocked.track, firstBlocked.reason) : 'معرفتش أشغّل القائمة.')] });
+        const res = await player.play(i.member.voice.channel, allowed[0], { requestedBy: i.user, nodeOptions: await nodeOpts(i) });
+        if (allowed.length > 1) res.queue.addTrack(allowed.slice(1));
         if (res.queue) { session.ensureOwner(res.queue, i.user.id); session.scheduleSave(i.guild.id); }
-        return i.editReply({ embeds: [ok(`▶️ تشغيل قائمة **${pl.name}** (${pl.tracks.length} مقطع)`)] });
+        return i.editReply({ embeds: [ok(`▶️ تشغيل قائمة **${pl.name}** (${allowed.length} مقطع)${droppedBlocked ? `\n⚠️ 🚫 ${droppedBlocked} مقطع اتشال لأنه في قائمة الحظر` : ''}`)] });
       } catch { return i.editReply({ embeds: [err('معرفتش أشغّل القائمة.')] }); }
     },
   },

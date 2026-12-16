@@ -129,6 +129,7 @@ async function applyFilter(q, key) {
   const enabled = typeof ff.getFiltersEnabled === 'function' ? ff.getFiltersEnabled() : [];
   const plan = ops.planFilterToggle(enabled, key);
   if (plan.invalid) throw new Error('فلتر غير معروف.');
+  if (plan.limit) throw new Error(`🎚️ أقصى عدد فلاتر مع بعض ${plan.max} — اقفل فلتر الأول.`);
   for (const n of plan.disable) await ff.toggle(n);
   for (const n of plan.enable) await ff.toggle(n);
   const after = (() => { try { return q.node.streamTime || 0; } catch { return 0; } })();
@@ -155,10 +156,11 @@ async function autoplayNext(q) {
   const last = q.metadata?.lastTrack;
   if (!last?.author && !last?.title) return false;
   const player = useMainPlayer();
+  const mc = await cfg.get(gid, 'music').catch(() => ({}));
   const queries = [`${last.author} mix`, `${last.title} mix`, `${last.author} songs`];
   for (const query of queries) {
     const res = await player.search(query, {}).catch(() => null);
-    const next = (res?.tracks || []).find((t) => t.url && t.url !== last.url);
+    const next = (res?.tracks || []).find((t) => t.url && t.url !== last.url && !ops.blockedReason(t, mc));
     if (!next) continue;
     try { q.setMetadata({ ...q.metadata, autoplayCount: count + 1 }); } catch { /* ignore */ }
     try {
@@ -183,7 +185,7 @@ async function resumeGuild(client, gid, session) {
   const tracks = [];
   for (const s of saved) {
     const r = await player.search(s.url, {}).catch(() => null);
-    if (r?.tracks?.[0]) tracks.push(r.tracks[0]);
+    if (r?.tracks?.[0] && !ops.blockedReason(r.tracks[0], mc)) tracks.push(r.tracks[0]);
   }
   if (!tracks.length) { await clearSession(gid); return; }
   const textCh = session.textChannelId ? guild.channels.cache.get(session.textChannelId) : null;
