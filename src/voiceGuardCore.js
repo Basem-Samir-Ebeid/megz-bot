@@ -98,6 +98,26 @@ function pcmToWav(pcm, sampleRate = 48000, channels = 2) {
   return Buffer.concat([header, pcm]);
 }
 
+// تصغير PCM ستيريو 48kHz إلى مونو 16kHz قبل الإرسال لـ Gemini:
+// مقطع 15 ثانية ستيريو = ~2.9MB ‏(base64 ~3.8MB) وجسم ضخم كهذا على شبكة عمل
+// قد يُقطع في الطريق (fetch failed)؛ المونو 16k يكفي تمامًا للنسخ ويساوي سدس الحجم.
+function downmixMono16k(pcm) {
+  const frameBytes = 4; // عينة ستيريو 16-bit = 2 قناة × 2 بايت
+  const frames = Math.floor(pcm.length / frameBytes);
+  const outFrames = Math.floor(frames / 3); // 48k -> 16k
+  const out = Buffer.alloc(outFrames * 2);
+  for (let i = 0; i < outFrames; i++) {
+    // متوسط 3 إطارات ستيريو (6 عينات) = عينة مونو واحدة عند 16kHz.
+    let sum = 0;
+    for (let j = 0; j < 3; j++) {
+      const off = (i * 3 + j) * frameBytes;
+      sum += pcm.readInt16LE(off) + pcm.readInt16LE(off + 2);
+    }
+    out.writeInt16LE(Math.max(-32768, Math.min(32767, Math.round(sum / 6))), i * 2);
+  }
+  return out;
+}
+
 // اختيار روم المراقبة في وضع «كل الرومات».
 // حقيقة Discord: اتصال صوتي واحد فقط لكل سيرفر، فالمراقبة متنقّلة لا متزامنة:
 // البوت يقعد في روم واحدة في كل لحظة ويتنقل للأكثر نشاطًا.
@@ -124,4 +144,4 @@ function pickRoom(rooms, cfg, currentId, joinedAt, now) {
   return current.id;
 }
 
-module.exports = { DEFAULTS, DEFAULT_WORDS, SEVERE_WORDS, PUNISHMENTS, MAX_TIMEOUT_MINUTES, wordList, detect, isExempt, decide, punishmentAction, clampTimeoutMinutes, formatDuration, pcmToWav, pickRoom };
+module.exports = { DEFAULTS, DEFAULT_WORDS, SEVERE_WORDS, PUNISHMENTS, MAX_TIMEOUT_MINUTES, wordList, detect, isExempt, decide, punishmentAction, clampTimeoutMinutes, formatDuration, pcmToWav, downmixMono16k, pickRoom };
