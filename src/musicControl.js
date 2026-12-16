@@ -2,6 +2,8 @@ const { useMainPlayer, useQueue, QueueRepeatMode } = require('discord-player');
 const db = require('./db');
 const cfg = require('./config');
 const session = require('./musicSession');
+const guardSvc = require('./musicGuard');
+const ops = require('./musicOps');
 
 // تحكم الموسيقى من الداشبورد: handlers على جسر bot_commands + نشر حالة التشغيل في music_state.
 const published = new Set();
@@ -18,6 +20,7 @@ function snapshot(guild) {
     paused: q.node.isPaused(), volume: q.node.volume, repeat: q.repeatMode,
     current: ts?.current?.value || 0, total: ts?.total?.value || 0, progress: ts?.progress || 0,
     channel: q.channel?.name || null, size: tracks.length,
+    filters: (() => { try { return q.filters?.ffmpeg?.getFiltersEnabled?.() || []; } catch { return []; } })(),
     queue: tracks.slice(0, 15).map((x) => ({ title: x.title, duration: x.duration })),
   };
 }
@@ -73,6 +76,10 @@ function init(client, register) {
     if (m === undefined) throw new Error('نمط غلط');
     q.setRepeatMode(m); return `التكرار: ${p.value}`;
   }));
+  register('music_filter', wrap(async (q, p) => {
+    const active = await session.applyFilter(q, String(p.value || 'off'));
+    return active.length ? `الفلاتر الشغالة: ${active.join(' + ')}` : 'اتقفلت كل الفلاتر';
+  }));
   register('music_remove', wrap((q, p) => {
     const i = Number(p.index);
     if (!Number.isInteger(i) || i < 0 || i >= q.tracks.size) throw new Error('المقطع مش موجود');
@@ -92,7 +99,9 @@ function init(client, register) {
     const perms = vc.permissionsFor(guild.members.me);
     if (!perms?.has(['Connect', 'Speak'])) throw new Error('معنديش صلاحية دخول أو تكلّم في الروم ده');
     const mc = await cfg.get(guild.id, 'music').catch(() => ({}));
-    const res = await useMainPlayer().play(vc, query, {
+    const res = await guardSvc.playFiltered({
+      player: useMainPlayer(), vc, query, requestedBy: { id: cmd.created_by }, mc,
+      queue: useQueue(guild.id),
       nodeOptions: {
         metadata: { channel: null },
         volume: Number(mc.default_volume) || 50,
@@ -103,8 +112,8 @@ function init(client, register) {
     });
     if (res.queue) { session.ensureOwner(res.queue, cmd.created_by); session.scheduleSave(guild.id); }
     await publish(c, guild).catch(() => {});
-    const pl = res.searchResult?.playlist;
-    return pl ? `أُضيفت قائمة ${pl.title}` : `أُضيف: ${res.track.title}`;
+    const note = res.lim.droppedBlocked ? ` (اتشال ${res.lim.droppedBlocked} محظور)` : '';
+    return res.playlist ? `أُضيفت قائمة ${res.playlist.title}${note}` : `أُضيف: ${res.track.title}`;
   });
 }
 

@@ -3,6 +3,7 @@ const { useMainPlayer, useQueue } = require('discord-player');
 const cfg = require('../config');
 const session = require('../musicSession');
 const panel = require('../musicPanel');
+const guardSvc = require('../musicGuard');
 const { embed, err } = require('../utils');
 
 // وضع روم الطلبات: أي رسالة في الروم المُعدّ (music.request_channel_id) بتتفسّر
@@ -39,8 +40,9 @@ module.exports = {
     if (!perms?.has(['Connect', 'Speak'])) return;
 
     try {
-      const res = await useMainPlayer().play(vc, msg.content.trim().slice(0, 300), {
-        requestedBy: msg.author,
+      const res = await guardSvc.playFiltered({
+        player: useMainPlayer(), vc, query: msg.content.trim().slice(0, 300), requestedBy: msg.author, mc,
+        queue: useQueue(msg.guild.id),
         nodeOptions: {
           metadata: { channel: msg.channel },
           volume: Number(mc.default_volume) || 50,
@@ -49,14 +51,16 @@ module.exports = {
           leaveOnEnd: !mc.stay247, leaveOnEndCooldown: 60000,
         },
       });
-      const q = useQueue(msg.guild.id);
+      const q = res.queue || useQueue(msg.guild.id);
       if (q) { session.ensureOwner(q, msg.author.id); session.scheduleSave(msg.guild.id); }
-      const pl = res.searchResult?.playlist;
-      await msg.react(pl ? '📃' : '🎶').catch(() => {});
+      await msg.react(res.playlist ? '📃' : '🎶').catch(() => {});
+      if (res.lim.droppedBlocked) await msg.reply({ embeds: [err(`🚫 ${res.lim.droppedBlocked} مقطع اتشال من الطلب لأنه في قائمة الحظر.`)], allowedMentions: { parse: [] } }).catch(() => {});
       if (mc.request_delete !== false) await msg.delete().catch(() => {});
     } catch (e) {
       console.error('[music-request]', e.message);
       await msg.react('❌').catch(() => {});
+      const r = await msg.reply({ embeds: [err(e.message || 'معرفتش أشغّل الطلب ده.')], allowedMentions: { parse: [] } }).catch(() => null);
+      if (r) setTimeout(() => r.delete().catch(() => {}), 8000).unref?.();
     }
   },
 };
