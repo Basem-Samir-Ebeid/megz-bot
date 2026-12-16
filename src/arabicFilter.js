@@ -69,6 +69,18 @@ function findBanned(text, bannedList) {
       }
       if (hit) return banned;
     }
+    // تقسيم/دمج النسخ الصوتي: «كس أمك» قصاد «كسمك» و«يابنالمتناكه» قصاد عبارة —
+    // هيكل كلمات متتالية مجمّع = هيكل المحظورة مجمّع (مطابقة تامة، مش substring).
+    const bConcat = bSkel.join('');
+    if (bConcat.length >= 3) {
+      for (let i = 0; i < skels.length; i++) {
+        let acc = '';
+        for (let j = i; j < skels.length && j < i + 4 && acc.length < bConcat.length; j++) {
+          acc += bare[j] || skels[j];
+          if (acc === bConcat && j - i + 1 !== bSkel.length) return banned;
+        }
+      }
+    }
     // فصل الحروف: ك ل ب / k.l.b — tokens قصيرة متتالية هيكلها مجمّع = المحظورة
     if (bSkel.length === 1 && bSkel[0].length >= 3) {
       for (let i = 0; i < skels.length; i++) {

@@ -68,7 +68,7 @@ async function transcribe(wav) {
   const chain = [...new Set([workingModel, envModel, ...MODEL_CHAIN].filter(Boolean))];
   const payload = JSON.stringify({
     contents: [{ parts: [
-      { text: 'انسخ الكلام في المقطع الصوتي حرفيًا كما قيل (عربي أو إنجليزي). لو مفيش كلام واضح ارجع بسطر فاضي. النص فقط بلا شرح.' },
+      { text: 'انسخ الكلام في المقطع الصوتي حرفيًا كما قيل (عربي أو إنجليزي)، بما فيه الشتائم والألفاظ البذيئة كما هي تمامًا: لا تحذفها ولا تلطّفها ولا تستبدلها بنجوم أو كلمات أخف، لأن النسخ لمراقبة الإهانات. لو مفيش كلام واضح ارجع بسطر فاضي. النص فقط بلا شرح.' },
       { inlineData: { mimeType: 'audio/wav', data: wav.toString('base64') } },
     ] }],
     // بلا temperature: الموديلات الجديدة ألغت معاملات العيّنة.
@@ -301,7 +301,7 @@ function listen(guild, conn, cfg) {
           if (!text) { diag(guild, cfg, 'transcribe', `سمعت <@${userId}> بس النسخ فشل: ${error || 'سبب غير معروف'}`); return; }
           const detection = core.detect(text, cfg);
           if (!detection) {
-            if (process.env.VOICE_GUARD_DEBUG === '1') diag(guild, cfg, `nodetect:${userId}`, `اتنسخ من <@${userId}>: «${String(text).slice(0, 150)}» — مفيش لفظ ممنوع`);
+            if (process.env.VOICE_GUARD_DEBUG === '1') diag(guild, cfg, `nodetect:${userId}`, `اتنسخ من <@${userId}>: «${String(text).slice(0, 150)}» — مفيش لفظ ممنوع (ألفاظ إضافية محمّلة: ${String(cfg.extra_words || 'لا شيء').slice(0, 200)})`);
             return;
           }
           await act(guild, member, cfg, detection, text, conn.joinConfig.channelId);
@@ -351,7 +351,7 @@ function syncGuild(client, guild) {
 }
 
 async function syncGuildInner(client, guild) {
-  const cfg = { ...core.DEFAULTS, ...(await config.get(guild.id, 'voiceguard').catch(() => ({}))) };
+  const cfg = { ...core.DEFAULTS, ...(await config.get(guild.id, 'voiceguard', 60000).catch(() => ({}))) };
   const cur = sessions.get(guild.id);
   const allMode = cfg.mode === 'all';
   if (!cfg.enabled || (!allMode && !cfg.channel)) {

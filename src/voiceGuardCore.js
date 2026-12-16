@@ -6,11 +6,13 @@ const { findBanned } = require('./arabicFilter');
 const DEFAULT_WORDS = [
   'كلب', 'حمار', 'غبي', 'وسخ', 'قذر', 'حقير', 'خنزير', 'ابن الكلب', 'ابن وسخه',
   'يلعن', 'لعنك', 'تفو عليك', 'اخرس', 'اسكت يا', 'يا حيوان', 'يا بهيمه',
+  // شتائم مصرية صريحة كلمات مفردة (كانت بتتفوت لو اتقالت لوحدها بره عبارة إضافية)
+  'كسمك', 'متناك', 'شرموط', 'خول', 'ابن المتناكه', 'كس امك',
   'fuck you', 'fuck off', 'bitch', 'asshole', 'bastard', 'idiot', 'stupid',
   'shut up', 'son of a bitch', 'motherfucker', 'dickhead',
 ];
 // إهانات شديدة: عقوبة فورية لو الأدمن مفعّل severe_kick.
-const SEVERE_WORDS = ['ابن الكلب', 'ابن وسخه', 'يلعن ابوك', 'يلعن امك', 'motherfucker', 'son of a bitch', 'fuck you'];
+const SEVERE_WORDS = ['ابن الكلب', 'ابن وسخه', 'يلعن ابوك', 'يلعن امك', 'كسمك', 'كس امك', 'ابن المتناكه', 'متناك', 'شرموط', 'motherfucker', 'son of a bitch', 'fuck you'];
 
 const DEFAULTS = {
   enabled: false, channel: null, log_channel: null,
