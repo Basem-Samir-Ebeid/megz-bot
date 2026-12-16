@@ -36,11 +36,15 @@ async function ensureTable() {
   await db.q(`CREATE TABLE IF NOT EXISTS voice_guard_mutes (
     guild_id TEXT, user_id TEXT, unmute_at TIMESTAMPTZ,
     PRIMARY KEY (guild_id, user_id))`);
+  // كولداون تنبيه «الروم مراقب» محفوظ في DB عشان الريستارت ما يصفّروش ويكرر التنبيه.
+  await db.q(`CREATE TABLE IF NOT EXISTS voice_guard_notices (
+    guild_id TEXT, channel_id TEXT, last_at TIMESTAMPTZ,
+    PRIMARY KEY (guild_id, channel_id))`);
 }
 
 async function transcribe(wav) {
   const key = process.env.AI_API_KEY;
-  if (!key) return null;
+  if (!key) return { text: null, error: 'AI_API_KEY غير مضبوط في .env بتاع البوت' };
   const model = process.env.VOICE_GUARD_MODEL || 'gemini-2.5-flash-lite';
   const res = await fetch(`https://generativelanguage.googleapis.com/v1beta/models/${model}:generateContent?key=${key}`, {
     method: 'POST', headers: { 'Content-Type': 'application/json' },
@@ -52,9 +56,14 @@ async function transcribe(wav) {
       generationConfig: { temperature: 0 },
     }),
   });
-  if (!res.ok) { console.error('[voiceguard] Gemini', res.status); return null; }
+  if (!res.ok) {
+    const body = await res.text().catch(() => '');
+    console.error('[voiceguard] Gemini', res.status, body.slice(0, 200));
+    return { text: null, error: `Gemini رد ${res.status} (الموديل ${model})` };
+  }
   const j = await res.json().catch(() => null);
-  return j?.candidates?.[0]?.content?.parts?.map((p) => p.text || '').join(' ').trim() || null;
+  const text = j?.candidates?.[0]?.content?.parts?.map((p) => p.text || '').join(' ').trim() || null;
+  return { text, error: text ? null : 'النسخ رجع فاضي (مفيش كلام واضح أو الموديل ما سمعش)' };
 }
 
 const ACTION_LABEL = { warn: 'تحذير', kick: 'طرد', timeout: 'كتم مؤقت', voice_mute: 'كتم صوتي في الروم' };
@@ -149,32 +158,68 @@ async function sweepMutes(client) {
   }
 }
 
+const diagAt = new Map(); // guildId:kind -> ms (ضد إغراق روم اللوج بنفس التشخيص)
+function diag(guild, cfg, kind, msg) {
+  console.error(`[voiceguard] ${guild.name}: ${msg}`);
+  const k = `${guild.id}:${kind}`;
+  if (Date.now() - (diagAt.get(k) || 0) < 5 * 60 * 1000) return;
+  diagAt.set(k, Date.now());
+  const logCh = cfg?.log_channel ? guild.channels.cache.get(cfg.log_channel) : null;
+  if (logCh?.isTextBased?.()) logCh.send(`⚠️ حارس الصوت (تشخيص): ${msg}`).catch(() => {});
+}
+
 function listen(guild, conn, cfg) {
   const receiver = conn.receiver;
-  receiver.speaking.on('start', (userId) => {
-    cfg = sessions.get(guild.id)?.cfg || cfg; // أحدث إعدادات من آخر مزامنة
-    const member = guild.members.cache.get(userId);
-    if (!member || core.isExempt({
-      bot: member.user.bot, isOwner: guild.ownerId === userId,
-      isAdmin: member.permissions.has(PermissionFlagsBits.Administrator),
-      roleIds: [...member.roles.cache.keys()],
-    }, cfg)) return;
-    if (!prism?.opus?.Decoder) return;
-    const opus = receiver.subscribe(userId, { end: { behavior: voiceLib.EndBehaviorType.AfterSilence, duration: 800 } });
-    const decoder = new prism.opus.Decoder({ rate: 48000, channels: 2, frameSize: 960 });
-    const chunks = []; let bytes = 0;
-    const cap = 48000 * 2 * 2 * (MAX_SEGMENT_MS / 1000);
-    opus.pipe(decoder);
-    decoder.on('data', (d) => { if (bytes < cap) { chunks.push(d); bytes += d.length; } });
-    decoder.on('end', async () => {
-      if (bytes < 48000 * 2 * 2 * 0.7) return; // أقصر من 0.7 ثانية: ضوضاء
-      const wav = core.pcmToWav(Buffer.concat(chunks));
-      const text = await transcribe(wav).catch(() => null);
-      if (!text) return;
-      const detection = core.detect(text, cfg);
-      if (detection) await act(guild, member, cfg, detection, text, conn.joinConfig.channelId).catch(() => {});
-    });
-    decoder.on('error', () => {});
+  receiver.speaking.on('start', async (userId) => {
+    try {
+      cfg = sessions.get(guild.id)?.cfg || cfg; // أحدث إعدادات من آخر مزامنة
+      let member = guild.members.cache.get(userId);
+      if (!member) member = await guild.members.fetch(userId).catch(() => null);
+      if (!member) { diag(guild, cfg, 'member', `مش قادر أجيب بيانات العضو ${userId} من ديسكورد`); return; }
+      const exempt = core.isExempt({
+        bot: member.user.bot, isOwner: guild.ownerId === userId,
+        isAdmin: member.permissions.has(PermissionFlagsBits.Administrator),
+        roleIds: [...member.roles.cache.keys()],
+      }, cfg);
+      if (exempt) {
+        if (process.env.VOICE_GUARD_DEBUG === '1') diag(guild, cfg, `exempt:${userId}`, `<@${userId}> اتكلم بس مستثنى (مالك/أدمن/رول مستثنى) — مفيش إجراء`);
+        return;
+      }
+      // prism-media محتاج مكتبة Opus فعلية (@discordjs/opus أو opusscript)؛
+      // من غيرها إنشاء الـDecoder بيرمي وبيوقع العملية كلها (ريستارت + تكرار تنبيه).
+      let decoder;
+      try {
+        decoder = new prism.opus.Decoder({ rate: 48000, channels: 2, frameSize: 960 });
+      } catch (e) {
+        diag(guild, cfg, 'opus', `مكتبة فك Opus ناقصة (${String(e?.message || e).slice(0, 120)}) — شغّل npm install في مجلد البوت وبعدين ريستارت`);
+        return;
+      }
+      const opus = receiver.subscribe(userId, { end: { behavior: voiceLib.EndBehaviorType.AfterSilence, duration: 800 } });
+      const chunks = []; let bytes = 0;
+      const cap = 48000 * 2 * 2 * (MAX_SEGMENT_MS / 1000);
+      opus.on('error', (e) => diag(guild, cfg, 'opus-stream', `خطأ في استقبال الصوت: ${String(e?.message || e).slice(0, 120)}`));
+      decoder.on('error', (e) => diag(guild, cfg, 'decoder', `خطأ في فك الصوت: ${String(e?.message || e).slice(0, 120)}`));
+      opus.pipe(decoder);
+      decoder.on('data', (d) => { if (bytes < cap) { chunks.push(d); bytes += d.length; } });
+      decoder.on('end', async () => {
+        try {
+          if (bytes < 48000 * 2 * 2 * 0.7) return; // أقصر من 0.7 ثانية: ضوضاء
+          const wav = core.pcmToWav(Buffer.concat(chunks));
+          const { text, error } = await transcribe(wav).catch((e) => ({ text: null, error: String(e?.message || e).slice(0, 150) }));
+          if (!text) { diag(guild, cfg, 'transcribe', `سمعت <@${userId}> بس النسخ فشل: ${error || 'سبب غير معروف'}`); return; }
+          const detection = core.detect(text, cfg);
+          if (!detection) {
+            if (process.env.VOICE_GUARD_DEBUG === '1') diag(guild, cfg, `nodetect:${userId}`, `اتنسخ من <@${userId}>: «${String(text).slice(0, 150)}» — مفيش لفظ ممنوع`);
+            return;
+          }
+          await act(guild, member, cfg, detection, text, conn.joinConfig.channelId);
+        } catch (e) {
+          diag(guild, cfg, 'segment', `خطأ أثناء معالجة مقطع صوتي: ${String(e?.message || e).slice(0, 150)}`);
+        }
+      });
+    } catch (e) {
+      diag(guild, cfg, 'speaking', `خطأ في معالج الكلام: ${String(e?.message || e).slice(0, 150)}`);
+    }
   });
 }
 
@@ -194,7 +239,15 @@ function roomsOf(guild) {
   return rooms;
 }
 
-async function syncGuild(client, guild) {
+const syncLocks = new Map(); // guildId -> Promise (منع syncs متزامنة تتسابق على الاتصال/التنبيه)
+function syncGuild(client, guild) {
+  const prev = syncLocks.get(guild.id) || Promise.resolve();
+  const run = prev.then(() => syncGuildInner(client, guild)).catch(() => {});
+  syncLocks.set(guild.id, run);
+  return run;
+}
+
+async function syncGuildInner(client, guild) {
   const cfg = { ...core.DEFAULTS, ...(await config.get(guild.id, 'voiceguard').catch(() => ({}))) };
   const cur = sessions.get(guild.id);
   const allMode = cfg.mode === 'all';
@@ -250,8 +303,15 @@ async function syncGuild(client, guild) {
   const noticeKey = `${guild.id}:${targetId}`;
   if (cfg.notice && cfg.log_channel && Date.now() - (lastNotice.get(noticeKey) || 0) > NOTICE_COOLDOWN_MS) {
     lastNotice.set(noticeKey, Date.now());
-    const logCh = guild.channels.cache.get(cfg.log_channel);
-    if (logCh?.isTextBased?.()) logCh.send(`🎙️ حارس الصوت شغال في <#${targetId}>${allMode ? ' (وضع كل الرومات: بيتنقل للروم الأكثر نشاطًا)' : ''}: الروم مراقب لحظيًا ضد الشتائم (بلا تسجيل دائم).`).catch(() => {});
+    // تأكيد الكولداون من DB (بيعدي الريستارت): لو آخر تنبيه من أقل من الكولداون، ما نكررش.
+    const recent = await db.q(`SELECT 1 FROM voice_guard_notices WHERE guild_id=$1 AND channel_id=$2 AND last_at > now() - ($3 || ' milliseconds')::interval`,
+      [guild.id, targetId, String(NOTICE_COOLDOWN_MS)]).then((r) => (r?.rows || []).length > 0).catch(() => false);
+    if (!recent) {
+      await db.q(`INSERT INTO voice_guard_notices(guild_id,channel_id,last_at) VALUES($1,$2,now())
+        ON CONFLICT (guild_id,channel_id) DO UPDATE SET last_at=now()`, [guild.id, targetId]).catch(() => {});
+      const logCh = guild.channels.cache.get(cfg.log_channel);
+      if (logCh?.isTextBased?.()) logCh.send(`🎙️ حارس الصوت شغال في <#${targetId}>${allMode ? ' (وضع كل الرومات: بيتنقل للروم الأكثر نشاطًا)' : ''}: الروم مراقب لحظيًا ضد الشتائم (بلا تسجيل دائم).`).catch(() => {});
+    }
   }
   if (!process.env.AI_API_KEY) console.error('[voiceguard] AI_API_KEY غير مضبوط — المراقبة بلا نسخ/إجراءات');
   if (!prism?.opus?.Decoder) console.error('[voiceguard] prism-media غير متاح — فك الصوت مش شغال');
