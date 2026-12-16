@@ -42,28 +42,44 @@ async function ensureTable() {
     PRIMARY KEY (guild_id, channel_id))`);
 }
 
+// سلسلة موديلات النسخ: gemini-2.5-flash-lite لم يعد متاحًا لمشاريع جديدة (404)،
+// فعند 404 فقط نجرب البديل التالي ونتذكر الموديل الناجح حتى لا يتكرر 404 كل مقطع.
+const MODEL_CHAIN = ['gemini-3.5-flash-lite', 'gemini-3.8-flash', 'gemini-2.5-flash'];
+let workingModel = null;
+
 async function transcribe(wav) {
   const key = process.env.AI_API_KEY;
   if (!key) return { text: null, error: 'AI_API_KEY غير مضبوط في .env بتاع البوت' };
-  const model = process.env.VOICE_GUARD_MODEL || 'gemini-2.5-flash-lite';
-  const res = await fetch(`https://generativelanguage.googleapis.com/v1beta/models/${model}:generateContent?key=${key}`, {
-    method: 'POST', headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify({
-      contents: [{ parts: [
-        { text: 'انسخ الكلام في المقطع الصوتي حرفيًا كما قيل (عربي أو إنجليزي). لو مفيش كلام واضح ارجع بسطر فاضي. النص فقط بلا شرح.' },
-        { inlineData: { mimeType: 'audio/wav', data: wav.toString('base64') } },
-      ] }],
-      generationConfig: { temperature: 0 },
-    }),
-  });
-  if (!res.ok) {
-    const body = await res.text().catch(() => '');
-    console.error('[voiceguard] Gemini', res.status, body.slice(0, 200));
-    return { text: null, error: `Gemini رد ${res.status} (الموديل ${model})` };
+  const envModel = process.env.VOICE_GUARD_MODEL || null;
+  const chain = [...new Set([workingModel, envModel, ...MODEL_CHAIN].filter(Boolean))];
+  let lastError = null;
+  for (const model of chain) {
+    const res = await fetch(`https://generativelanguage.googleapis.com/v1beta/models/${model}:generateContent?key=${key}`, {
+      method: 'POST', headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        contents: [{ parts: [
+          { text: 'انسخ الكلام في المقطع الصوتي حرفيًا كما قيل (عربي أو إنجليزي). لو مفيش كلام واضح ارجع بسطر فاضي. النص فقط بلا شرح.' },
+          { inlineData: { mimeType: 'audio/wav', data: wav.toString('base64') } },
+        ] }],
+        // بلا temperature: الموديلات الجديدة ألغت معاملات العيّنة.
+      }),
+    });
+    if (!res.ok) {
+      const body = await res.text().catch(() => '');
+      console.error('[voiceguard] Gemini', res.status, model, body.slice(0, 200));
+      lastError = `Gemini رد ${res.status} (الموديل ${model})`;
+      if (res.status === 404) { if (workingModel === model) workingModel = null; continue; }
+      return { text: null, error: lastError };
+    }
+    if (workingModel !== model) {
+      workingModel = model;
+      console.log(`[voiceguard] موديل النسخ الناجح: ${model}`);
+    }
+    const j = await res.json().catch(() => null);
+    const text = j?.candidates?.[0]?.content?.parts?.map((p) => p.text || '').join(' ').trim() || null;
+    return { text, model, error: text ? null : 'النسخ رجع فاضي (مفيش كلام واضح أو الموديل ما سمعش)' };
   }
-  const j = await res.json().catch(() => null);
-  const text = j?.candidates?.[0]?.content?.parts?.map((p) => p.text || '').join(' ').trim() || null;
-  return { text, error: text ? null : 'النسخ رجع فاضي (مفيش كلام واضح أو الموديل ما سمعش)' };
+  return { text: null, error: lastError || 'كل موديلات النسخ ردت 404' };
 }
 
 const ACTION_LABEL = { warn: 'تحذير', kick: 'طرد', timeout: 'كتم مؤقت', voice_mute: 'كتم صوتي في الروم' };
@@ -168,6 +184,31 @@ function diag(guild, cfg, kind, msg) {
   if (logCh?.isTextBased?.()) logCh.send(`⚠️ حارس الصوت (تشخيص): ${msg}`).catch(() => {});
 }
 
+// عدّ أخطاء فك تشفير DAVE: إطارات صمت/انتقال مفاتيح بتوصل غير مشفرة أحيانًا
+// (DecryptionFailed/UnencryptedWhenPassthroughDisabled) وهي جزئية وانتقالية،
+// فما نعلنهاش من أول مرة — بس لو اتكررت بلا صوت ناجح نلوّج ونسترد بإعادة دخول.
+const decryptStats = new Map(); // guildId -> { errors, lastSuccessAt, lastRecoveryAt }
+const DECRYPT_ERROR_THRESHOLD = 15;
+const DECRYPT_RECOVERY_COOLDOWN_MS = 10 * 60 * 1000;
+function decryptStat(guildId) {
+  let st = decryptStats.get(guildId);
+  if (!st) { st = { errors: 0, lastSuccessAt: 0, lastRecoveryAt: 0 }; decryptStats.set(guildId, st); }
+  return st;
+}
+function noteDecryptError(guild, cfg, err) {
+  const st = decryptStat(guild.id);
+  st.errors += 1;
+  const noSuccess = Date.now() - st.lastSuccessAt > 60 * 1000;
+  if (st.errors < DECRYPT_ERROR_THRESHOLD || !noSuccess) return;
+  diag(guild, cfg, 'decrypt', `أخطاء فك تشفير DAVE اتكررت ${st.errors} مرة بلا صوت ناجح (${String(err?.message || err).slice(0, 120)}) — بنعيد دخول الروم للاسترداد`);
+  st.errors = 0;
+  if (Date.now() - st.lastRecoveryAt < DECRYPT_RECOVERY_COOLDOWN_MS) return;
+  st.lastRecoveryAt = Date.now();
+  const cur = sessions.get(guild.id);
+  if (cur) { try { cur.conn.destroy(); } catch { /* ignore */ } sessions.delete(guild.id); }
+  setTimeout(() => { if (clientRef) syncGuild(clientRef, guild).catch(() => {}); }, 5000).unref?.();
+}
+
 function listen(guild, conn, cfg) {
   const receiver = conn.receiver;
   receiver.speaking.on('start', async (userId) => {
@@ -195,15 +236,14 @@ function listen(guild, conn, cfg) {
         return;
       }
       const opus = receiver.subscribe(userId, { end: { behavior: voiceLib.EndBehaviorType.AfterSilence, duration: 800 } });
-      const chunks = []; let bytes = 0;
+      const chunks = []; let bytes = 0; let finished = false;
       const cap = 48000 * 2 * 2 * (MAX_SEGMENT_MS / 1000);
-      opus.on('error', (e) => diag(guild, cfg, 'opus-stream', `خطأ في استقبال الصوت: ${String(e?.message || e).slice(0, 120)}`));
-      decoder.on('error', (e) => diag(guild, cfg, 'decoder', `خطأ في فك الصوت: ${String(e?.message || e).slice(0, 120)}`));
-      opus.pipe(decoder);
-      decoder.on('data', (d) => { if (bytes < cap) { chunks.push(d); bytes += d.length; } });
-      decoder.on('end', async () => {
+      const finish = async () => {
+        if (finished) return; finished = true;
         try {
           if (bytes < 48000 * 2 * 2 * 0.7) return; // أقصر من 0.7 ثانية: ضوضاء
+          const st = decryptStat(guild.id);
+          st.errors = 0; st.lastSuccessAt = Date.now(); // صوت ناجح: صفّر عدّاد أخطاء التشفير
           const wav = core.pcmToWav(Buffer.concat(chunks));
           const { text, error } = await transcribe(wav).catch((e) => ({ text: null, error: String(e?.message || e).slice(0, 150) }));
           if (!text) { diag(guild, cfg, 'transcribe', `سمعت <@${userId}> بس النسخ فشل: ${error || 'سبب غير معروف'}`); return; }
@@ -216,7 +256,18 @@ function listen(guild, conn, cfg) {
         } catch (e) {
           diag(guild, cfg, 'segment', `خطأ أثناء معالجة مقطع صوتي: ${String(e?.message || e).slice(0, 150)}`);
         }
+      };
+      opus.on('error', (e) => {
+        // خطأ فك تشفير DAVE: عدّه وتخطَّ الإطار بدل إعلان مخيف أو موت المجرى.
+        if (/decrypt/i.test(String(e?.message || e))) { noteDecryptError(guild, cfg, e); return; }
+        diag(guild, cfg, 'opus-stream', `خطأ في استقبال الصوت: ${String(e?.message || e).slice(0, 120)}`);
       });
+      decoder.on('error', (e) => diag(guild, cfg, 'decoder', `خطأ في فك الصوت: ${String(e?.message || e).slice(0, 120)}`));
+      // كتابة يدوية بدل pipe: إطار غير قابل للفك يتخطى بدل ما يموت مجرى Opus كله.
+      opus.on('data', (chunk) => { try { decoder.write(chunk); } catch { /* إطار تالف: تخطي */ } });
+      opus.on('end', () => { try { decoder.end(); } catch { finish(); } });
+      decoder.on('data', (d) => { if (bytes < cap) { chunks.push(d); bytes += d.length; } });
+      decoder.on('end', finish);
     } catch (e) {
       diag(guild, cfg, 'speaking', `خطأ في معالج الكلام: ${String(e?.message || e).slice(0, 150)}`);
     }
@@ -297,6 +348,10 @@ async function syncGuildInner(client, guild) {
   const conn = voiceLib.joinVoiceChannel({
     channelId: targetId, guildId: guild.id,
     adapterCreator: guild.voiceAdapterCreator, selfDeaf: false, selfMute: true,
+    // DAVE E2EE إلزامي (إطفاؤه = رفض اتصال 4017) — صراحةً true، وسماحية أعلى
+    // لأخطاء فك التشفير الانتقالية عند دخول/خروج الأعضاء بدل قطع الاستقبال.
+    daveEncryption: true,
+    decryptionFailureTolerance: 100,
   });
   sessions.set(guild.id, { conn, channelId: targetId, joinedAt: Date.now(), cfg });
   listen(guild, conn, cfg);
