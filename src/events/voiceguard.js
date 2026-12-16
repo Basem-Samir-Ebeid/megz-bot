@@ -43,9 +43,14 @@ async function ensureTable() {
 }
 
 // سلسلة موديلات النسخ: gemini-2.5-flash-lite لم يعد متاحًا لمشاريع جديدة (404)،
-// فعند 404 فقط نجرب البديل التالي ونتذكر الموديل الناجح حتى لا يتكرر 404 كل مقطع.
+// فعند 404 نجرب البديل التالي ونتذكر الموديل الناجح حتى لا يتكرر 404 كل مقطع.
+// أخطاء البوابة المؤقتة 502/503/504 (503 = الموديل مشغول/غير متاح مؤقتًا) تُعاد
+// مرة واحدة على نفس الموديل بعد وقفة قصيرة، ثم ننتقل للموديل التالي بدل رمي المقطع.
 const MODEL_CHAIN = ['gemini-3.5-flash-lite', 'gemini-3.8-flash', 'gemini-2.5-flash'];
+const TRANSIENT_STATUSES = new Set([502, 503, 504]);
+const RETRY_DELAY_MS = 1500;
 let workingModel = null;
+const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 
 // سبب فشل fetch الحقيقي: «fetch failed» وحدها لا تقول شيئًا؛ السبب في e.cause
 // (ENOTFOUND = DNS/حظر، ECONNRESET = قطع اتصال، UND_ERR_CONNECT_TIMEOUT = مهلة اتصال...).
@@ -69,8 +74,13 @@ async function transcribe(wav) {
     // بلا temperature: الموديلات الجديدة ألغت معاملات العيّنة.
   });
   let lastError = null;
-  for (const model of chain) {
-    // محاولتان لكل موديل: فشل شبكي مؤقت (قطع/مهلة) يُعاد مرة، و404 ينتقل للبديل.
+  const trail = []; // إعادة محاولة/تبديل موديل: يظهر في اللوج، وفي رسالة الفشل النهائية
+  const note = (msg) => { trail.push(msg); console.log(`[voiceguard] ${msg}`); };
+  for (let mi = 0; mi < chain.length; mi++) {
+    const model = chain[mi];
+    const nextModel = chain[mi + 1] || null;
+    // محاولتان لكل موديل: فشل شبكي أو 502/503/504 يُعاد مرة بعد وقفة قصيرة،
+    // ولو فشلت المحاولة الثانية ننتقل للموديل التالي؛ 404 ينتقل للبديل فورًا.
     for (let attempt = 0; attempt < 2; attempt++) {
       let res;
       try {
@@ -84,14 +94,30 @@ async function transcribe(wav) {
       } catch (e) {
         lastError = `فشل شبكي في طلب Gemini (${fetchCause(e)})`;
         console.error('[voiceguard] Gemini fetch', model, lastError);
-        if (attempt === 0) { await new Promise((r) => setTimeout(r, 1500)); continue; }
+        if (attempt === 0) {
+          note(`إعادة محاولة النسخ على ${model} بعد فشل شبكي`);
+          await sleep(RETRY_DELAY_MS); continue;
+        }
+        if (nextModel) note(`تبديل موديل النسخ: ${model} ← ${nextModel} بعد فشل شبكي متكرر`);
         break; // جرّب الموديل التالي في السلسلة
       }
       if (!res.ok) {
         const body = await res.text().catch(() => '');
         console.error('[voiceguard] Gemini', res.status, model, body.slice(0, 200));
         lastError = `Gemini رد ${res.status} (الموديل ${model})`;
-        if (res.status === 404) { if (workingModel === model) workingModel = null; break; }
+        if (res.status === 404) {
+          if (workingModel === model) workingModel = null;
+          if (nextModel) note(`تبديل موديل النسخ: ${model} ← ${nextModel} بعد 404`);
+          break;
+        }
+        if (TRANSIENT_STATUSES.has(res.status)) {
+          if (attempt === 0) {
+            note(`إعادة محاولة النسخ على ${model} بعد ${res.status}`);
+            await sleep(RETRY_DELAY_MS); continue;
+          }
+          if (nextModel) note(`تبديل موديل النسخ: ${model} ← ${nextModel} بعد ${res.status} متكرر`);
+          break; // جرّب الموديل التالي بدل رمي المقطع
+        }
         return { text: null, error: lastError };
       }
       if (workingModel !== model) {
@@ -103,7 +129,8 @@ async function transcribe(wav) {
       return { text, model, error: text ? null : 'النسخ رجع فاضي (مفيش كلام واضح أو الموديل ما سمعش)' };
     }
   }
-  return { text: null, error: lastError || 'كل موديلات النسخ ردت 404' };
+  const suffix = trail.length ? ` — المحاولات: ${trail.join('؛ ')}` : '';
+  return { text: null, error: (lastError || 'كل موديلات النسخ فشلت') + suffix };
 }
 
 const ACTION_LABEL = { warn: 'تحذير', kick: 'طرد', timeout: 'كتم مؤقت', voice_mute: 'كتم صوتي في الروم' };
