@@ -9,7 +9,7 @@ const DEFAULT_WORDS = [
   'fuck you', 'fuck off', 'bitch', 'asshole', 'bastard', 'idiot', 'stupid',
   'shut up', 'son of a bitch', 'motherfucker', 'dickhead',
 ];
-// إهانات شديدة: طرد فوري لو الأدمن مفعّل severe_kick.
+// إهانات شديدة: عقوبة فورية لو الأدمن مفعّل severe_kick.
 const SEVERE_WORDS = ['ابن الكلب', 'ابن وسخه', 'يلعن ابوك', 'يلعن امك', 'motherfucker', 'son of a bitch', 'fuck you'];
 
 const DEFAULTS = {
@@ -17,9 +17,12 @@ const DEFAULTS = {
   mode: 'single',            // single = روم واحدة محددة | all = كل الرومات (تنقّل للأكثر نشاطًا)
   exempt_channels: [],       // رومات صوتية مستثناة من وضع «كل الرومات»
   min_dwell_seconds: 120,    // مهلة بقاء دنيا في الروم قبل التنقل (ضد التنقل العصبي)
-  warn_first: true,          // تحذير قبل الطرد (افتراضي آمن ضد خطأ النسخ)
-  strikes_to_kick: 2,        // عدد المخالفات قبل الطرد
-  severe_kick: false,        // طرد فوري للإهانة الشديدة
+  warn_first: true,          // تحذير قبل العقوبة (افتراضي آمن ضد خطأ النسخ)
+  strikes_to_kick: 2,        // عدد المخالفات قبل العقوبة
+  severe_kick: false,        // عقوبة فورية للإهانة الشديدة (نفس نوع العقوبة المختار)
+  punishment: 'kick',        // kick = طرد (الافتراضي كما كان) | timeout = كتم مؤقت | voice_mute = كتم صوتي في الروم
+  timeout_minutes: 60,       // مدة الكتم بالدقائق (timeout وكتم صوتي) — حد ديسكورد للـtimeout: 28 يومًا
+  fallback_to_kick: false,   // لو العقوبة المختارة تعذرت (صلاحيات/رولات): اطرد بدلها — اختيار صريح فقط
   exempt_roles: [], exempt_admins: true,
   extra_words: '',           // ألفاظ إضافية مفصولة بفواصل/أسطر
   notice: true,              // تنبيه الأعضاء أن الروم مراقب
@@ -48,13 +51,38 @@ function isExempt(member, cfg) {
   return (member.roleIds || []).some((r) => exempt.has(String(r)));
 }
 
-// قرار الإجراء: strikes = مخالفات سابقة للعضو (في النافذة). يرجع 'warn'|'kick'|'none'.
+// نوع العقوبة المختار — أي قيمة غير معروفة ترجع للطرد (السلوك القديم).
+const PUNISHMENTS = ['kick', 'timeout', 'voice_mute'];
+function punishmentAction(cfg) {
+  const p = String(cfg?.punishment || 'kick');
+  return PUNISHMENTS.includes(p) ? p : 'kick';
+}
+
+// مدة الكتم بالدقائق محصورة في حدود ديسكورد: من دقيقة حتى 28 يومًا (40320 دقيقة).
+const MAX_TIMEOUT_MINUTES = 28 * 24 * 60;
+function clampTimeoutMinutes(cfg) {
+  const n = Math.round(Number(cfg?.timeout_minutes));
+  if (!Number.isFinite(n)) return DEFAULTS.timeout_minutes;
+  return Math.min(MAX_TIMEOUT_MINUTES, Math.max(1, n));
+}
+
+// وصف عربي للمدة: «60 دقيقة» / «ساعتين» / «3 أيام» بشكل تقريبي مقروء.
+function formatDuration(minutes) {
+  const m = clampTimeoutMinutes({ timeout_minutes: minutes });
+  if (m < 60) return `${m} دقيقة`;
+  if (m < 60 * 24) { const h = m / 60; return `${Number.isInteger(h) ? h : h.toFixed(1)} ساعة`; }
+  const d = m / (60 * 24); return `${Number.isInteger(d) ? d : d.toFixed(1)} يوم`;
+}
+
+// قرار الإجراء: strikes = مخالفات سابقة للعضو (في النافذة).
+// يرجع 'warn'|'kick'|'timeout'|'voice_mute'|'none'.
 function decide({ detection, strikes = 0, cfg }) {
   if (!detection) return 'none';
   const c = { ...DEFAULTS, ...(cfg || {}) };
-  if (detection.severe && c.severe_kick) return 'kick';
-  if (!c.warn_first) return 'kick';
-  return strikes + 1 >= Math.max(1, c.strikes_to_kick) ? 'kick' : 'warn';
+  const punish = punishmentAction(c);
+  if (detection.severe && c.severe_kick) return punish;
+  if (!c.warn_first) return punish;
+  return strikes + 1 >= Math.max(1, c.strikes_to_kick) ? punish : 'warn';
 }
 
 // WAV من PCM 16-bit (لإرسال المقطع لـ Gemini) — بلا تسجيل دائم، ذاكرة فقط.
@@ -96,4 +124,4 @@ function pickRoom(rooms, cfg, currentId, joinedAt, now) {
   return current.id;
 }
 
-module.exports = { DEFAULTS, DEFAULT_WORDS, SEVERE_WORDS, wordList, detect, isExempt, decide, pcmToWav, pickRoom };
+module.exports = { DEFAULTS, DEFAULT_WORDS, SEVERE_WORDS, PUNISHMENTS, MAX_TIMEOUT_MINUTES, wordList, detect, isExempt, decide, punishmentAction, clampTimeoutMinutes, formatDuration, pcmToWav, pickRoom };

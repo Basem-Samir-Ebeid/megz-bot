@@ -1,6 +1,7 @@
 // 🎙️ حارس الصوت: البوت يقعد في روم صوتية محددة أو يتنقل بين كل الرومات للأكثر نشاطًا
 // (وضع all)، يسمع لحظيًا (بلا تسجيل دائم)،
-// يحوّل الكلام لنص عبر Gemini، ولو فيه شتيمة/إهانة: تحذير ثم طرد حسب إعدادات الأدمن.
+// يحوّل الكلام لنص عبر Gemini، ولو فيه شتيمة/إهانة: تحذير ثم العقوبة المختارة
+// (طرد افتراضيًا، أو كتم مؤقت timeout بمدة، أو كتم صوتي في الروم بمدة).
 //
 // حدود صريحة:
 // - النسخ الصوتي تقريبي (لهجات/ضوضاء/كلام متداخل) — عشان كده الافتراضي تحذير أولًا.
@@ -27,6 +28,10 @@ async function ensureTable() {
   await db.q(`CREATE TABLE IF NOT EXISTS voice_guard_log (
     id BIGSERIAL PRIMARY KEY, guild_id TEXT, user_id TEXT, channel_id TEXT,
     word TEXT, transcript TEXT, action TEXT, created_at TIMESTAMPTZ DEFAULT now())`);
+  // كتم صوتي مؤقت: ميعاد فك الكتم محفوظ عشان يتنفذ حتى لو البوت عمل ريستارت.
+  await db.q(`CREATE TABLE IF NOT EXISTS voice_guard_mutes (
+    guild_id TEXT, user_id TEXT, unmute_at TIMESTAMPTZ,
+    PRIMARY KEY (guild_id, user_id))`);
 }
 
 async function transcribe(wav) {
@@ -48,6 +53,41 @@ async function transcribe(wav) {
   return j?.candidates?.[0]?.content?.parts?.map((p) => p.text || '').join(' ').trim() || null;
 }
 
+const ACTION_LABEL = { warn: 'تحذير', kick: 'طرد', timeout: 'كتم مؤقت', voice_mute: 'كتم صوتي في الروم' };
+
+// تنفيذ عقوبة واحدة: يرجع { ok, why } — بلا ادعاء نجاح لو الصلاحيات/الرولات مانعة.
+async function punish(guild, member, action, minutes, reason) {
+  try {
+    if (action === 'kick') {
+      if (!member.kickable) return { ok: false, why: 'رول العضو أعلى من رول البوت أو مفيش صلاحية طرد (Kick Members)' };
+      await member.kick(reason);
+      return { ok: true };
+    }
+    if (action === 'timeout') {
+      // timeout يحتاج Moderate Members وأعلى رول للبوت فوق العضو (member.moderatable).
+      if (!member.moderatable) return { ok: false, why: 'رول العضو أعلى من رول البوت أو مفيش صلاحية كتم مؤقت (Moderate Members)' };
+      await member.timeout(minutes * 60 * 1000, reason);
+      return { ok: true };
+    }
+    if (action === 'voice_mute') {
+      if (!member.voice?.channelId) return { ok: false, why: 'العضو مش في روم صوتية دلوقتي' };
+      const me = guild.members.me;
+      if (!me?.permissions?.has(PermissionFlagsBits.MuteMembers)) return { ok: false, why: 'مفيش صلاحية كتم صوتي (Mute Members) عند البوت' };
+      if (member.roles.highest.position >= me.roles.highest.position && guild.ownerId !== me.id) {
+        return { ok: false, why: 'رول العضو أعلى من أو يساوي رول البوت' };
+      }
+      await member.voice.setMute(true, reason);
+      await db.q(`INSERT INTO voice_guard_mutes(guild_id,user_id,unmute_at) VALUES($1,$2,now()+($3||' minutes')::interval)
+        ON CONFLICT (guild_id,user_id) DO UPDATE SET unmute_at=EXCLUDED.unmute_at`,
+        [guild.id, member.id, String(minutes)]).catch(() => {});
+      return { ok: true };
+    }
+    return { ok: false, why: 'إجراء غير معروف' };
+  } catch (e) {
+    return { ok: false, why: `خطأ من ديسكورد: ${String(e?.message || e).slice(0, 150)}` };
+  }
+}
+
 async function act(guild, member, cfg, detection, transcript, channelId) {
   const key = `${guild.id}:${member.id}`;
   const now = Date.now();
@@ -55,16 +95,53 @@ async function act(guild, member, cfg, detection, transcript, channelId) {
   const prev = s && now - s.t < STRIKE_WINDOW_MS ? s.n : 0;
   const action = core.decide({ detection, strikes: prev, cfg });
   strikes.set(key, { n: prev + 1, t: now });
-  await db.q('INSERT INTO voice_guard_log(guild_id,user_id,channel_id,word,transcript,action) VALUES($1,$2,$3,$4,$5,$6)',
-    [guild.id, member.id, channelId, detection.word, String(transcript).slice(0, 500), action]).catch(() => {});
+  const minutes = core.clampTimeoutMinutes(cfg);
+  const durTxt = action === 'timeout' || action === 'voice_mute' ? ` لمدة ${core.formatDuration(minutes)}` : '';
   const logCh = cfg.log_channel ? guild.channels.cache.get(cfg.log_channel) : null;
-  const line = `🎙️ حارس الصوت: <@${member.id}> قال «${String(transcript).slice(0, 200)}» (لفظ: ${detection.word}) — الإجراء: ${action === 'kick' ? 'طرد' : 'تحذير'}`;
-  if (logCh?.isTextBased?.()) logCh.send(line).catch(() => {});
-  if (action === 'kick') {
-    if (member.kickable) await member.kick(`حارس الصوت: إهانة صوتية (${detection.word})`).catch(() => {});
-    else if (logCh?.isTextBased?.()) logCh.send('⚠️ مقدرتش أطرد العضو (روله أعلى من رول البوت أو مفيش صلاحية طرد).').catch(() => {});
+  const sendLog = (t) => { if (logCh?.isTextBased?.()) logCh.send(t).catch(() => {}); };
+  let outcome = action; // اللي اتنفذ فعليًا (للوج في DB)
+  if (action === 'warn') {
+    const next = ACTION_LABEL[core.punishmentAction(cfg)];
+    member.send(`⚠️ تحذير من حارس الصوت في **${guild.name}**: اتسمعت إهانة («${detection.word}»). التكرار ممكن يؤدي لـ${next}.`).catch(() => {});
+    sendLog(`🎙️ حارس الصوت: <@${member.id}> قال «${String(transcript).slice(0, 200)}» (لفظ: ${detection.word}) — الإجراء: تحذير`);
   } else {
-    member.send(`⚠️ تحذير من حارس الصوت في **${guild.name}**: اتسمعت إهانة («${detection.word}»). التكرار ممكن يؤدي للطرد.`).catch(() => {});
+    // DM قبل التنفيذ (الطرد بيقطع إمكانية الإرسال بعده).
+    await member.send(`🎙️ حارس الصوت في **${guild.name}**: اتسمعت إهانة («${detection.word}») — العقوبة: ${ACTION_LABEL[action]}${durTxt}.`).catch(() => {});
+    const reason = `حارس الصوت: إهانة صوتية (${detection.word})`;
+    let res = await punish(guild, member, action, minutes, reason);
+    if (!res.ok && action !== 'kick' && cfg.fallback_to_kick === true) {
+      // احتياطي صريح اختاره الأدمن فقط — مش طرد بديل صامت.
+      const fb = await punish(guild, member, 'kick', minutes, reason);
+      if (fb.ok) {
+        outcome = 'kick_fallback';
+        sendLog(`🎙️ حارس الصوت: <@${member.id}> قال «${String(transcript).slice(0, 200)}» (لفظ: ${detection.word}) — تعذر ${ACTION_LABEL[action]}${durTxt} (${res.why})، واتنفذ الاحتياطي المختار: طرد`);
+      } else {
+        outcome = `${action}_failed`;
+        sendLog(`⚠️ حارس الصوت: تعذر ${ACTION_LABEL[action]}${durTxt} على <@${member.id}> (${res.why})، وتعذر الاحتياطي (طرد) كمان (${fb.why}).`);
+      }
+    } else if (res.ok) {
+      sendLog(`🎙️ حارس الصوت: <@${member.id}> قال «${String(transcript).slice(0, 200)}» (لفظ: ${detection.word}) — الإجراء: ${ACTION_LABEL[action]}${durTxt}`);
+    } else {
+      outcome = `${action}_failed`;
+      sendLog(`⚠️ حارس الصوت: تعذر ${ACTION_LABEL[action]}${durTxt} على <@${member.id}> — ${res.why}.`);
+    }
+  }
+  await db.q('INSERT INTO voice_guard_log(guild_id,user_id,channel_id,word,transcript,action) VALUES($1,$2,$3,$4,$5,$6)',
+    [guild.id, member.id, channelId, detection.word, String(transcript).slice(0, 500),
+      action === 'timeout' || action === 'voice_mute' ? `${outcome}:${minutes}m` : outcome]).catch(() => {});
+}
+
+// فك الكتم الصوتي المنتهي (بيشتغل دوريًا وبيغطي ما بعد الريستارت).
+async function sweepMutes(client) {
+  const rows = await db.q('SELECT guild_id,user_id FROM voice_guard_mutes WHERE unmute_at<=now() LIMIT 50')
+    .then((r) => r?.rows || []).catch(() => []);
+  for (const row of rows) {
+    const guild = client.guilds.cache.get(row.guild_id);
+    const member = guild?.members.cache.get(row.user_id);
+    if (member?.voice?.channelId && member.voice.serverMute) {
+      await member.voice.setMute(false, 'حارس الصوت: انتهت مدة الكتم الصوتي').catch(() => {});
+    }
+    await db.q('DELETE FROM voice_guard_mutes WHERE guild_id=$1 AND user_id=$2', [row.guild_id, row.user_id]).catch(() => {});
   }
 }
 
@@ -176,6 +253,8 @@ module.exports = [
       const tick = async () => { for (const g of client.guilds.cache.values()) await syncGuild(client, g).catch(() => {}); };
       await tick();
       setInterval(tick, 30000).unref?.();
+      await sweepMutes(client).catch(() => {});
+      setInterval(() => sweepMutes(client).catch(() => {}), 60000).unref?.();
     },
   },
   {

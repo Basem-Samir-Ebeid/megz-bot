@@ -14,7 +14,7 @@ const DEFAULTS = {
   adhkar: { channel: null, interval_minutes: 30, mention_role: null, color: '#17b7ad', webhook_name: '', webhook_avatar: '' },
   duas: { channel: null, interval_minutes: 30, mention_role: null, color: '#17b7ad', webhook_name: '', webhook_avatar: '' },
   quran: { channel: null, interval_minutes: 30, mention_role: null, color: '#17b7ad', webhook_name: '', webhook_avatar: '' },
-  voiceguard: { enabled: false, channel: null, log_channel: null, mode: 'single', exempt_channels: [], min_dwell_seconds: 120, warn_first: true, strikes_to_kick: 2, severe_kick: false, exempt_admins: true, exempt_roles: [], extra_words: '', notice: true },
+  voiceguard: { enabled: false, channel: null, log_channel: null, mode: 'single', exempt_channels: [], min_dwell_seconds: 120, warn_first: true, strikes_to_kick: 2, severe_kick: false, punishment: 'kick', timeout_minutes: 60, fallback_to_kick: false, exempt_admins: true, exempt_roles: [], extra_words: '', notice: true },
   quranradio: { channel: null, reciter: 'alafasy', autoplay: true, loop: true, volume: 80, source: 'online', local_dir: 'quran', schedule_enabled: false, schedule_start: '08:00', schedule_end: '20:00' },
   learnverse: { channel: null, interval_minutes: 30, mention_role: null, color: '#17b7ad', webhook_name: '', webhook_avatar: '' },
   prayer: { schedules: [], prealert_minutes: 0, card_color: '#c9a227' },
