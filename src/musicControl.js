@@ -4,6 +4,7 @@ const cfg = require('./config');
 const session = require('./musicSession');
 const guardSvc = require('./musicGuard');
 const ops = require('./musicOps');
+const guildPlaylists = require('./guildPlaylists');
 
 // تحكم الموسيقى من الداشبورد: handlers على جسر bot_commands + نشر حالة التشغيل في music_state.
 const published = new Set();
@@ -114,6 +115,31 @@ function init(client, register) {
     await publish(c, guild).catch(() => {});
     const note = res.lim.droppedBlocked ? ` (اتشال ${res.lim.droppedBlocked} محظور)` : '';
     return res.playlist ? `أُضيفت قائمة ${res.playlist.title}${note}` : `أُضيف: ${res.track.title}`;
+  });
+  register('music_playlist', async (c, cmd) => {
+    const guild = c.guilds.cache.get(cmd.guild_id);
+    if (!guild) throw new Error('البوت مش في السيرفر ده');
+    const payload = cmd.payload || {};
+    const playlist = await guildPlaylists.getById(guild.id, payload.playlist_id);
+    if (!playlist) throw new Error('البلاي ليست مش موجودة');
+    const vc = guild.channels.cache.get(String(payload.channel_id || ''))
+      || await guild.channels.fetch(String(payload.channel_id || '')).catch(() => null);
+    if (!vc || ![2, 13].includes(vc.type)) throw new Error('اختار روم صوتية صحيحة');
+    const perms = vc.permissionsFor(guild.members.me);
+    if (!perms?.has(['Connect', 'Speak'])) throw new Error('معنديش صلاحية دخول أو تكلّم في الروم ده');
+    const mc = await cfg.get(guild.id, 'music').catch(() => ({}));
+    const dj = await guardSvc.djErrorForBridge(guild, cmd.created_by, mc, 'control');
+    if (dj) throw new Error(dj);
+    const res = await guildPlaylists.play({
+      player: useMainPlayer(), vc, playlist, requestedBy: { id: cmd.created_by }, mc,
+      queue: useQueue(guild.id),
+      nodeOptions: { metadata: { channel: null }, volume: Number(mc.default_volume) || 50, selfDeaf: true,
+        leaveOnEmpty: !mc.stay247, leaveOnEmptyCooldown: 60000, leaveOnEnd: !mc.stay247, leaveOnEndCooldown: 60000 },
+    });
+    if (res.queue) { session.ensureOwner(res.queue, cmd.created_by); session.scheduleSave(guild.id); }
+    await publish(c, guild).catch(() => {});
+    const notes = [res.droppedBlocked && `اتشال ${res.droppedBlocked} محظور`, res.droppedLong && `اتشال ${res.droppedLong} طويل`, res.droppedCap && `اتشال ${res.droppedCap} فوق سعة الطابور`].filter(Boolean);
+    return `▶️ تشغيل بلاي ليست ${playlist.name} في ${vc.name} (${res.count} مقطع)${notes.length ? ` — ${notes.join('، ')}` : ''}`;
   });
 }
 
