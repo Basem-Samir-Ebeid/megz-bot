@@ -106,24 +106,40 @@ async function startBridge(client) {
   // فكل 5 دقايق كفاية (تخفيض استهلاك Neon). فحص فوري مرة عند البدء عشان أي
   // أوامر معلّقة من قبل الريستارت متستناش أول دورة.
   poll();
-  setInterval(poll, 5 * 60000);
+  // احتياطي كل دقيقة (كان 5 دقايق): لو LISTEN وقع، أقصى تأخير دقيقة.
+  setInterval(poll, 60000);
   // LISTEN/NOTIFY: الداشبورد بيبعت pg_notify('megz_bot_commands') بعد كل إدراج،
-  // فالأمر بيتنفّذ فورًا. اتصال مخصص منفصل عن الـPool، ولو فشل بنكمّل بالفحص بس.
-  try {
-    const { Client } = require('pg');
+  // فالأمر بيتنفّذ فورًا. اتصال مخصص منفصل عن الـPool، مع إعادة اتصال
+  // تلقائية لو وقع (Neon بيقفل الاتصالات الخاملة) — قبل كده الوقعة كانت
+  // صامتة والتنفيذ يرجع للاستطلاع البطيء لحد الريستارت.
+  const { Client } = require('pg');
+  let listenDelay = 5000;
+  const connectListener = async () => {
     const listener = new Client({
       connectionString: process.env.DATABASE_URL,
       ssl: { rejectUnauthorized: false },
+      keepAlive: true,
     });
-    let listenErrLogged = false;
-    listener.on('error', (e) => {
-      if (!listenErrLogged) { listenErrLogged = true; console.error('[bridge] listen error (الفحص الدوري شغال):', e.message); }
-    });
+    let dead = false;
+    const reconnect = (why) => {
+      if (dead) return; dead = true;
+      console.error('[bridge] listen وقع (الاستطلاع شغال، إعادة اتصال):', why);
+      listener.end().catch(() => {});
+      setTimeout(connectListener, listenDelay);
+      listenDelay = Math.min(listenDelay * 2, 60000);
+    };
+    listener.on('error', (e) => reconnect(e.message));
+    listener.on('end', () => reconnect('connection ended'));
     listener.on('notification', () => { poll(); });
-    await listener.connect();
-    await listener.query('LISTEN megz_bot_commands');
-    console.log('[bridge] LISTEN megz_bot_commands جاهز');
-  } catch (e) { console.error('[bridge] listen setup فشل (الفحص الدوري شغال):', e.message); }
+    try {
+      await listener.connect();
+      await listener.query('LISTEN megz_bot_commands');
+      listenDelay = 5000;
+      console.log('[bridge] LISTEN megz_bot_commands جاهز');
+      poll(); // أي أوامر اتراكمت أثناء الوقعة
+    } catch (e) { reconnect(e.message); }
+  };
+  connectListener();
 }
 
 module.exports = { startBridge, register };
