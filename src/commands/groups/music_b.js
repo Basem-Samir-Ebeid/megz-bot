@@ -6,6 +6,7 @@ const session = require('../../musicSession');
 const ops = require('../../musicOps');
 const lyricsSvc = require('../../musicLyrics');
 const guardSvc = require('../../musicGuard');
+const guildPlaylists = require('../../guildPlaylists');
 const { embed, ok, err, EPH } = require('../../utils');
 
 const category = '🎵 الموسيقى';
@@ -221,11 +222,33 @@ module.exports = [
       .addSubcommand((s) => s.setName('view').setDescription('عرض قائمة').addStringOption((o) => o.setName('name').setDescription('القائمة').setRequired(true)))
       .addSubcommand((s) => s.setName('play').setDescription('تشغيل قائمة').addStringOption((o) => o.setName('name').setDescription('القائمة').setRequired(true)))
       .addSubcommand((s) => s.setName('edit').setDescription('تغيير اسم قائمة').addStringOption((o) => o.setName('name').setDescription('الاسم الحالي').setRequired(true)).addStringOption((o) => o.setName('new_name').setDescription('الاسم الجديد').setRequired(true)))
-      .addSubcommand((s) => s.setName('list').setDescription('عرض كل قوائمك')),
+      .addSubcommand((s) => s.setName('list').setDescription('عرض كل قوائمك'))
+      .addSubcommand((s) => s.setName('server').setDescription('تشغيل بلاي ليست سيرفر محفوظة من الداشبورد').addStringOption((o) => o.setName('name').setDescription('اسم بلاي ليست السيرفر').setRequired(true)))
+      .addSubcommand((s) => s.setName('serverlist').setDescription('عرض بلاي ليستات السيرفر')),
     async execute(i) {
       const gid = i.guild.id, uid = i.user.id, sub = i.options.getSubcommand();
       const name = i.options.getString('name');
       const get = async () => (await db.q('SELECT * FROM playlists WHERE guild_id=$1 AND user_id=$2 AND name=$3', [gid, uid, name])).rows[0];
+      if (sub === 'serverlist') {
+        const rows = await guildPlaylists.list(gid);
+        return i.reply({ embeds: [embed(rows.length ? rows.map((r) => `• **${r.name}** — ${(r.items || []).length} عنصر`).join('\n') : 'مفيش بلاي ليستات سيرفر. ضيفها من الداشبورد.', '📻 بلاي ليستات السيرفر')], flags: EPH });
+      }
+      if (sub === 'server') {
+        const g = guard(i, false); if (g) return deny(i, g);
+        const pl2 = await guildPlaylists.getByName(gid, name);
+        if (!pl2) return deny(i, 'مفيش بلاي ليست سيرفر بالاسم ده. شوف /playlist serverlist');
+        const perms = i.member.voice.channel.permissionsFor(i.guild.members.me);
+        if (!perms?.has(['Connect', 'Speak'])) return deny(i, 'معنديش صلاحية دخول أو تكلم في الروم ده.');
+        await i.deferReply();
+        try {
+          const mc = await cfg.get(gid, 'music');
+          const dj = guardSvc.djError(i.member, mc, 'control');
+          if (dj) return i.editReply({ embeds: [err(dj)] });
+          const res = await guildPlaylists.play({ player: useMainPlayer(), vc: i.member.voice.channel, playlist: pl2, requestedBy: i.user, mc, queue: useQueue(gid), nodeOptions: await nodeOpts(i) });
+          if (res.queue) { session.ensureOwner(res.queue, i.user.id); session.scheduleSave(gid); }
+          return i.editReply({ embeds: [ok(`▶️ تشغيل بلاي ليست السيرفر **${pl2.name}** (${res.count} مقطع)${res.droppedBlocked ? `\n⚠️ 🚫 ${res.droppedBlocked} مقطع اتشال لأنه في قائمة الحظر` : ''}`)] });
+        } catch (e) { return i.editReply({ embeds: [err(e.message || 'معرفتش أشغّل البلاي ليست.')] }); }
+      }
       if (sub === 'list') {
         const { rows } = await db.q('SELECT name, tracks FROM playlists WHERE guild_id=$1 AND user_id=$2 ORDER BY id', [gid, uid]);
         return i.reply({ embeds: [embed(rows.length ? rows.map((r) => `• **${r.name}** — ${r.tracks.length} مقطع`).join('\n') : 'مفيش قوائم. أنشئ واحدة بـ /playlist create', '📻 قوائمك')], flags: EPH });
