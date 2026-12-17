@@ -96,10 +96,22 @@ function normalizeYoutubeQuery(query) {
   return out.toString();
 }
 
+// مهلة صريحة لأي عملية شبكة (بحث/تشغيل): من غيرها طلب يوتيوب معلّق
+// (حجب شبكة الشغل مثلًا) بيوقف الخدمة كلها من غير رسالة ولا نهاية.
+function withTimeout(promise, ms, label) {
+  let timer;
+  return Promise.race([
+    Promise.resolve(promise).finally(() => clearTimeout(timer)),
+    new Promise((_, reject) => { timer = setTimeout(() => reject(new Error(`${label} خد وقت طويل (أكتر من ${Math.round(ms / 1000)} ثانية) واتوقف — جرّب تاني`)), ms); }),
+  ]);
+}
+const SEARCH_TIMEOUT_MS = 20000;
+const PLAY_TIMEOUT_MS = 40000;
+
 // بحث + فلترة (حظر/مدة/سعة) من غير تشغيل — لكل مسارات الطلب.
 async function prepareQuery(player, query, requestedBy, mc, q) {
   let error = null;
-  const res = await player.search(normalizeYoutubeQuery(query), { requestedBy })
+  const res = await withTimeout(player.search(normalizeYoutubeQuery(query), { requestedBy }), SEARCH_TIMEOUT_MS, 'البحث')
     .catch((e) => { error = e; return null; });
   const playlist = res?.playlist || null;
   const lim = applyLimits(mc, q, res?.tracks || [], !!playlist);
@@ -116,7 +128,7 @@ async function playFiltered({ player, vc, query, requestedBy, nodeOptions, mc, q
     if (lim.droppedCap) throw new Error(`📃 قائمة الانتظار ممتلئة (الحد ${limits(mc).maxQueue} مقطع).`);
     throw new Error(error ? `البحث فشل: ${String(error.message || error).slice(0, 200)}` : 'مالقيتش نتيجة للطلب ده.');
   }
-  const res = await player.play(vc, tracks[0], { requestedBy, nodeOptions });
+  const res = await withTimeout(player.play(vc, tracks[0], { requestedBy, nodeOptions }), PLAY_TIMEOUT_MS, 'بدء التشغيل');
   if (tracks.length > 1 && res.queue) res.queue.addTrack(tracks.slice(1));
   return { queue: res.queue, track: tracks[0], playlist, lim };
 }
@@ -170,4 +182,4 @@ async function autocomplete(i) {
 
 const musicCfg = (gid) => cfg.get(gid, 'music').catch(() => ({}));
 
-module.exports = { limits, trackMS, tooLong, usedSlots, freeSlots, applyLimits, trimNote, normalizeYoutubeQuery, prepareQuery, playFiltered, djError, djErrorForBridge, autocomplete, musicCfg };
+module.exports = { withTimeout, SEARCH_TIMEOUT_MS, PLAY_TIMEOUT_MS, limits, trackMS, tooLong, usedSlots, freeSlots, applyLimits, trimNote, normalizeYoutubeQuery, prepareQuery, playFiltered, djError, djErrorForBridge, autocomplete, musicCfg };

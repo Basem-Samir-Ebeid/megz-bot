@@ -43,19 +43,39 @@ register('restart_bot', async (client, cmd) => {
   return 'جارٍ إعادة التشغيل — البوت هيرجع خلال ثواني';
 });
 
+// تنفيذ الأوامر: سلسلة لكل سيرفر (الترتيب محفوظ جوه السيرفر)، وسيرفرات
+// مختلفة بالتوازي. قبل كده أمر معلّق واحد (بحث يوتيوب مثلًا) كان بيحجب
+// الجسر كله لأن tick تسلسلي وbusy بيمنع أي فحص جديد لحد ما يخلص.
+const guildChains = new Map();
+const CMD_TIMEOUT_MS = 90000;
+function runCommand(client, cmd) {
+  const key = String(cmd.guild_id || 'global');
+  const prev = guildChains.get(key) || Promise.resolve();
+  const run = prev.then(async () => {
+    let status = 'done', result = '';
+    const t0 = Date.now();
+    try {
+      const fn = handlers.get(cmd.kind);
+      if (!fn) throw new Error(`نوع أمر غير معروف: ${cmd.kind}`);
+      let timer;
+      result = (await Promise.race([
+        Promise.resolve().then(() => fn(client, cmd)).finally(() => clearTimeout(timer)),
+        new Promise((_, reject) => { timer = setTimeout(() => reject(new Error(`الأمر خد أكتر من ${CMD_TIMEOUT_MS / 1000} ثانية واتوقف — جرّب تاني`)), CMD_TIMEOUT_MS); }),
+      ])) || '';
+    } catch (e) { status = 'error'; result = String(e.message || e).slice(0, 300); console.error('[bridge]', cmd.kind, e.message); }
+    console.log(`[bridge] ${cmd.kind} ${status} في ${Date.now() - t0}ms`);
+    await db.q('UPDATE bot_commands SET status=$2, result=$3, done_at=NOW() WHERE id=$1', [cmd.id, status, result]).catch(() => {});
+  }).catch((e) => console.error('[bridge]', e.message));
+  guildChains.set(key, run);
+  run.finally(() => { if (guildChains.get(key) === run) guildChains.delete(key); });
+  return run;
+}
+
 async function tick(client) {
   const { rows } = await db.q(
     `UPDATE bot_commands SET status='running' WHERE id IN (
        SELECT id FROM bot_commands WHERE status='pending' ORDER BY id LIMIT 5 FOR UPDATE SKIP LOCKED) RETURNING *`);
-  for (const cmd of rows) {
-    let status = 'done', result = '';
-    try {
-      const fn = handlers.get(cmd.kind);
-      if (!fn) throw new Error(`نوع أمر غير معروف: ${cmd.kind}`);
-      result = (await fn(client, cmd)) || '';
-    } catch (e) { status = 'error'; result = String(e.message || e).slice(0, 300); console.error('[bridge]', cmd.kind, e.message); }
-    await db.q('UPDATE bot_commands SET status=$2, result=$3, done_at=NOW() WHERE id=$1', [cmd.id, status, result]);
-  }
+  for (const cmd of rows) runCommand(client, cmd); // من غير انتظار: الفحص ما يتعطّلش
 }
 
 async function startBridge(client) {
@@ -86,24 +106,40 @@ async function startBridge(client) {
   // فكل 5 دقايق كفاية (تخفيض استهلاك Neon). فحص فوري مرة عند البدء عشان أي
   // أوامر معلّقة من قبل الريستارت متستناش أول دورة.
   poll();
-  setInterval(poll, 5 * 60000);
+  // احتياطي كل دقيقة (كان 5 دقايق): لو LISTEN وقع، أقصى تأخير دقيقة.
+  setInterval(poll, 60000);
   // LISTEN/NOTIFY: الداشبورد بيبعت pg_notify('megz_bot_commands') بعد كل إدراج،
-  // فالأمر بيتنفّذ فورًا. اتصال مخصص منفصل عن الـPool، ولو فشل بنكمّل بالفحص بس.
-  try {
-    const { Client } = require('pg');
+  // فالأمر بيتنفّذ فورًا. اتصال مخصص منفصل عن الـPool، مع إعادة اتصال
+  // تلقائية لو وقع (Neon بيقفل الاتصالات الخاملة) — قبل كده الوقعة كانت
+  // صامتة والتنفيذ يرجع للاستطلاع البطيء لحد الريستارت.
+  const { Client } = require('pg');
+  let listenDelay = 5000;
+  const connectListener = async () => {
     const listener = new Client({
       connectionString: process.env.DATABASE_URL,
       ssl: { rejectUnauthorized: false },
+      keepAlive: true,
     });
-    let listenErrLogged = false;
-    listener.on('error', (e) => {
-      if (!listenErrLogged) { listenErrLogged = true; console.error('[bridge] listen error (الفحص الدوري شغال):', e.message); }
-    });
+    let dead = false;
+    const reconnect = (why) => {
+      if (dead) return; dead = true;
+      console.error('[bridge] listen وقع (الاستطلاع شغال، إعادة اتصال):', why);
+      listener.end().catch(() => {});
+      setTimeout(connectListener, listenDelay);
+      listenDelay = Math.min(listenDelay * 2, 60000);
+    };
+    listener.on('error', (e) => reconnect(e.message));
+    listener.on('end', () => reconnect('connection ended'));
     listener.on('notification', () => { poll(); });
-    await listener.connect();
-    await listener.query('LISTEN megz_bot_commands');
-    console.log('[bridge] LISTEN megz_bot_commands جاهز');
-  } catch (e) { console.error('[bridge] listen setup فشل (الفحص الدوري شغال):', e.message); }
+    try {
+      await listener.connect();
+      await listener.query('LISTEN megz_bot_commands');
+      listenDelay = 5000;
+      console.log('[bridge] LISTEN megz_bot_commands جاهز');
+      poll(); // أي أوامر اتراكمت أثناء الوقعة
+    } catch (e) { reconnect(e.message); }
+  };
+  connectListener();
 }
 
 module.exports = { startBridge, register };

@@ -139,7 +139,7 @@ function init(client, register) {
     if (res.queue) { session.ensureOwner(res.queue, cmd.created_by); session.scheduleSave(guild.id); }
     await publish(c, guild).catch(() => {});
     const notes = [res.droppedBlocked && `اتشال ${res.droppedBlocked} محظور`, res.droppedLong && `اتشال ${res.droppedLong} طويل`, res.droppedCap && `اتشال ${res.droppedCap} فوق سعة الطابور`].filter(Boolean);
-    return `▶️ تشغيل بلاي ليست ${playlist.name} في ${vc.name} (${res.count} مقطع)${notes.length ? ` — ${notes.join('، ')}` : ''}`;
+    return `▶️ تشغيل بلاي ليست ${playlist.name} في ${vc.name} (${res.count} مقطع${res.pending ? ` + ${res.pending} عنصر بيتحل في الخلفية` : ''})${notes.length ? ` — ${notes.join('، ')}` : ''}`;
   });
 }
 
