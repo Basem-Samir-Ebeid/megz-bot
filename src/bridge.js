@@ -43,19 +43,39 @@ register('restart_bot', async (client, cmd) => {
   return 'جارٍ إعادة التشغيل — البوت هيرجع خلال ثواني';
 });
 
+// تنفيذ الأوامر: سلسلة لكل سيرفر (الترتيب محفوظ جوه السيرفر)، وسيرفرات
+// مختلفة بالتوازي. قبل كده أمر معلّق واحد (بحث يوتيوب مثلًا) كان بيحجب
+// الجسر كله لأن tick تسلسلي وbusy بيمنع أي فحص جديد لحد ما يخلص.
+const guildChains = new Map();
+const CMD_TIMEOUT_MS = 90000;
+function runCommand(client, cmd) {
+  const key = String(cmd.guild_id || 'global');
+  const prev = guildChains.get(key) || Promise.resolve();
+  const run = prev.then(async () => {
+    let status = 'done', result = '';
+    const t0 = Date.now();
+    try {
+      const fn = handlers.get(cmd.kind);
+      if (!fn) throw new Error(`نوع أمر غير معروف: ${cmd.kind}`);
+      let timer;
+      result = (await Promise.race([
+        Promise.resolve().then(() => fn(client, cmd)).finally(() => clearTimeout(timer)),
+        new Promise((_, reject) => { timer = setTimeout(() => reject(new Error(`الأمر خد أكتر من ${CMD_TIMEOUT_MS / 1000} ثانية واتوقف — جرّب تاني`)), CMD_TIMEOUT_MS); }),
+      ])) || '';
+    } catch (e) { status = 'error'; result = String(e.message || e).slice(0, 300); console.error('[bridge]', cmd.kind, e.message); }
+    console.log(`[bridge] ${cmd.kind} ${status} في ${Date.now() - t0}ms`);
+    await db.q('UPDATE bot_commands SET status=$2, result=$3, done_at=NOW() WHERE id=$1', [cmd.id, status, result]).catch(() => {});
+  }).catch((e) => console.error('[bridge]', e.message));
+  guildChains.set(key, run);
+  run.finally(() => { if (guildChains.get(key) === run) guildChains.delete(key); });
+  return run;
+}
+
 async function tick(client) {
   const { rows } = await db.q(
     `UPDATE bot_commands SET status='running' WHERE id IN (
        SELECT id FROM bot_commands WHERE status='pending' ORDER BY id LIMIT 5 FOR UPDATE SKIP LOCKED) RETURNING *`);
-  for (const cmd of rows) {
-    let status = 'done', result = '';
-    try {
-      const fn = handlers.get(cmd.kind);
-      if (!fn) throw new Error(`نوع أمر غير معروف: ${cmd.kind}`);
-      result = (await fn(client, cmd)) || '';
-    } catch (e) { status = 'error'; result = String(e.message || e).slice(0, 300); console.error('[bridge]', cmd.kind, e.message); }
-    await db.q('UPDATE bot_commands SET status=$2, result=$3, done_at=NOW() WHERE id=$1', [cmd.id, status, result]);
-  }
+  for (const cmd of rows) runCommand(client, cmd); // من غير انتظار: الفحص ما يتعطّلش
 }
 
 async function startBridge(client) {

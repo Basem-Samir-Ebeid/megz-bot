@@ -30,32 +30,57 @@ async function getByName(guildId, name) {
 }
 const itemQuery = (it) => typeof it === 'string' ? it : String(it?.query || it?.url || it?.title || '').trim();
 
-// حل كل عنصر (رابط قائمة كاملة أو أغنية) مع الحظر وحدود الطابور/المدة، ثم التشغيل.
+// حل العناصر مع الحظر وحدود الطابور/المدة. أول عنصر ينجح يشتغل فورًا،
+// وباقي العناصر بتتحل في الخلفية وتتضاف للطابور — قبل كده كان لازم كل
+// العناصر تتحل تسلسليًا قبل أول صوت، فبلاي ليست كبيرة أو بحث معلّق
+// كان بيخلي الخدمة تقيلة ومفيش حاجة بتشتغل.
 async function play({ player, vc, playlist, requestedBy, mc, queue, nodeOptions }) {
+  const t0 = Date.now();
   const items = (Array.isArray(playlist.items) ? playlist.items : []).map(itemQuery).filter(Boolean).slice(0, 100);
   if (!items.length) throw new Error('البلاي ليست فاضية.');
-  const allowed = []; let droppedBlocked = 0, droppedLong = 0, droppedCap = 0, unresolved = 0;
+  const stats = { droppedBlocked: 0, droppedLong: 0, droppedCap: 0, unresolved: 0 };
   const failures = [];
   const short = (x) => { const t = String(x || '').trim(); return t.length > 80 ? `${t.slice(0, 77)}…` : t; };
   // طابور وهمي بعدّاد لاحترام السعة أثناء تجميع عناصر متعددة
   const fakeQ = { tracks: { size: queue?.tracks?.size || 0 }, currentTrack: queue?.currentTrack || null };
-  for (const query of items) {
-    if (guardSvc.freeSlots(mc, fakeQ) <= 0) { droppedCap++; failures.push(`«${short(query)}»: الطابور مليان`); continue; }
+
+  async function resolveItem(query) {
+    if (guardSvc.freeSlots(mc, fakeQ) <= 0) { stats.droppedCap++; failures.push(`«${short(query)}»: الطابور مليان`); return []; }
     const { tracks, lim, error } = await guardSvc.prepareQuery(player, query, requestedBy, mc, fakeQ);
-    droppedBlocked += lim.droppedBlocked; droppedLong += lim.droppedLong; droppedCap += lim.droppedCap;
+    stats.droppedBlocked += lim.droppedBlocked; stats.droppedLong += lim.droppedLong; stats.droppedCap += lim.droppedCap;
     if (!tracks.length) {
       if (lim.droppedBlocked) failures.push(`«${short(query)}»: محظور${lim.blocked?.reason?.term ? ` (${lim.blocked.reason.term})` : ''}`);
       else if (lim.droppedLong) failures.push(`«${short(query)}»: أطول من حد ${guardSvc.limits(mc).maxMinutes} دقيقة`);
       else if (lim.droppedCap) failures.push(`«${short(query)}»: فوق سعة الطابور`);
-      else { unresolved++; failures.push(`«${short(query)}»: ${error ? `البحث فشل (${short(error.message || error)})` : 'مالقيتش نتيجة'}`); }
-      continue;
+      else { stats.unresolved++; failures.push(`«${short(query)}»: ${error ? `البحث فشل (${short(error.message || error)})` : 'مالقيتش نتيجة'}`); }
+      return [];
     }
-    allowed.push(...tracks);
     fakeQ.tracks.size += tracks.length;
+    return tracks;
   }
-  if (!allowed.length) throw new Error(`معرفتش أشغّل أي مقطع من البلاي ليست. الأسباب: ${failures.slice(0, 5).join('؛ ')}${failures.length > 5 ? `؛ و${failures.length - 5} عنصر تاني` : ''}`);
-  const res = await player.play(vc, allowed[0], { requestedBy, nodeOptions });
-  if (allowed.length > 1 && res.queue) res.queue.addTrack(allowed.slice(1));
-  return { queue: res.queue, count: allowed.length, droppedBlocked, droppedLong, droppedCap, unresolved };
+
+  // المرحلة الأولى: لحد أول عنصر ينجح، وبعدها التشغيل فورًا
+  let first = []; let idx = 0;
+  while (idx < items.length && !first.length) { first = await resolveItem(items[idx]); idx++; }
+  if (!first.length) throw new Error(`معرفتش أشغّل أي مقطع من البلاي ليست. الأسباب: ${failures.slice(0, 5).join('؛ ')}${failures.length > 5 ? `؛ و${failures.length - 5} عنصر تاني` : ''}`);
+  const res = await guardSvc.withTimeout(player.play(vc, first[0], { requestedBy, nodeOptions }), guardSvc.PLAY_TIMEOUT_MS, 'بدء التشغيل');
+  if (first.length > 1 && res.queue) res.queue.addTrack(first.slice(1));
+  console.log(`[guild-playlist] بدء التشغيل بعد ${Date.now() - t0}ms (${first.length} مقطع، ${items.length - idx} عنصر في الخلفية)`);
+
+  // الباقي في الخلفية بالترتيب، من غير ما يعطّل الرد ولا أول صوت
+  const pending = items.length - idx;
+  if (pending > 0 && res.queue) {
+    (async () => {
+      let added = 0;
+      for (; idx < items.length; idx++) {
+        try {
+          const tracks = await resolveItem(items[idx]);
+          if (tracks.length && res.queue && !res.queue.deleted) { res.queue.addTrack(tracks); added += tracks.length; }
+        } catch (e) { console.error('[guild-playlist] عنصر خلفي فشل:', e.message); }
+      }
+      console.log(`[guild-playlist] الخلفية خلصت: اتضاف ${added} مقطع في ${Date.now() - t0}ms${failures.length ? `، فشل: ${failures.join('؛ ')}` : ''}`);
+    })().catch((e) => console.error('[guild-playlist]', e.message));
+  }
+  return { queue: res.queue, count: first.length, pending, ...stats };
 }
 module.exports = { ensure, list, getById, getByName, play, itemQuery };
