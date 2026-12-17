@@ -1,7 +1,8 @@
 // تنبيهات المنصات: كيك (لايف) + ريديت (منشورات) + ستيم (أخبار لعبة) + بودكاست (حلقات).
 // خطة واحدة لكل المنصات بنفس فلو تنبيهات يوتيوب: مقفولة افتراضيًا، أول مرة بنسجل القديم
 // من غير نشر، منع تكرار في DB، سقف 10 مصادر لكل منصة، منشن الرتبة في سطر لوحده،
-// وفشل الجلب 5 مرات ورا بعض لكل مصدر بيبلّغ المالك بالسبب (مش فشل صامت).
+// فشل الجلب الحقيقي 5 مرات ورا بعض بيبلّغ المالك، والحالات المعروفة/المؤقتة
+// (ريديت بلا OAuth، 502/503/504) لوج محلي وتراجع زمني وتنبيه مجمع بعد 24 ساعة.
 // فترات الفحص المعلنة: كيك 5 دقايق، ريديت 15، ستيم 30، بودكاست 30. من غير مفاتيح API.
 const { Events, PermissionFlagsBits: P } = require('discord.js');
 const db = require('../db');
@@ -9,12 +10,13 @@ const cfg = require('../config');
 const access = require('../access');
 const { embed } = require('../utils');
 const errors = require('../errors');
+const failurePolicy = require('../alertFailurePolicy');
 const R = require('../rssParse');
 const A = require('../alertsParse');
 
 const FRESH_MS = 2 * 864e5; // منشور أقدم من يومين مبيتنشرش (نفس يوتيوب/RSS)
 const KICK_FRESH_MS = 12 * 3600 * 1000; // بث بدأ من أكتر من 12 ساعة مبيتعلنش عنه
-const MAX_POST_PER_SWEEP = 5, FAIL_ALERT_AT = 5;
+const MAX_POST_PER_SWEEP = 5;
 const HEADERS = {
   'User-Agent': 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36',
   Accept: 'application/json, application/rss+xml, application/atom+xml, application/xml;q=0.9, */*;q=0.8',
@@ -113,24 +115,37 @@ async function redditOAuth(path) {
   return parsed;
 }
 
-const fails = new Map(); // guild|platform|source -> فشلات متتالية (لكل مصدر لوحده)
+const fails = new failurePolicy.FailureTracker(); // guild|platform|source -> سلسلة فشل وتراجع زمني
+const failKey = (guild, platform, sourceKey) => `${guild.id}|${platform}|${sourceKey}`;
 const HINTS = {
   kick: 'كيك ممكن يكون حاجب طلبات شبكة جهاز البوت (Cloudflare) — التنبيهات هترجع لوحدها لو الحجب اتشال.',
-  reddit: 'ريديت بيحجب الطلبات من غير تسجيل دخول من شبكات كتير. الحل الرسمي: تطبيق Reddit (script) من reddit.com/prefs/apps وحط REDDIT_CLIENT_ID وREDDIT_CLIENT_SECRET في .env البوت وريستارت.',
+  reddit: 'ريديت بيحجب الطلبات من غير تسجيل دخول من شبكات كتير، ودي حالة معروفة مش غلطة إعداد. البوت بيقلل المحاولات تلقائيًا ويرجع يجرب، والتنبيهات هترجع لوحدها لو الحجب اتشال.',
   steam: 'راجع رقم اللعبة (App ID) — لو صح، يبقى وصول الشبكة لستيم واقف من جهاز البوت.',
   podcast: 'راجع رابط خلاصة البودكاست — ممكن يكون اتغير أو الموقع واقع.',
 };
 async function noteFail(guild, platform, sourceKey, label, err) {
-  const k = `${guild.id}|${platform}|${sourceKey}`;
-  const n = (fails.get(k) || 0) + 1; fails.set(k, n);
-  const why = String(err?.cause?.code || err?.message || err || 'unknown');
-  console.error('[platformalerts] fetch fail', guild.id, platform, sourceKey, why, 'x' + n);
-  if (n === FAIL_ALERT_AT) {
+  const kind = failurePolicy.classifyPlatformFailure(platform, err);
+  const r = fails.recordFailure(failKey(guild, platform, sourceKey), kind);
+  const why = failurePolicy.whyOf(err);
+  if (kind === 'transient') {
+    // حالة معروفة/مؤقتة: لوج محلي وتراجع زمني بس، من غير روم أخطاء.
+    console.warn('[platformalerts] transient fetch fail', guild.id, platform, sourceKey, why, 'x' + r.count, 'next try in', Math.round(r.delayMs / 60000) + 'm');
+    if (r.alert === 'long') {
+      await notifyOwner(guild, platform, `تنبيهات ${A.PLATFORMS[platform].label}: مصدر «${label}» لسه مش بيوصل من ${Math.round(r.durationMs / 3600000)} ساعة (${r.count} محاولة). السبب: ${why}. ${HINTS[platform]} ده تنبيه مجمع واحد، ومش هيتكرر قبل أسبوع لو استمر.`);
+    }
+    return;
+  }
+  console.error('[platformalerts] fetch fail', guild.id, platform, sourceKey, why, 'x' + r.count);
+  if (r.alert === 'real') {
     errors.report(`platformalerts ${platform} ${sourceKey}`, err);
     await notifyOwner(guild, platform, `تنبيهات ${A.PLATFORMS[platform].label}: مقدرتش أوصل لمصدر «${label}» بقالي فترة. السبب: ${why}. ${HINTS[platform]} التنبيهات واقفة لحد ما ترجع.`);
   }
 }
-const noteOk = (guild, platform, sourceKey) => fails.set(`${guild.id}|${platform}|${sourceKey}`, 0);
+function noteOk(guild, platform, sourceKey) {
+  const prev = fails.recordSuccess(failKey(guild, platform, sourceKey));
+  if (prev?.longAlertedAt) console.log('[platformalerts] recovered', guild.id, platform, sourceKey, 'after', prev.count, 'transient fails');
+}
+const shouldTrySource = (guild, platform, sourceKey) => fails.shouldTry(failKey(guild, platform, sourceKey));
 
 async function isPrimed(gid, platform, key) {
   const { rows: [pr] } = await db.q('SELECT 1 FROM alerts_primed WHERE guild_id=$1 AND platform=$2 AND source_key=$3', [gid, platform, key]);
@@ -183,6 +198,7 @@ async function sweepKick(guild, sub) {
   if (!slug) { await notifyOwner(guild, 'kick', `تنبيهات كيك: مقدرتش أحدد قناة «${sub.name || sub.target}». حط لينك القناة (kick.com/الاسم) أو الاسم بس.`); return; }
   const out = postChannel(guild, sub);
   if (!out) { await notifyOwner(guild, 'kick', `تنبيهات كيك: روم النشر لقناة «${sub.name || slug}» مش متحدد أو البوت مش قادر يبعت فيه (محتاج View وSend وEmbed Links).`); return; }
+  if (!shouldTrySource(guild, 'kick', slug)) return; // تراجع زمني بعد فشلات متتالية
   let ch;
   try {
     ch = A.parseKickChannel(JSON.parse(await fetchText(`https://kick.com/api/v2/channels/${encodeURIComponent(slug)}`)));
@@ -242,6 +258,7 @@ async function sweepFeed(guild, platform, sub) {
   if (src.error) { await notifyOwner(guild, platform, src.error); return; }
   const out = postChannel(guild, sub);
   if (!out) { await notifyOwner(guild, platform, `تنبيهات ${meta.label}: روم النشر لمصدر «${sub.name || src.fallbackName}» مش متحدد أو البوت مش قادر يبعت فيه (محتاج View وSend وEmbed Links).`); return; }
+  if (!shouldTrySource(guild, platform, src.key)) return; // تراجع زمني بعد فشلات متتالية
   let parsed;
   try {
     if (platform === 'reddit' && src.oauthPath) parsed = await redditOAuth(src.oauthPath).catch((e) => { console.error('[platformalerts] reddit oauth', e.message); return null; });
@@ -304,4 +321,4 @@ module.exports = [{
   },
 }];
 module.exports.sweepGuild = sweepGuild;
-module.exports._test = { fetchText, CAPS };
+module.exports._test = { fetchText, CAPS, failurePolicy };

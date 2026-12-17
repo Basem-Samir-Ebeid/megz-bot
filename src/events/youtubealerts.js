@@ -1,12 +1,15 @@
 // تنبيهات يوتيوب: فيديو جديد على قناة بيتنشر في روم. بيستخدم الـ RSS العام (من غير مفتاح API).
 // مقفولة افتراضيًا (enabled=false). أول مرة بيشوف القناة بيسجل الفيديوهات القديمة من غير نشر.
-// لو جلب الخلاصة فشل 5 مرات ورا بعض بيتبعت تنبيه للمالك (قبل كده كان الفشل صامت والتنبيهات تقف من غير ما حد يعرف).
+// لو جلب الخلاصة فشل فشلًا حقيقيًا 5 مرات ورا بعض بيتبعت تنبيه للمالك.
+// أخطاء البوابة المؤقتة 502/503/504 لوج محلي وتراجع زمني، وتنبيه مجمع واحد
+// بعد استمرار 24 ساعة ثم أسبوعيًا كحد أقصى، من غير روم أخطاء.
 const { Events, PermissionFlagsBits: P } = require('discord.js');
 const db = require('../db');
 const cfg = require('../config');
 const access = require('../access');
 const { embed } = require('../utils');
 const errors = require('../errors');
+const failurePolicy = require('../alertFailurePolicy');
 
 const EVERY = 10 * 60 * 1000, MAX_SUBS = 10, FRESH_MS = 2 * 864e5;
 let ready = null;
@@ -83,7 +86,7 @@ function parseFeed(xml) {
   return { author, entries };
 }
 
-const feedFails = new Map(); // guild_id|yt_channel -> عدد مرات فشل جلب الخلاصة ورا بعض (لكل قناة لوحدها)
+const feedFails = new failurePolicy.FailureTracker(); // guild_id|yt_channel -> سلسلة فشل وتراجع زمني لكل قناة
 async function sweepGuild(guild) {
   const c = await active(guild.id); if (!c) return;
   await init();
@@ -93,24 +96,34 @@ async function sweepGuild(guild) {
     if (!out || !out.isTextBased() || !out.permissionsFor(guild.members.me)?.has([P.ViewChannel, P.SendMessages])) { await notifyOwner(guild, `تنبيهات يوتيوب: روم النشر للقناة «${sub.name || sub.channel}» مش متحدد أو البوت مش قادر يبعت فيه.`); continue; }
     const yt = await resolveChannel(sub.channel);
     if (!yt) { await notifyOwner(guild, `تنبيهات يوتيوب: مقدرتش أحدد قناة «${sub.name || sub.channel}». استخدم لينك القناة أو الـ ID اللي بيبدأ بـ UC.`); continue; }
+    const failKey = guild.id + '|' + yt;
+    if (!feedFails.shouldTry(failKey)) continue; // تراجع زمني بعد فشلات متتالية
     let f = null, feedErr = null;
     try { f = await feed(yt); } catch (e) { feedErr = e; }
-    const failKey = guild.id + '|' + yt;
     if (!f) {
-      const n = (feedFails.get(failKey) || 0) + 1; feedFails.set(failKey, n);
-      const why = String(feedErr?.cause?.code || feedErr?.message || feedErr || 'unknown');
-      console.error('[youtubealerts] feed fail', guild.id, yt, why, 'x' + n);
-      if (n === 5) {
+      const kind = failurePolicy.classifyYouTubeFailure(feedErr);
+      const r = feedFails.recordFailure(failKey, kind);
+      const why = failurePolicy.whyOf(feedErr);
+      if (kind === 'transient') {
+        // 502/503/504: حالة مؤقتة معروفة، لوج محلي وتراجع زمني بس.
+        console.warn('[youtubealerts] transient feed fail', guild.id, yt, why, 'x' + r.count, 'next try in', Math.round(r.delayMs / 60000) + 'm');
+        if (r.alert === 'long') {
+          await notifyOwner(guild, `تنبيهات يوتيوب: خلاصة قناة «${sub.name || sub.channel}» لسه بترد بخطأ مؤقت من ${Math.round(r.durationMs / 3600000)} ساعة (${r.count} محاولة). السبب: ${why}. يوتيوب/بوابة الشبكة ردّت بخطأ خادم مؤقت من شبكة جهاز البوت — غالبًا حجب أو ضغط على مخرج الشبكة، مش مشكلة إعداد القناة. البوت بيقلل المحاولات تلقائيًا والتنبيهات هترجع لوحدها لما الرد يتصلح. ده تنبيه مجمع واحد، ومش هيتكرر قبل أسبوع لو استمر.`);
+        }
+        continue;
+      }
+      console.error('[youtubealerts] feed fail', guild.id, yt, why, 'x' + r.count);
+      if (r.alert === 'real') {
         errors.report('youtubealerts feed ' + yt, feedErr);
         const hint = /404/.test(why) ? 'القناة مش موجودة أو اتحذفت — راجع إعداد القناة.'
           : /403|429/.test(why) ? 'يوتيوب رافض الطلب من شبكة جهاز البوت (حظر مؤقت على الـ IP غالبًا).'
-          : /502|503|504/.test(why) ? 'يوتيوب/بوابة الشبكة ردّت بخطأ خادم مؤقت (503) من شبكة جهاز البوت — غالبًا حجب أو ضغط على مخرج الشبكة، مش مشكلة إعداد القناة. التنبيهات هترجع لوحدها لما الرد يتصلح.'
           : 'ممكن وصول الشبكة ليوتيوب واقف من جهاز البوت (فايروول/أنتي فايرس).';
         await notifyOwner(guild, `تنبيهات يوتيوب: مقدرتش أوصل لخلاصة قناة «${sub.name || sub.channel}» بقالي فترة. السبب: ${why}. ${hint} التنبيهات واقفة لحد ما ترجع.`);
       }
       continue;
     }
-    feedFails.set(failKey, 0);
+    const prevFail = feedFails.recordSuccess(failKey);
+    if (prevFail?.longAlertedAt) console.log('[youtubealerts] recovered', guild.id, yt, 'after', prevFail.count, 'transient fails');
     const { rows: [pr] } = await db.q('SELECT 1 FROM yt_primed WHERE guild_id=$1 AND yt_channel=$2', [guild.id, yt]);
     if (!pr) { // أول مرة: سجل القديم من غير نشر
       for (const e of f.entries) await db.q('INSERT INTO yt_seen(guild_id,yt_channel,video_id) VALUES($1,$2,$3) ON CONFLICT DO NOTHING', [guild.id, yt, e.id]);
@@ -137,3 +150,5 @@ module.exports = [{
   },
 }];
 module.exports.sweepGuild = sweepGuild;
+
+module.exports._test = { failurePolicy };
