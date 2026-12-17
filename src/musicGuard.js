@@ -69,23 +69,52 @@ function trimNote(lim, mc) {
   return notes.length ? `\n⚠️ ${notes.join(' · ')}` : '';
 }
 
+// تطبيع روابط يوتيوب قبل البحث: مستخرج discord-player-youtubei بيتحقق
+// بريجيكس بيقبل watch?v= وyoutu.be بس، فبيرفض رابط قائمة نقي
+// (youtube.com/playlist?list=...) وروابط shorts/live/embed قبل ما يوصل
+// للمعالج أصلًا، ويرجع البحث بصفر نتائج بصمت. المعالج نفسه بيحل القائمة
+// من list= وبيتجاهل v= في القوائم العادية، فبنحوّل الرابط لصيغة watch
+// القياسية. روابط music/m.youtube وyoutu.be شغالة أصلًا وبتعدي زي ما هي.
+function normalizeYoutubeQuery(query) {
+  const raw = String(query || '').trim();
+  let u;
+  try { u = new URL(raw); } catch { return raw; }
+  const host = u.hostname.replace(/^www\./, '');
+  if (!['youtube.com', 'm.youtube.com', 'music.youtube.com', 'youtu.be'].includes(host)) return raw;
+  const list = u.searchParams.get('list');
+  let v = u.searchParams.get('v');
+  if (!v) {
+    const m = u.pathname.match(/^\/(?:shorts|live|embed|v)\/([\w-]{11})/) || (host === 'youtu.be' ? u.pathname.match(/^\/([\w-]{11})/) : null);
+    if (m) v = m[1];
+  }
+  if (!v && !list) return raw;
+  // قائمة من غير فيديو: v وهمي بصيغة صحيحة عشان التحقق يعدي،
+  // والمعالج بيستخدم list= بس في القوائم غير الميكس.
+  const out = new URL('https://www.youtube.com/watch');
+  out.searchParams.set('v', v || 'aaaaaaaaaaa');
+  if (list) out.searchParams.set('list', list);
+  return out.toString();
+}
+
 // بحث + فلترة (حظر/مدة/سعة) من غير تشغيل — لكل مسارات الطلب.
 async function prepareQuery(player, query, requestedBy, mc, q) {
-  const res = await player.search(query, { requestedBy }).catch(() => null);
+  let error = null;
+  const res = await player.search(normalizeYoutubeQuery(query), { requestedBy })
+    .catch((e) => { error = e; return null; });
   const playlist = res?.playlist || null;
   const lim = applyLimits(mc, q, res?.tracks || [], !!playlist);
-  return { res, playlist, lim, tracks: lim.tracks };
+  return { res, playlist, lim, tracks: lim.tracks, error };
 }
 
 // تشغيل طلب (أغنية أو قائمة) بعد تطبيق الحظر والحدود. بيرمي Error برسالة
 // عربية جاهزة للعرض لو مفيش حاجة مسموحة، وبيرجع { queue, track, playlist, lim }.
 async function playFiltered({ player, vc, query, requestedBy, nodeOptions, mc, queue }) {
-  const { playlist, lim, tracks } = await prepareQuery(player, query, requestedBy, mc, queue);
+  const { playlist, lim, tracks, error } = await prepareQuery(player, query, requestedBy, mc, queue);
   if (!tracks.length) {
     if (lim.blocked) throw new Error(ops.blockedMessage(lim.blocked.track, lim.blocked.reason));
     if (lim.droppedLong) throw new Error(`⏱️ المقطع أطول من حد ${limits(mc).maxMinutes} دقيقة المضبوط في إعدادات الموسيقى.`);
     if (lim.droppedCap) throw new Error(`📃 قائمة الانتظار ممتلئة (الحد ${limits(mc).maxQueue} مقطع).`);
-    throw new Error('مالقيتش نتيجة للطلب ده.');
+    throw new Error(error ? `البحث فشل: ${String(error.message || error).slice(0, 200)}` : 'مالقيتش نتيجة للطلب ده.');
   }
   const res = await player.play(vc, tracks[0], { requestedBy, nodeOptions });
   if (tracks.length > 1 && res.queue) res.queue.addTrack(tracks.slice(1));
@@ -141,4 +170,4 @@ async function autocomplete(i) {
 
 const musicCfg = (gid) => cfg.get(gid, 'music').catch(() => ({}));
 
-module.exports = { limits, trackMS, tooLong, usedSlots, freeSlots, applyLimits, trimNote, prepareQuery, playFiltered, djError, djErrorForBridge, autocomplete, musicCfg };
+module.exports = { limits, trackMS, tooLong, usedSlots, freeSlots, applyLimits, trimNote, normalizeYoutubeQuery, prepareQuery, playFiltered, djError, djErrorForBridge, autocomplete, musicCfg };
