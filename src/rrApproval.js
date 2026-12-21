@@ -91,7 +91,7 @@ const decide = (accept) => async (i) => {
   if (!guild) return deny(i, 'السيرفر مش متاح دلوقتي.');
   const member = i.member?.guild?.id === r.guild_id ? i.member : await guild.members.fetch(i.user.id).catch(() => null);
   const rc = await cfg.get(r.guild_id, 'reactionroles');
-  if (!canDecide(guild, member, i.user.id, rc)) return deny(i, 'القرار ده للإدارة بس.');
+  if (!canDecide(guild, member, i.user.id, rc)) return deny(i, 'القرار ده للإدارة بس (صلاحية المسؤول Administrator أو إدارة الرتب Manage Roles).');
   if (r.status !== 'pending') return deny(i, 'الطلب ده اتعالج قبل كده.');
   // حجز الطلب ذريًا قبل أي تنفيذ: ضغطتين موافقة في نفس اللحظة مينفذوش المنح مرتين
   const claim = await db.q(

@@ -77,7 +77,7 @@ async function finalize(i, id, status, response) {
 }
 
 const rpBtn = (kind) => async (i) => {
-  if (!staff(i)) return i.reply({ embeds: [err('للإدارة بس.')], flags: EPH });
+  if (!staff(i)) return i.reply({ embeds: [err('للإدارة بس (صلاحية إدارة الرسائل Manage Messages أو إدارة السيرفر Manage Server).')], flags: EPH });
   const id = Number(i.customId.split(':')[1]);
   if (kind === 'ok') return finalize(i, id, 'accepted');
   if (kind === 'ig') return finalize(i, id, 'ignored');
@@ -126,7 +126,7 @@ const buttons = {
 
 const modals = {
   async rp_rej(i) {
-    if (!staff(i)) return i.reply({ embeds: [err('للإدارة بس.')], flags: EPH });
+    if (!staff(i)) return i.reply({ embeds: [err('للإدارة بس (صلاحية إدارة الرسائل Manage Messages أو إدارة السيرفر Manage Server).')], flags: EPH });
     return finalize(i, Number(i.customId.split(':')[1]), 'rejected', i.fields.getTextInputValue('why'));
   },
   async rp_submit(i) {

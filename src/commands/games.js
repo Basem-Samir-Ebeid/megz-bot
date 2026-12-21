@@ -423,7 +423,7 @@ module.exports = [
           const { rows } = await db.q('SELECT user_id, points FROM game_points WHERE guild_id=$1 ORDER BY points DESC LIMIT 10', [i.guild.id]);
           return i.reply({ embeds: [embed(rows.length ? rows.map((r, n) => `**${n + 1}.** <@${r.user_id}> — ${r.points}`).join('\n') : 'مفيش نقاط لسه.', '🏆 نقاط الألعاب')], allowedMentions: { parse: [] } });
         }
-        if (!admin) return i.reply({ embeds: [err('للإدارة بس.')], flags: EPH });
+        if (!admin) return i.reply({ embeds: [err('للإدارة بس (صلاحية إدارة السيرفر Manage Server).')], flags: EPH });
         if (sub === 'set') await db.q(`INSERT INTO game_points(guild_id,user_id,points) VALUES($1,$2,$3) ON CONFLICT (guild_id,user_id) DO UPDATE SET points=EXCLUDED.points`, [i.guild.id, user.id, i.options.getInteger('points')]);
         else await db.q(user ? 'DELETE FROM game_points WHERE guild_id=$1 AND user_id=$2' : 'DELETE FROM game_points WHERE guild_id=$1', user ? [i.guild.id, user.id] : [i.guild.id]);
         return i.reply({ embeds: [ok('تم.')], flags: EPH });

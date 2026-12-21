@@ -92,7 +92,7 @@ async function findPanel(gid, id) {
 // ===== التقديمات =====
 const staff = (i) => i.member.permissions.has(P.ManageRoles) || i.member.permissions.has(P.ManageGuild);
 const decide = (accept) => async (i) => {
-  if (!staff(i)) return i.reply({ embeds: [err('للإدارة بس.')], flags: EPH });
+  if (!staff(i)) return i.reply({ embeds: [err('للإدارة بس (صلاحية إدارة الرتب Manage Roles أو إدارة السيرفر Manage Server).')], flags: EPH });
   const uid = i.customId.split(':')[1];
   const a = await cfg.get(i.guild.id, 'applications');
   const member = await i.guild.members.fetch(uid).catch(() => null);
@@ -128,7 +128,7 @@ Object.assign(buttons, {
 Object.assign(buttons, {
   async quar(i) {
     if (!i.member.permissions.has(P.ManageRoles) && !i.member.permissions.has(P.ManageGuild)) {
-      return i.reply({ embeds: [err('فك الحجر للإدارة بس.')], flags: EPH });
+      return i.reply({ embeds: [err('فك الحجر للإدارة بس (صلاحية إدارة الرتب Manage Roles أو إدارة السيرفر Manage Server).')], flags: EPH });
     }
     const uid = i.customId.split(':')[1];
     const plus = require('./protectionPlus');
@@ -165,7 +165,7 @@ const { UserSelectMenuBuilder: _U } = require('discord.js');
 Object.assign(buttons, {
   tko: (i) => tk.open(i, i.customId.split(':')[1], Number(i.customId.split(':')[2]) || 0),
   tkm: (i) => tk.open(i, i.customId.split(':')[1], Number(i.values?.[0]) || 0),
-  tkc: tk.close, tkr: tk.reopen, tkd: tk.del, tktx: tk.transcriptBtn, tkrt: tk.rate, tkcl: (i) => tk.claim(i),
+  tkc: tk.close, tkr: tk.reopen, tkd: tk.del, tkcl: (i) => tk.claim(i),
   tkt: (i) => tk.transferMenu(i), tktp: (i) => tk.transfer(i, i.values?.[0]),
   tka: (i) => i.showModal(tk.addModal()),
   tc: tvc.onButton,
