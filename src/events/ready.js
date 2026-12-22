@@ -11,6 +11,25 @@ const { startPaymentNotify } = require('../paymentNotify');
 // الأوامر الكلي (135) عدّى سقف ديسكورد: 100 سلاش + 15 مستخدم + 15 رسالة = 130 أمر لكل نطاق.
 // بيرجع قايمة مشاكل (فاضية = الحمولة سليمة وقابلة للنشر).
 const CMD_CAPS = { 1: 100, 2: 15, 3: 15 }; // CHAT_INPUT / USER / MESSAGE لكل نطاق
+
+// حذف الحقول الافتراضية من حمولة النشر قبل الفحص والإرسال: ديسكورد بيعتبر
+// "required":false و "options":[] قيم افتراضية، ووجودهم بيضخّم حجم الأمر
+// (حد 8000 حرف للأمر الواحد) من غير أي معنى — خصوصًا في الأوامر المجمّعة
+// الكبيرة (/eco و /mod و /music). الحذف شكلي بس: بنية الفروع والخيارات
+// والاختيارات زي ما هي، وديسكورد بيرجع نفس الكتالوج.
+function stripDefaults(v) {
+  if (Array.isArray(v)) return v.map(stripDefaults);
+  if (v && typeof v === 'object') {
+    const out = {};
+    for (const [k, val] of Object.entries(v)) {
+      if (k === 'required' && val === false) continue;
+      if (k === 'options' && Array.isArray(val) && val.length === 0) continue;
+      out[k] = stripDefaults(val);
+    }
+    return out;
+  }
+  return v;
+}
 function validateCommandBody(body) {
   const problems = [];
   const counts = { 1: 0, 2: 0, 3: 0 };
@@ -56,6 +75,7 @@ module.exports = {
   name: Events.ClientReady,
   once: true,
   _validateCommandBody: validateCommandBody,
+  _stripDefaults: stripDefaults,
   async execute(client) {
     await db.init();
     console.log(`✅ M̷e̷G̷z̷ شغال كـ ${client.user.tag} | ${client.guilds.cache.size} سيرفر`);
@@ -71,7 +91,7 @@ module.exports = {
     // نشر الأوامر — بس عند تغيّرها: بنقارن هاش sha256 للبيانات بالمحفوظ في bot_meta وبنتخطى الـ REST PUT لو متطابق.
     // FORCE_COMMAND_DEPLOY=1 بيفرض إعادة النشر. بعد كل نشر ناجح بنحفظ الهاش + ميتاداتا الأوامر كاملة (الداشبورد بيقراها من bot_meta).
     try {
-      const body = [...client.commands.values()].map((c) => c.data.toJSON());
+      const body = stripDefaults([...client.commands.values()].map((c) => c.data.toJSON()));
       const hash = crypto.createHash('sha256').update(JSON.stringify(body)).digest('hex');
       await db.q('CREATE TABLE IF NOT EXISTS bot_meta (key TEXT PRIMARY KEY, value JSONB, updated_at TIMESTAMPTZ DEFAULT now())');
       let storedHash = null;
