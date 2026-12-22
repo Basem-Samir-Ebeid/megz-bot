@@ -511,7 +511,7 @@ async function hasOtherGrant(gid, uid, roleId, exceptId) {
 // عقد الجسر (bridge.js): أي ملف في src/features لازم يصدّر init(client, register) —
 // من غيرها الجسر كان بيطبع «econitems.js require(...).init is not a function» مع كل إقلاع.
 // هنا الـ init بيجهّز الجداول بس؛ الأوامر والأحداث (events/econitems.js) بتستخدم الدوال مباشرة.
-// ===== إدارة الأصناف من الأمر (/eco store add/remove/toggle) — نفس جدول الداشبورد =====
+// ===== إدارة الأصناف من الأمر (/store add/remove/toggle) — نفس جدول الداشبورد =====
 async function createItem(gid, f) {
   await ensureGuild(gid);
   const effect = ['none', 'money', 'role', 'item', 'xpboost', 'mystery'].includes(f.effect) ? f.effect : 'none';

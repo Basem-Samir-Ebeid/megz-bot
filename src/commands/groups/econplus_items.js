@@ -115,7 +115,7 @@ module.exports = [
             forbidden_role_id: i.options.getRole('forbidden_role')?.id || null,
             description: i.options.getString('description') || '',
           });
-          return i.reply({ embeds: [ok(`اتعمل الصنف **#${it.id}** ${it.name} بـ **${num(it.price)}** عملة (فعل: ${it.effect}).\nالأعضاء يشتروه بـ \`/eco store buy id:${it.id}\` — وتقدر تعدّل/تضيف أصناف من الداشبورد كمان (الاقتصاد ← أصناف مخصصة).`)], flags: EPH });
+          return i.reply({ embeds: [ok(`اتعمل الصنف **#${it.id}** ${it.name} بـ **${num(it.price)}** عملة (فعل: ${it.effect}).\nالأعضاء يشتروه بـ \`/store buy id:${it.id}\` — وتقدر تعدّل/تضيف أصناف من الداشبورد كمان (الاقتصاد ← أصناف مخصصة).`)], flags: EPH });
         } catch (e) { return i.reply({ embeds: [err(e.message)], flags: EPH }); }
       }
       const id = i.options.getInteger('id'), qty = i.options.getInteger('qty') || 1;

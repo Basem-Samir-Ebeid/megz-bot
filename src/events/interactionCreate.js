@@ -9,7 +9,7 @@ const cooldowns = new Map();
 
 // أوامر كانت فروع ورجعت مستقلة بأمر المالك (play رجع /play لوحده 2026-12-08):
 // التعطيل المحفوظ من الداشبورد بمسارها أيام الدمج يفضل شغال عليها
-const LEGACY_PATHS = { play: ['music play', 'music.play'] };
+const LEGACY_PATHS = { play: ['music play', 'music.play'], store: ['eco store', 'eco.store'] };
 
 module.exports = {
   name: Events.InteractionCreate,
