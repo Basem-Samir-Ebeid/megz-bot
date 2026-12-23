@@ -45,7 +45,7 @@ async function renderProfileCard(data) {
   await kit.avatar(ctx, data.avatarUrl, data.username, 118, 240, 58, { ring: accent });
   kit.text(ctx, data.username || '', 204, 226, { weight: 700, size: 40, maxW: W - 256 });
   if (data.prefs?.bio) {
-    kit.text(ctx, data.prefs.bio, W - 52, 268, { size: 26, color: '#e8dfc8', align: 'right', maxW: W - 256 });
+    kit.text(ctx, data.prefs.bio, W - 52, 268, { size: 26, color: '#ffffff', align: 'right', maxW: W - 256 });
   } else if (data.partnerName) {
     kit.text(ctx, `💍 ${data.partnerName}`, 204, 268, { size: 26, color: kit.MUTED, maxW: W - 256 });
   }

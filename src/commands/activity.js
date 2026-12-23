@@ -45,11 +45,11 @@ async function myStats(i) {
       bigText: topCh ? `أكتر روم صوتية: ${topCh.name} — ${fmtHours(s.topChannelSeconds)}` : 'لسه مفيش روم صوتية مفضلة',
       stats: [
         { ar: 'وقت الصوت (الكل)', en: 'Voice · all time', value: fmtHours(s.voiceSecondsAll) },
-        { ar: 'وقت الصوت (٧ أيام)', en: 'Voice · 7 days', value: fmtHours(s.voiceSecondsWeek), accent: '#2ecc71' },
+        { ar: 'وقت الصوت (٧ أيام)', en: 'Voice · 7 days', value: fmtHours(s.voiceSecondsWeek), accent: '#c4b5fd' },
         { ar: 'الرسائل (الكل)', en: 'Messages · all time', value: `${s.messagesAll}` },
-        { ar: 'الرسائل (٧ أيام)', en: 'Messages · 7 days', value: `${s.messagesWeek}`, accent: '#2ecc71' },
+        { ar: 'الرسائل (٧ أيام)', en: 'Messages · 7 days', value: `${s.messagesWeek}`, accent: '#c4b5fd' },
         { ar: 'أنشط ساعة (٢٨ يوم)', en: 'Best hour · 28d', value: s.bestHour === null ? '—' : `${String(s.bestHour).padStart(2, '0')}:00` },
-        { ar: 'أكتر روم صوتية', en: 'Top voice room', value: topCh ? topCh.name : '—', accent: '#2ecc71' },
+        { ar: 'أكتر روم صوتية', en: 'Top voice room', value: topCh ? topCh.name : '—', accent: '#c4b5fd' },
       ],
     });
     return i.editReply({ files: [new AttachmentBuilder(buf, { name: 'mystats.png' })] });

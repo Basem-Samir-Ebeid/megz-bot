@@ -86,7 +86,7 @@ async function tick(client) {
 // ===== كارت المواقيت (cardKit الموحّد) =====
 // بيرسم كارت مواقيت اليوم لكل مدن الجداول المضبوطة (حد أقصى 4 مدن).
 // cities: [{ city, tz, timings }] — بتتجهّز من dayTimings في cardForGuild.
-function renderCard(cities, dateLabel, accent = '#c9a227') {
+function renderCard(cities, dateLabel, accent = '#f5c542') {
   const W = 1000;
   const blockH = 64 + ORDER.length * 62;
   const H = 196 + cities.length * blockH + 64;
@@ -117,7 +117,7 @@ async function cardForGuild(g, c) {
     cities.push({ city: s.city, tz: day.tz, timings: day.t });
   }
   const dateLabel = new Intl.DateTimeFormat('ar-EG', { timeZone: cities[0].tz, weekday: 'long', day: 'numeric', month: 'long', year: 'numeric' }).format(new Date());
-  const accent = /^#[0-9a-f]{6}$/i.test(c.card_color || '') ? c.card_color : '#c9a227';
+  const accent = /^#[0-9a-f]{6}$/i.test(c.card_color || '') ? c.card_color : '#f5c542';
   return renderCard(cities, dateLabel, accent);
 }
 

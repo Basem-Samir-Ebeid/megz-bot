@@ -22,8 +22,8 @@ function base(data, page) {
 
 // شريحة شارة: أيقونة + اسم + معلومة يمين
 function badgeChip(ctx, x, y, w, h, icon, name, info, accent = kit.GOLD) {
-  ctx.fillStyle = 'rgba(255,255,255,.06)'; kit.rr(ctx, x, y, w, h, 16); ctx.fill();
-  ctx.strokeStyle = 'rgba(216,180,90,.35)'; ctx.lineWidth = 2; kit.rr(ctx, x, y, w, h, 16); ctx.stroke();
+  ctx.fillStyle = 'rgba(10,10,10,.82)'; kit.rr(ctx, x, y, w, h, 16); ctx.fill();
+  ctx.strokeStyle = 'rgba(245,197,66,.55)'; ctx.lineWidth = 2; kit.rr(ctx, x, y, w, h, 16); ctx.stroke();
   kit.text(ctx, icon, x + 34, y + h / 2 + 14, { size: 36, align: 'center', maxW: 64 });
   kit.text(ctx, name, x + 74, y + h / 2 + 10, { weight: 700, size: 27, maxW: w - 190 });
   if (info) kit.text(ctx, info, x + w - 20, y + h / 2 + 9, { size: 23, color: accent, align: 'right', maxW: 150 });
@@ -40,7 +40,7 @@ async function pageOverview(data) {
   kit.text(ctx, data.collectorRank ? `#${data.collectorRank} collector` : 'Badge collector',
     176, 240, { size: 22, color: kit.MUTED, maxW: 520 });
   kit.text(ctx, '% من الأعضاء معاهم كل شارة', W - 52, 212,
-    { size: 21, color: '#8fa294', align: 'right', maxW: 340 });
+    { size: 21, color: '#c9bfe0', align: 'right', maxW: 340 });
 
   const strip = owned.slice(0, 6);
   if (!strip.length) {
@@ -81,8 +81,8 @@ async function pageMissing(data, pageIdx) {
   const gx = 52; const gw = W - gx * 2; const gh = 48;
   slice.forEach((m, idx) => {
     const y = 156 + idx * (gh + 7);
-    ctx.fillStyle = 'rgba(255,255,255,.06)'; kit.rr(ctx, gx, y, gw, gh, 16); ctx.fill();
-    ctx.strokeStyle = 'rgba(216,180,90,.3)'; ctx.lineWidth = 2; kit.rr(ctx, gx, y, gw, gh, 16); ctx.stroke();
+    ctx.fillStyle = 'rgba(10,10,10,.82)'; kit.rr(ctx, gx, y, gw, gh, 16); ctx.fill();
+    ctx.strokeStyle = 'rgba(245,197,66,.5)'; ctx.lineWidth = 2; kit.rr(ctx, gx, y, gw, gh, 16); ctx.stroke();
     if (m.secret) {
       kit.text(ctx, '🔒', gx + 36, y + 38, { size: 34, align: 'center', maxW: 64 });
       kit.text(ctx, 'شارة سرية — اكتشفها بنفسك', gx + 78, y + 36, { weight: 700, size: 26, color: kit.MUTED, maxW: gw - 260 });
@@ -91,7 +91,7 @@ async function pageMissing(data, pageIdx) {
     }
     kit.text(ctx, m.badge.icon, gx + 36, y + 38, { size: 34, align: 'center', maxW: 64 });
     kit.text(ctx, m.badge.name, gx + 78, y + 20, { weight: 700, size: 22, maxW: 330 });
-    kit.text(ctx, m.badge.desc, gx + 78, y + 40, { size: 16, color: '#8fa294', maxW: 420 });
+    kit.text(ctx, m.badge.desc, gx + 78, y + 40, { size: 16, color: '#c9bfe0', maxW: 420 });
     kit.progressBar(ctx, gx + 520, y + 18, 220, m.ratio);
     kit.text(ctx, `${kit.num(m.current)}/${kit.num(m.target)}`, gx + 756, y + 34,
       { weight: 700, size: 24, color: kit.GREEN, maxW: 130 });
@@ -125,14 +125,14 @@ async function pageCollectors(data) {
     const x = gx + (idx % 2) * (gw + 24);
     const y = 168 + Math.floor(idx / 2) * (gh + 12);
     const mine = r.userId && data.targetId && String(r.userId) === String(data.targetId);
-    ctx.fillStyle = mine ? 'rgba(46,204,113,.16)' : 'rgba(255,255,255,.06)';
+    ctx.fillStyle = mine ? 'rgba(139,92,246,.45)' : 'rgba(10,10,10,.82)';
     kit.rr(ctx, x, y, gw, gh, 16); ctx.fill();
-    ctx.strokeStyle = mine ? kit.GREEN : 'rgba(216,180,90,.3)'; ctx.lineWidth = 2;
+    ctx.strokeStyle = mine ? kit.GREEN : 'rgba(245,197,66,.5)'; ctx.lineWidth = 2;
     kit.rr(ctx, x, y, gw, gh, 16); ctx.stroke();
     kit.text(ctx, medals[idx] || `#${idx + 1}`, x + 40, y + 44, { size: 30, align: 'center', maxW: 76 });
     kit.text(ctx, r.name || r.userId, x + 86, y + 32, { weight: 700, size: 26, maxW: gw - 220 });
     kit.text(ctx, `${kit.num(r.count)} شارة · ${kit.num(r.points)} نقطة`, x + 86, y + 56,
-      { size: 19, color: '#8fa294', maxW: gw - 220 });
+      { size: 19, color: '#c9bfe0', maxW: gw - 220 });
   });
   return c.toBuffer('image/png');
 }

@@ -45,7 +45,7 @@ async function renderFree(free, data) {
     memberCount: data.memberCount, memberNumber: data.memberNumber ?? data.memberCount,
   };
   const gradient = free.bg_mode === 'gradient' || free.bg_mode === 'color'
-    ? [hex(free.bg_color, '#07130c'), hex(free.bg_color2 || free.bg_color, '#0d2117')]
+    ? [hex(free.bg_color, '#6d28d9'), hex(free.bg_color2 || free.bg_color, '#8b5cf6')]
     : null;
   const { c, ctx } = kit.canvas(W, H, { accent, gradient });
   if (free.bg_mode === 'image') {
@@ -66,7 +66,7 @@ async function renderFree(free, data) {
     ctx.strokeStyle = accent; ctx.lineWidth = 4;
     kit.rr(ctx, 14, 14, W - 28, H - 28, 26); ctx.stroke();
   }
-  kit.text(ctx, 'MEGZ | WELCOME', 52, 62, { weight: 700, size: 24, color: kit.GREEN, maxW: 420 });
+  kit.text(ctx, 'MEGZ | WELCOME', 52, 62, { weight: 700, size: 24, color: kit.INK, maxW: 420 });
   kit.text(ctx, 'M̷e̷G̷z̷', W - 52, H - 36, { weight: 700, size: 25, color: kit.GOLD, align: 'right', maxW: 160 });
   if (data.serverName) kit.text(ctx, data.serverName, 52, H - 36, { size: 21, color: kit.FAINT, maxW: W - 260 });
 

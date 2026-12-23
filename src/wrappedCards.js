@@ -45,14 +45,14 @@ async function pageTime(data) {
   const slot = bw / 24;
   hours.forEach((v, h) => {
     const bh = Math.max(4, (Number(v) || 0) / max * maxH);
-    ctx.fillStyle = h === r.peakHour ? kit.GOLD : 'rgba(46,204,113,.75)';
+    ctx.fillStyle = h === r.peakHour ? kit.GOLD : 'rgba(196,181,253,.85)';
     kit.rr(ctx, bx + h * slot + 2, baseY - bh, slot - 5, bh, 4); ctx.fill();
   });
   ctx.strokeStyle = 'rgba(255,255,255,.25)'; ctx.lineWidth = 2;
   ctx.beginPath(); ctx.moveTo(bx, baseY + 2); ctx.lineTo(bx + bw, baseY + 2); ctx.stroke();
   [0, 6, 12, 18, 23].forEach((h) => {
     kit.text(ctx, String(h).padStart(2, '0'), bx + h * slot + slot / 2, baseY + 26,
-      { size: 17, color: '#8fa294', align: 'center', maxW: 60 });
+      { size: 17, color: '#c9bfe0', align: 'center', maxW: 60 });
   });
   grid4(ctx, [
     { ar: 'رسايلك', en: 'Messages recorded', value: kit.num(r.messages) },
@@ -74,7 +74,7 @@ async function pageTitle(data) {
   kit.text(ctx, 'لقبك بيعكس أقوى نشاط سجلته السنة دي', W / 2, 386,
     { size: 25, color: kit.MUTED, align: 'center', maxW: W - 160 });
   kit.text(ctx, 'Your title reflects your strongest recorded activity', W / 2, 420,
-    { size: 21, color: '#8fa294', align: 'center', maxW: W - 160 });
+    { size: 21, color: '#c9bfe0', align: 'center', maxW: W - 160 });
   const days = Math.floor((Number(r.voiceSeconds) || 0) / 86400);
   const boxes = [
     { ar: 'أيام فويس', en: 'Days in voice', value: kit.num(days) },
@@ -149,7 +149,7 @@ async function pageSince(data) {
     kit.text(ctx, 'دي أول مرة تفتح ملخصك — ارجع بعد كام جولة وشوف الفرق',
       W / 2, 364, { size: 27, color: kit.MUTED, align: 'center', maxW: W - 140 });
     kit.text(ctx, 'First time opening your recap — check back after a few rounds',
-      W / 2, 402, { size: 21, color: '#8fa294', align: 'center', maxW: W - 140 });
+      W / 2, 402, { size: 21, color: '#c9bfe0', align: 'center', maxW: W - 140 });
     return c.toBuffer('image/png');
   }
   const rankTxt = (s.winRankFrom && s.winRankTo) ? `#${s.winRankFrom} → #${s.winRankTo}` : (s.winRankTo ? `#${s.winRankTo}` : '—');
@@ -172,9 +172,9 @@ async function pageRewards(data) {
   // لوحة احتفالية
   const gx = 52; const gy = 176; const gw = W - gx * 2; const gh = 196;
   const g = ctx.createLinearGradient(gx, gy, gx + gw, gy + gh);
-  g.addColorStop(0, '#0d2b1a'); g.addColorStop(0.55, '#123d24'); g.addColorStop(1, '#2a2108');
+  g.addColorStop(0, '#0a0a0a'); g.addColorStop(0.55, '#2e1065'); g.addColorStop(1, '#4a3205');
   ctx.fillStyle = g; kit.rr(ctx, gx, gy, gw, gh, 24); ctx.fill();
-  ctx.strokeStyle = 'rgba(216,180,90,.6)'; ctx.lineWidth = 2; kit.rr(ctx, gx, gy, gw, gh, 24); ctx.stroke();
+  ctx.strokeStyle = 'rgba(245,197,66,.7)'; ctx.lineWidth = 2; kit.rr(ctx, gx, gy, gw, gh, 24); ctx.stroke();
   // نجوم متناثرة ثابتة (من غير عشوائية عشان الاختبارات مستقرة)
   ctx.fillStyle = 'rgba(255,255,255,.8)';
   for (let idx = 0; idx < 42; idx++) {
