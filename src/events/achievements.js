@@ -12,7 +12,7 @@ const access = require('../access');
 const dialect = require('../dialect');
 const badgeSystem = require('../badgeSystem');
 const { BADGES, byKey, MEMBERSHIP_KEYS } = badgeSystem;
-const { embed, err, EPH, COLOR, memberLabel } = require('../utils');
+const { embed, err, EPH, COLOR } = require('../utils');
 
 const init = () => badgeSystem.ensure();
 
@@ -160,58 +160,74 @@ async function metricsFor(guild, uid) {
   };
 }
 
-async function viewCmd(i) {
-  const u = i.options.getUser('user') || i.user;
-  const [owned, rarityMap, holders] = await Promise.all([
+// بيانات كروت الشارات: مملوكة بندرة + ناقصة بتقدم + جامعين
+async function badgeCardData(i, u) {
+  const [owned, rarityMap, holders, metrics, collectorRows] = await Promise.all([
     badgeSystem.userBadges(i.guild.id, u.id),
     badgeSystem.rarity(i.guild.id),
     badgeSystem.holdersCount(i.guild.id),
+    metricsFor(i.guild, u.id),
+    badgeSystem.collectors(i.guild.id, 10),
   ]);
   const known = owned.filter((o) => byKey[o.key]);
-  const totalPoints = badgeSystem.badgePoints(known.map((o) => o.key));
-  const lines = known.map((o) => {
-    const b = byKey[o.key];
-    const pct = holders > 0 ? Math.round(((rarityMap.get(o.key) || 0) / holders) * 100) : 100;
-    return `${b.icon} **${b.name}** — ${b.desc} · ${b.points} نقطة · مع ${pct}% من الأعضاء`;
-  });
-  const e = embed(
-    lines.length ? lines.join('\n') : 'لسه مفيش أوسمة. جرّب `/badges missing` عشان تشوف اللي قربت منه.',
-    `🏅 أوسمة ${u.username}`,
-  ).setThumbnail(u.displayAvatarURL({ size: 128 }))
-    .setFooter({ text: `المجموع: ${known.length}/${BADGES.length} شارة · ${totalPoints} نقطة` });
-  return i.reply({ embeds: [e] });
+  const ownedKeys = new Set(known.map((o) => o.key));
+  const collectors = await Promise.all(collectorRows.map(async (r) => {
+    const member = i.guild.members.cache.get(String(r.userId))
+      || await i.guild.members.fetch(String(r.userId)).catch(() => null);
+    const user = member?.user
+      || await i.client.users.fetch(String(r.userId)).catch(() => null);
+    return {
+      userId: r.userId,
+      name: member?.displayName || user?.globalName || user?.username || String(r.userId),
+      count: r.count,
+      points: r.points,
+    };
+  }));
+  const rankIdx = collectorRows.findIndex((r) => String(r.userId) === String(u.id));
+  return {
+    username: u.username,
+    avatarUrl: u.displayAvatarURL({ extension: 'png', size: 256 }),
+    guildName: i.guild.name,
+    targetId: u.id,
+    totalBadges: BADGES.length,
+    totalPoints: badgeSystem.badgePoints(known.map((o) => o.key)),
+    collectorRank: rankIdx >= 0 ? rankIdx + 1 : null,
+    owned: known.map((o) => ({
+      badge: byKey[o.key],
+      rarityPct: holders > 0 ? Math.round(((rarityMap.get(o.key) || 0) / holders) * 100) : 100,
+    })),
+    missing: BADGES.filter((b) => !ownedKeys.has(b.key)).map((b) => {
+      const p = badgeSystem.progressFor(b, metrics);
+      return { badge: b, secret: !!b.secret, current: p.current, target: p.target, ratio: p.ratio };
+    }),
+    collectors,
+  };
 }
 
-async function missingCmd(i) {
+// عرض كروت بصفحات (خاص) — view يبدأ بالنظرة العامة، missing بالناقصة،
+// collectors بلوحة الجامعين. لو الرسم وقع، إمبد نصي بديل.
+async function badgesCmd(i, startKind) {
   const u = i.options.getUser('user') || i.user;
-  const [owned, metrics] = await Promise.all([
-    badgeSystem.userBadges(i.guild.id, u.id),
-    metricsFor(i.guild, u.id),
-  ]);
-  const ownedKeys = new Set(owned.map((o) => o.key));
-  const missing = BADGES.filter((b) => !ownedKeys.has(b.key));
-  if (!missing.length) {
-    return i.reply({ embeds: [embed('🎉 جمع كل الشارات! مفيش حاجة ناقصة.', `🏅 شارات ${u.username}`)] });
+  await i.deferReply({ flags: EPH });
+  try {
+    const data = await badgeCardData(i, u);
+    const badgeCards = require('../badgeCards');
+    const startPage = startKind === 'missing' ? 1
+      : startKind === 'collectors' ? badgeCards.totalPages(data) - 1 : 0;
+    const payload = await require('../cardPager').start('bdg', i.user.id, data, startPage);
+    return i.editReply(payload);
+  } catch (e) {
+    console.error('[achievements:badge-cards]', e.message);
+    const owned = await badgeSystem.userBadges(i.guild.id, u.id).catch(() => []);
+    const known = owned.filter((o) => byKey[o.key]);
+    const lines = known.map((o) => `${byKey[o.key].icon} **${byKey[o.key].name}** — ${byKey[o.key].points} نقطة`);
+    const e2 = embed(
+      lines.length ? lines.join('\n') : 'لسه مفيش أوسمة.',
+      `🏅 أوسمة ${u.username}`,
+    ).setThumbnail(u.displayAvatarURL({ size: 128 }))
+      .setFooter({ text: `المجموع: ${known.length}/${BADGES.length} شارة` });
+    return i.editReply({ embeds: [e2] });
   }
-  const lines = missing.map((b) => {
-    if (b.secret) return '🔒 **شارة سرية** — اكتشفها بنفسك!';
-    const p = badgeSystem.progressFor(b, metrics);
-    const bar = '█'.repeat(Math.round(p.ratio * 10)) + '░'.repeat(10 - Math.round(p.ratio * 10));
-    return `${b.icon} **${b.name}** — ${b.desc}\n\`${bar}\` ${p.current.toLocaleString('en-US')}/${p.target.toLocaleString('en-US')} · ${b.points} نقطة`;
-  });
-  const e = embed(lines.join('\n'), `🎯 الشارات الناقصة — ${u.username}`)
-    .setThumbnail(u.displayAvatarURL({ size: 128 }))
-    .setFooter({ text: `معاه ${ownedKeys.size}/${BADGES.length} شارة` });
-  return i.reply({ embeds: [e] });
-}
-
-async function collectorsCmd(i) {
-  const rows = await badgeSystem.collectors(i.guild.id, 10);
-  if (!rows.length) return i.reply({ embeds: [embed('لسه محدش جمع شارات في السيرفر ده.', '🏅 لوحة جامعي الشارات')] });
-  const medal = (x) => ['🥇', '🥈', '🥉'][x] || `**${x + 1}.**`;
-  const lines = await Promise.all(rows.map(async (r, x) =>
-    `${medal(x)} ${await memberLabel(i.guild, r.userId)} — ${r.count} شارة · ${r.points} نقطة`));
-  return i.reply({ embeds: [embed(lines.join('\n'), '🏅 لوحة جامعي الشارات')] });
 }
 
 const cmds = [{
@@ -225,9 +241,9 @@ const cmds = [{
     if (!i.guild) return i.reply({ embeds: [err('الأمر ده جوه السيرفر بس.')], flags: EPH });
     await init();
     const sub = i.options.getSubcommand();
-    if (sub === 'missing') return missingCmd(i);
-    if (sub === 'collectors') return collectorsCmd(i);
-    return viewCmd(i);
+    if (sub === 'missing') return badgesCmd(i, 'missing');
+    if (sub === 'collectors') return badgesCmd(i, 'collectors');
+    return badgesCmd(i, 'view');
   },
 }];
 

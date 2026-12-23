@@ -212,8 +212,8 @@ module.exports = [
           const owned = new Set(prefs?.ownedThemes || []);
           const isOwner = String(i.guild.ownerId) === i.user.id;
           const lines = rt.THEMES.map((t) => {
-            const state = owned.has(t.key) ? '✅ مملوك' : t.ownerOnly ? (isOwner ? '👑 حصري ليك — مجاني' : '👑 حصري لصاحب السيرفر') : `**${t.price.toLocaleString()}** عملة`;
-            return `${owned.has(t.key) ? '✅' : t.ownerOnly ? '👑' : '🎨'} **${t.nameAr}** (\`${t.key}\`) — ${state}`;
+            const state = owned.has(t.key) ? '✅ مملوك' : t.rewardOnly ? '🎁 هدية Wrapped' : t.ownerOnly ? (isOwner ? '👑 حصري ليك — مجاني' : '👑 حصري لصاحب السيرفر') : `**${t.price.toLocaleString()}** عملة`;
+            return `${owned.has(t.key) ? '✅' : t.rewardOnly ? '🎁' : t.ownerOnly ? '👑' : '🎨'} **${t.nameAr}** (\`${t.key}\`) — ${state}`;
           });
           const boostUntil = prefs?.xpBoostUntil && new Date(prefs.xpBoostUntil) > new Date()
             ? ` — شغال لحد <t:${Math.floor(new Date(prefs.xpBoostUntil).getTime() / 1000)}:R>` : '';
@@ -221,7 +221,7 @@ module.exports = [
           lines.push('', `رصيدك: **${Number(me.balance).toLocaleString()}** عملة`, 'للشراء والتفعيل: خيار `buy` باسم الثيم — والدابل من خيار `shop`.');
           return i.reply({ embeds: [embed(lines.join('\n'), '🛍️ متجر بطاقة الرانك')], flags: EPH });
         } catch (e) {
-          if (e.code && ['UNKNOWN_THEME', 'OWNER_ONLY', 'INSUFFICIENT'].includes(e.code)) {
+          if (e.code && ['UNKNOWN_THEME', 'OWNER_ONLY', 'REWARD_ONLY', 'INSUFFICIENT'].includes(e.code)) {
             return i.reply({ embeds: [err(e.message)], flags: EPH });
           }
           console.error('[rank:shop]', e.message);

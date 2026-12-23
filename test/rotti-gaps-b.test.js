@@ -19,7 +19,8 @@ test('theme catalog: unique keys, sane prices, presets exist', () => {
   assert.strictEqual(royal.ownerOnly, true);
   assert.strictEqual(royal.price, 0);
   assert.strictEqual(rt.THEMES.filter((t) => t.ownerOnly).length, 1);
-  assert.ok(rt.THEMES.filter((t) => !t.ownerOnly).every((t) => t.price > 0));
+  assert.ok(rt.THEMES.filter((t) => !t.ownerOnly && !t.rewardOnly).every((t) => t.price > 0));
+  assert.strictEqual(rt.themeByKey('wrapped_gold').rewardOnly, true);
   assert.strictEqual(rt.DOUBLE_XP.hours, 24);
   assert.ok(rt.DOUBLE_XP.price > 0);
   assert.strictEqual(rt.MAX_SELECTED_BADGES, 6);

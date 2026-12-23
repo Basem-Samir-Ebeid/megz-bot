@@ -168,18 +168,53 @@ async function getRecap(gid, uid, year = new Date().getFullYear()) {
     );
     if (t.rows[0]) recap.topGame = { game: t.rows[0].game, wins: Number(t.rows[0].wins) || 0 };
   } catch { /* جدول game_wins لسه ما اتعملش — topGame يفضل null */ }
+  // إضافات الكروت متعددة الصفحات — كلها best-effort، غياب أي جدول مش خطأ
+  recap.voiceHours = Array(24).fill(0);
+  recap.gamesTried = 0; recap.winRank = null; recap.voiceRank = null;
+  recap.level = 0; recap.xp = 0; recap.coins = 0;
+  recap.badgesCount = 0; recap.badgePoints = 0;
+  const soft = async (sql, params) => { try { return (await db.q(sql, params)).rows; } catch { return []; } };
+  const [hours, tried, winRank, voiceRank, userRow, badgeRows] = await Promise.all([
+    soft('SELECT hour, seconds FROM wrapped_voice_hours WHERE guild_id=$1 AND user_id=$2 AND year=$3', [gid, uid, y]),
+    soft('SELECT COUNT(DISTINCT game)::int AS n FROM game_wins WHERE guild_id=$1 AND user_id=$2', [gid, uid]),
+    soft(`SELECT COUNT(*)::int + 1 AS r FROM (
+            SELECT user_id, SUM(wins) AS w FROM game_wins WHERE guild_id=$1 GROUP BY user_id
+          ) t WHERE t.w > (SELECT COALESCE(SUM(wins),0) FROM game_wins WHERE guild_id=$1 AND user_id=$2)`, [gid, uid]),
+    soft(`SELECT COUNT(*)::int + 1 AS r FROM wrapped_yearly
+          WHERE guild_id=$1 AND year=$3 AND voice_seconds > $2`, [gid, recap.voiceSeconds, y]),
+    soft('SELECT level, xp, balance FROM users WHERE guild_id=$1 AND user_id=$2', [gid, uid]),
+    soft('SELECT badge FROM badges WHERE guild_id=$1 AND user_id=$2', [gid, uid]),
+  ]);
+  for (const r of hours) {
+    const h = Number(r.hour);
+    if (h >= 0 && h < 24) recap.voiceHours[h] = Number(r.seconds) || 0;
+  }
+  recap.gamesTried = Number(tried[0]?.n) || 0;
+  if (recap.gameWins > 0 && winRank[0]) recap.winRank = Number(winRank[0].r) || null;
+  if (recap.voiceSeconds > 0 && voiceRank[0]) recap.voiceRank = Number(voiceRank[0].r) || null;
+  recap.level = Number(userRow[0]?.level) || 0;
+  recap.xp = Number(userRow[0]?.xp) || 0;
+  recap.coins = Number(userRow[0]?.balance) || 0;
+  recap.badgesCount = badgeRows.length;
+  try { recap.badgePoints = require('./badgeSystem').badgePoints(badgeRows.map((r) => r.badge)); } catch { /* صفر */ }
+
   const snap = prev.rows[0]?.snapshot;
   if (snap && typeof snap === 'object') {
     recap.sinceLast = {
       messages: Math.max(0, recap.messages - (Number(snap.messages) || 0)),
       voiceSeconds: Math.max(0, recap.voiceSeconds - (Number(snap.voice_seconds ?? snap.voiceSeconds) || 0)),
       gameWins: Math.max(0, recap.gameWins - (Number(snap.game_wins ?? snap.gameWins) || 0)),
+      winRankFrom: snap.winRank != null ? Number(snap.winRank) : null,
+      winRankTo: recap.winRank,
     };
   }
   await db.q(`INSERT INTO wrapped_views(guild_id,user_id,year,snapshot,viewed_at) VALUES($1,$2,$3,$4,NOW())
     ON CONFLICT (guild_id,user_id,year)
     DO UPDATE SET snapshot = EXCLUDED.snapshot, viewed_at = NOW()`,
-    [gid, uid, y, JSON.stringify({ messages: recap.messages, voiceSeconds: recap.voiceSeconds, gameWins: recap.gameWins })]);
+    [gid, uid, y, JSON.stringify({
+      messages: recap.messages, voiceSeconds: recap.voiceSeconds,
+      gameWins: recap.gameWins, winRank: recap.winRank,
+    })]);
   return recap;
 }
 

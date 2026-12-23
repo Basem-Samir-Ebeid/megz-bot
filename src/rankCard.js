@@ -42,6 +42,7 @@ const RANK_PRESETS = {
   carbon: ['#050505', '#232323', '#9e9e9e'],
   emerald_night: ['#02120b', '#0a3d24', '#00e676'],
   royal_gold: ['#140d02', '#4a3205', '#ffd54f'],
+  wrapped_gold: ['#07130c', '#14532d', '#d8b45a'],
 };
 
 async function rankCard({ username, avatarUrl, level, xp, need, rank, vlevel, bg, color, prestige, preset, coins, weeklyPoints, badges, badgePoints }) {

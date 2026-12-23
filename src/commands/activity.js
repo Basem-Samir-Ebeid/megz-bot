@@ -1,7 +1,7 @@
 // أوامر النشاط العميق: /mystats (نشاطي) + /activity (توب / قناة / خريطة حرارة)
 // البيانات من src/activity.js (voice_activity_hourly + message_activity_daily).
 // ملحوظة: اسم /top محجوز أصلًا في economy.js، فالتوب هنا /activity top.
-const { SlashCommandBuilder: B, PermissionFlagsBits: P, InteractionContextType, AttachmentBuilder } = require('discord.js');
+const { SlashCommandBuilder: B, PermissionFlagsBits: P, InteractionContextType } = require('discord.js');
 const activity = require('../activity');
 const access = require('../access');
 const wrapped = require('../wrapped');
@@ -101,46 +101,46 @@ async function heatmapCmd(i) {
   return i.editReply({ embeds: [e] });
 }
 
-// ملخص السنة (Wrapped): رد عام قابل للمشاركة + كارت صورة.
-// اللي بيشوف الملخص بياخد شارة wrapped_fan السرية (مرة واحدة).
+// ملخص السنة (Wrapped): كروت متعددة الصفحات خاصة (ephemeral) بأزرار
+// تنقّل ومشاركة. أول مشاهدة لملخصك بتديك شارة wrapped_fan السرية
+// وثيم كارت الرانك wrapped_gold. لو الرسم وقع، إمبد نصي بديل.
 async function wrappedCmd(i) {
   if (!(await gate(i))) return;
-  await i.deferReply();
+  await i.deferReply({ flags: EPH });
   const user = i.options.getUser('user') || i.user;
   const nowYear = new Date().getFullYear();
   const year = Math.min(nowYear, Math.max(2020, i.options.getInteger('year') || nowYear));
   const recap = await wrapped.getRecap(i.guild.id, user.id, year);
-  // شارة سرية للي شاف الملخص — فشلها ما يوقّعش الرد
-  await badgeSystem.awardBadge(i.guild.id, i.user.id, 'wrapped_fan').catch(() => {});
-  const e = embed(
-    `${wrapped.titleFor(recap)}\n`
-    + `💬 **${recap.messages.toLocaleString('en-US')}** رسالة · `
-    + `🎙️ **${fmtHours(recap.voiceSeconds)}** صوت · `
-    + `🏆 **${recap.gameWins}** فوز في الألعاب\n`
-    + `🕐 أنشط ساعة: **${wrapped.hourLabel(recap.peakHour)}**`
-    + (recap.topGame ? ` · 🎮 أكتر لعبة كسب فيها: **${recap.topGame.game}** (${recap.topGame.wins} فوز)` : ''),
-    `🎁 ملخص ${year} — ${user.username} | ${year} Wrapped`,
-  ).setThumbnail(user.displayAvatarURL());
-  if (recap.sinceLast && (recap.sinceLast.messages || recap.sinceLast.voiceSeconds || recap.sinceLast.gameWins)) {
-    e.addFields({
-      name: '📈 من آخر مرة شفت الملخص',
-      value: `+${recap.sinceLast.messages.toLocaleString('en-US')} رسالة · +${fmtHours(recap.sinceLast.voiceSeconds)} صوت · +${recap.sinceLast.gameWins} فوز`,
-      inline: false,
-    });
+  const reward = { badgeNew: false, themeNew: false };
+  if (user.id === i.user.id) {
+    reward.badgeNew = await badgeSystem.awardBadge(i.guild.id, i.user.id, 'wrapped_fan').catch(() => false);
+    reward.themeNew = await require('../rankThemes').grantTheme(i.guild.id, i.user.id, 'wrapped_gold').catch(() => false);
+    if (reward.badgeNew) { recap.badgesCount += 1; recap.badgePoints += badgeSystem.byKey.wrapped_fan.points; }
   }
-  const files = [];
+  const data = {
+    username: user.username,
+    avatarUrl: user.displayAvatarURL({ extension: 'png', size: 256 }),
+    guildName: i.guild.name,
+    year,
+    recap,
+    reward,
+  };
   try {
-    const buf = await wrapped.wrappedCard({
-      username: user.username,
-      avatarUrl: user.displayAvatarURL({ extension: 'png', size: 256 }),
-      year,
-      recap,
-      guildName: i.guild.name,
-    });
-    files.push(new AttachmentBuilder(buf, { name: `wrapped-${year}.png` }));
-    e.setImage(`attachment://wrapped-${year}.png`);
-  } catch (err2) { console.error('[activity:wrapped-card]', err2.message); }
-  return i.editReply({ embeds: [e], files });
+    const payload = await require('../cardPager').start('wrp', i.user.id, data, 0);
+    return i.editReply(payload);
+  } catch (err2) {
+    console.error('[activity:wrapped-cards]', err2.message);
+    const e = embed(
+      `${wrapped.titleFor(recap)}\n`
+      + `💬 **${recap.messages.toLocaleString('en-US')}** رسالة · `
+      + `🎙️ **${fmtHours(recap.voiceSeconds)}** صوت · `
+      + `🏆 **${recap.gameWins}** فوز في الألعاب\n`
+      + `🕐 أنشط ساعة: **${wrapped.hourLabel(recap.peakHour)}**`
+      + (recap.topGame ? ` · 🎮 أكتر لعبة كسب فيها: **${recap.topGame.game}** (${recap.topGame.wins} فوز)` : ''),
+      `🎁 ملخص ${year} — ${user.username} | ${year} Wrapped`,
+    ).setThumbnail(user.displayAvatarURL());
+    return i.editReply({ embeds: [e] });
+  }
 }
 
 module.exports = [
