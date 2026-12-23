@@ -5,6 +5,7 @@ const { endGiveaway } = require('../giveaway');
 const { startHeartbeat } = require('../heartbeat');
 const { startJobs } = require('../jobs');
 const { startPaymentNotify } = require('../paymentNotify');
+const botRole = require('../botRole');
 
 // فحص محلي لحمولة الأوامر قبل النشر: بيكشف مخالفات حدود ديسكورد بدقة (أوصاف/أسماء/اختيارات/عدد الأوامر)
 // بدل رسالة الـ API المبهمة «0[BASE_TYPE_MAX_LENGTH]: Must be 130 or fewer» — ودي كانت بتظهر لأن عدد
@@ -80,13 +81,15 @@ module.exports = {
     await db.init();
     console.log(`✅ M̷e̷G̷z̷ شغال كـ ${client.user.tag} | ${client.guilds.cache.size} سيرفر`);
 
-    require('../invites').init(client);
+    const isMain = botRole.me.id === 'main';
+    if (isMain) require('../invites').init(client);
     startHeartbeat(client);
-    startPaymentNotify(client);
+    if (isMain) startPaymentNotify(client);
     startJobs(client);
-    try { require('../commands/games').startContinuous(client); } catch (e) { console.error('[contgame]', e.message); }
+    if (isMain) { try { require('../commands/games').startContinuous(client); } catch (e) { console.error('[contgame]', e.message); } }
 
-    client.user.setPresence({ activities: [{ name: '/help | M̷e̷G̷z̷', type: ActivityType.Playing }], status: 'online' });
+    const presence = { main: '/help | M̷e̷G̷z̷', music: '🎧 موسيقى | /play', quran: '📻 إذاعة القرآن الكريم', voice: '🎙️ حارس الصوت' }[botRole.me.role];
+    client.user.setPresence({ activities: [{ name: presence, type: ActivityType.Playing }], status: 'online' });
 
     // نشر الأوامر — بس عند تغيّرها: بنقارن هاش sha256 للبيانات بالمحفوظ في bot_meta وبنتخطى الـ REST PUT لو متطابق.
     // FORCE_COMMAND_DEPLOY=1 بيفرض إعادة النشر. بعد كل نشر ناجح بنحفظ الهاش + ميتاداتا الأوامر كاملة (الداشبورد بيقراها من bot_meta).
@@ -96,7 +99,7 @@ module.exports = {
       await db.q('CREATE TABLE IF NOT EXISTS bot_meta (key TEXT PRIMARY KEY, value JSONB, updated_at TIMESTAMPTZ DEFAULT now())');
       let storedHash = null;
       try {
-        const { rows } = await db.q("SELECT value FROM bot_meta WHERE key='commands_hash'");
+        const { rows } = await db.q('SELECT value FROM bot_meta WHERE key=$1', [`commands_hash:${botRole.me.id}`]);
         const v = rows[0]?.value;
         storedHash = typeof v === 'string' ? v : (v?.hash || null);
       } catch { storedHash = null; } // فشل القراءة مش سبب لتعطيل النشر
@@ -128,14 +131,15 @@ module.exports = {
           description: c.description || '',
           options: (c.options || []).map((o) => ({ name: o.name, description: o.description || '', type: o.type, required: !!o.required })),
         }));
-        await db.q("INSERT INTO bot_meta(key,value) VALUES('commands_hash',$1::jsonb) ON CONFLICT (key) DO UPDATE SET value=EXCLUDED.value, updated_at=now()", [JSON.stringify(hash)]);
-        await db.q("INSERT INTO bot_meta(key,value) VALUES('commands',$1::jsonb) ON CONFLICT (key) DO UPDATE SET value=EXCLUDED.value, updated_at=now()", [JSON.stringify(meta)]);
+        await db.q("INSERT INTO bot_meta(key,value) VALUES($1,$2::jsonb) ON CONFLICT (key) DO UPDATE SET value=EXCLUDED.value, updated_at=now()", [`commands_hash:${botRole.me.id}`, JSON.stringify(hash)]);
+        if (isMain) await db.q("INSERT INTO bot_meta(key,value) VALUES('commands',$1::jsonb) ON CONFLICT (key) DO UPDATE SET value=EXCLUDED.value, updated_at=now()", [JSON.stringify(meta)]);
       }
     } catch (e) {
       console.error('❌ فشل نشر الأوامر:', e.message);
     }
 
-    // فحص السحوبات المنتهية
+    // فحص السحوبات المنتهية (الأساسي بس)
+    if (!isMain) return;
     setInterval(async () => {
       try {
         const { rows } = await db.q('SELECT * FROM giveaways WHERE ended=FALSE AND ends_at<=NOW()');

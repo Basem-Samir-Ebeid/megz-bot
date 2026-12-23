@@ -1,4 +1,5 @@
 const { Routes } = require('discord.js');
+const botRole = require('./botRole');
 const db = require('./db');
 const cfg = require('./config');
 const access = require('./access');
@@ -131,10 +132,12 @@ function startJobs(client) {
     setTimeout(run, first);
     setInterval(run, every);
   };
+  if (botRole.me.role !== 'main' && botRole.me.role !== 'quran') return; // مهام العيلة: الأساسي + إذاعة القرآن بس
+  if (botRole.me.role === 'quran') { safe('quranradio', (c) => require('./quranRadio').tick(c), 30000, 25000); return; }
   safe('prune', pruneLogs, 24 * 3600000, 90000);
   safe('islamic', (c) => require('./islamic').periodic(c), 60000, 55000);
   safe('prayer', (c) => require('./islamic').prayerJob(c), 60000, 50000);
-  safe('quranradio', (c) => require('./quranRadio').tick(c), 30000, 25000);
+  if (botRole.me.role === 'quran') safe('quranradio', (c) => require('./quranRadio').tick(c), 30000, 25000); // إذاعة القرآن على بوتها بس
   safe('stats', statsJob, 10 * 60000, 30000);
   safe('voiceonline', voiceOnlineJob, 10 * 60000, 40000);
   safe('voice', (c) => require('./levels').voiceTick(c), 60000, 45000);
