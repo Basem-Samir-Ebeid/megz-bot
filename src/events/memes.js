@@ -57,6 +57,36 @@ const okImg = (u) => {
   return /^https:\/\/([a-z0-9-]+\.)*(telesco\.pe|telegram\.org)\/[^\s]+$/i.test(u);
 };
 
+// تحقق حي قبل النشر: رابط شكله سليم ممكن يكون ميت (بوست اتمسح، توقيع preview انتهى،
+// صورة imgur اتشالت) وساعتها ديسكورد بيعرض مكان رمادي فاضي. بنجرب HEAD (ولو السيرفر رفضه
+// GET جزئي) ونتأكد إن الرد ناجح ونوعه صورة وحجمه مش placeholder صغير.
+function imageVerdict({ status, contentType, contentLength } = {}) {
+  if (!status || status < 200 || status >= 300) return false;
+  const ct = String(contentType || '').toLowerCase();
+  if (ct && !ct.startsWith('image/') && ct !== 'application/octet-stream') return false;
+  const len = Number(contentLength);
+  if (Number.isFinite(len) && len > 0 && len < 2048) return false; // placeholder/صورة محذوفة
+  return true;
+}
+async function imageAlive(url, fetchImpl = fetch) {
+  const opts = { headers: { 'User-Agent': BROWSER_UA, Accept: 'image/*' }, signal: AbortSignal.timeout(6000), redirect: 'follow' };
+  try {
+    let r = await fetchImpl(url, { ...opts, method: 'HEAD' });
+    if (r.status === 405 || r.status === 501) { // سيرفرات بترفض HEAD
+      r = await fetchImpl(url, { ...opts, method: 'GET', headers: { ...opts.headers, Range: 'bytes=0-0' } });
+      try { await r.body?.cancel(); } catch { /* */ }
+      // رد الـRange بيبقى 206 وحجمه 1 بايت — بنحكم على النوع والحالة بس
+      return imageVerdict({ status: r.status === 206 ? 200 : r.status, contentType: r.headers.get('content-type') });
+    }
+    return imageVerdict({ status: r.status, contentType: r.headers.get('content-type'), contentLength: r.headers.get('content-length') });
+  } catch { return false; }
+}
+// أول رابط عايش من المرشحين (الأصلي ثم أكبر preview) — null لو كله ميت
+async function firstAliveImage(urls, fetchImpl = fetch) {
+  for (const u of urls.filter(Boolean)) if (await imageAlive(u, fetchImpl)) return u;
+  return null;
+}
+
 function parseSubs(c) {
   return String(c.subreddits || '').split(/[,،\s]+/).map((x) => x.replace(/^r\//i, '').trim()).filter((x) => /^[A-Za-z0-9_]{2,30}$/.test(x)).slice(0, 8);
 }
@@ -94,18 +124,26 @@ async function refreshSeen(gid, id) {
 async function cleanupSeen(gid) {
   await db.q(`DELETE FROM meme_seen WHERE guild_id=$1 AND seen_at < NOW() - INTERVAL '${SEEN_KEEP_DAYS} days'`, [gid]).catch(() => {});
 }
-// ممر إعادة التدوير: لو كل المرشحين اتنشروا قبل كده، بنختار صاحب أقدم seen_at بدل ما نعطّل الخدمة
+async function seenSet(gid, ids) {
+  if (!ids.length) return new Set();
+  const { rows } = await db.q('SELECT post_id FROM meme_seen WHERE guild_id=$1 AND post_id = ANY($2)', [gid, ids]);
+  return new Set(rows.map((r) => r.post_id));
+}
+// ممر إعادة التدوير: لو كل المرشحين اتنشروا قبل كده، بنختار صاحب أقدم seen_at بدل ما نعطّل الخدمة.
+// الصورة بتتفحص هنا كمان (مرشحي التجميعة ممكن يكونوا من غير فحص) والميت بيترحل لآخر الطابور.
 async function pickRecycled(gid, cands) {
   if (!cands.length) return null;
   const { rows } = await db.q('SELECT post_id, seen_at FROM meme_seen WHERE guild_id=$1 AND post_id = ANY($2)', [gid, cands.map((x) => x.seenId)]);
   const at = new Map(rows.map((r) => [r.post_id, new Date(r.seen_at).getTime()]));
-  let best = null;
-  for (const cand of cands) {
-    const t = at.get(cand.seenId);
-    if (t === undefined) { if (await claimSeen(gid, cand.seenId)) return cand; continue; } // اتفك حجزها بين الممرين (اتنضفت) — احجزها وانشرها كميم جديد
-    if (!best || t < best.t) best = { cand, t };
+  const ordered = [...cands].sort((a, b) => (at.get(a.seenId) ?? 0) - (at.get(b.seenId) ?? 0));
+  for (const cand of ordered.slice(0, 8)) {
+    const alive = await firstAliveImage([cand.url, Array.isArray(cand.preview) ? cand.preview[cand.preview.length - 1] : null]);
+    if (!alive) { console.log('[memes] skip dead image (recycled)', cand.url); await refreshSeen(gid, cand.seenId); continue; }
+    cand.url = alive;
+    if (at.get(cand.seenId) === undefined) { if (await claimSeen(gid, cand.seenId)) return cand; continue; } // اتفك حجزها بين الممرين (اتنضفت) — احجزها وانشرها كميم جديد
+    return { ...cand, recycled: true };
   }
-  return best ? { ...best.cand, recycled: true } : null;
+  return null;
 }
 
 async function pickMeme(gid, subs) {
@@ -118,9 +156,15 @@ async function pickMeme(gid, subs) {
       if (!r.ok) continue;
       j = await r.json();
     } catch { continue; }
-    for (const m of (j.memes || []).sort(() => Math.random() - 0.5)) {
-      if (!m || m.nsfw || m.spoiler || !okImg(m.url) || !m.postLink) continue;
-      const cand = { ...m, seenId: String(m.postLink).split('/').pop() };
+    const cands = (j.memes || []).filter((m) => m && !m.nsfw && !m.spoiler && okImg(m.url) && m.postLink)
+      .map((m) => ({ ...m, seenId: String(m.postLink).split('/').pop() })).sort(() => Math.random() - 0.5);
+    const seen = await seenSet(gid, cands.map((x) => x.seenId)).catch(() => new Set());
+    for (const cand of cands) {
+      if (seen.has(cand.seenId)) { pool.push(cand); continue; } // اتنشر قبل كده — للتجميعة بس، فحصه عند التدوير
+      // صورة ميتة: بنعلّمها «اتشافت» عشان منعيدش فحصها كل مرة، وبنكمل للي بعده
+      const alive = await firstAliveImage([cand.url, Array.isArray(cand.preview) ? cand.preview[cand.preview.length - 1] : null]);
+      if (!alive) { console.log('[memes] skip dead image', cand.url); await claimSeen(gid, cand.seenId).catch(() => false); continue; }
+      cand.url = alive;
       pool.push(cand);
       if (await claimSeen(gid, cand.seenId)) return cand;
     }
@@ -149,8 +193,11 @@ async function pickTelegram(gid, channels) {
     }
     const seenPost = new Set();
     const cands = found.filter((x) => !seenPost.has(x.postLink) && seenPost.add(x.postLink)).sort(() => Math.random() - 0.5);
-    for (const cand of cands) {
-      const full = { ...cand, seenId: `tg:${ch}:${String(cand.postLink).split('/').pop()}` };
+    const fulls = cands.map((cand) => ({ ...cand, seenId: `tg:${ch}:${String(cand.postLink).split('/').pop()}` }));
+    const seen = await seenSet(gid, fulls.map((x) => x.seenId)).catch(() => new Set());
+    for (const full of fulls) {
+      if (seen.has(full.seenId)) { pool.push(full); continue; }
+      if (!(await imageAlive(full.url))) { console.log('[memes] skip dead image', full.url); await claimSeen(gid, full.seenId).catch(() => false); continue; }
       pool.push(full);
       if (await claimSeen(gid, full.seenId)) return full;
     }
@@ -163,7 +210,10 @@ async function pickQueued(gid) {
   const { rows } = await db.q('SELECT id,image_url,channel_id FROM meme_queue WHERE guild_id=$1 AND used_at IS NULL ORDER BY queued_at ASC,id ASC LIMIT 5', [gid]);
   for (const row of rows) {
     const { rows: claimed } = await db.q('UPDATE meme_queue SET used_at=NOW() WHERE id=$1 AND used_at IS NULL RETURNING 1', [row.id]);
-    if (claimed.length) return { title: '', url: row.image_url, postLink: null, fromQueue: true, queueChannelId: row.channel_id, queueId: row.id };
+    if (!claimed.length) continue;
+    // روابط مرفقات ديسكورد موقعة وبتنتهي — الميت بيفضل «مستخدم» وبنجرب اللي بعده في الطابور
+    if (!(await imageAlive(row.image_url))) { console.log('[memes] skip dead queued image', row.image_url); continue; }
+    return { title: '', url: row.image_url, postLink: null, fromQueue: true, queueChannelId: row.channel_id, queueId: row.id };
   }
   return null;
 }
@@ -226,3 +276,5 @@ module.exports = [{
   },
 }];
 module.exports.sweepGuild = sweepGuild; module.exports.parseTimes = parseTimes;
+module.exports.okImg = okImg; module.exports.imageVerdict = imageVerdict;
+module.exports.imageAlive = imageAlive; module.exports.firstAliveImage = firstAliveImage;
