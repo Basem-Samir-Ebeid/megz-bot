@@ -1,16 +1,18 @@
 // ============================================================
 // Card Kit — نظام تصميم كروت MeGz الموحّد (كل كروت الخدمات)
-// هوية MeGz الأصلية: أوبسيديان غامق + أخضر زمردي + دهبي.
+// هوية MeGz: موف أساسي + لوحات سودا (هودي البوت) + أبيض + دهبي التاج.
 // ============================================================
 const { createCanvas, loadImage, GlobalFonts } = require('@napi-rs/canvas');
 const path = require('path');
 const { fetchImageBuffer } = require('./safeImage');
 
-const GOLD = '#d8b45a';
-const GREEN = '#2ecc71';
-const INK = '#0b0f0d';
-const MUTED = '#b9c4bb';
-const FAINT = '#8fa294';
+const GOLD = '#f5c542';
+const PURPLE = '#8b5cf6';
+const PURPLE_LIGHT = '#c4b5fd';
+const GREEN = PURPLE_LIGHT; // اسم قديم للتوافق — القيمة موف فاتح
+const INK = '#0a0a0a';
+const MUTED = '#e9e4f5';
+const FAINT = '#c9bfe0';
 const isHex = (c) => /^#[0-9a-f]{6}$/i.test(c || '');
 const accentOf = (c, d = GOLD) => (isHex(c) ? c : d);
 const FONT = 'MegzCairo, Cairo, sans-serif';
@@ -49,11 +51,12 @@ function fit(ctx, text, weight, size, maxW) {
 
 function text(ctx, str, x, y, { weight = 400, size = 26, color = '#fff', align = 'left', maxW = 900 } = {}) {
   ctx.textAlign = align;
+  ctx.shadowColor = 'rgba(0,0,0,.45)'; ctx.shadowBlur = 6; ctx.shadowOffsetY = 2;
   ctx.fillStyle = color;
   ctx.fillText(fit(ctx, str, weight, size, maxW), x, y);
 }
 
-// خلفية الكارت الموحّدة: تدرّج أوبسيديان/زمردي + هالات + إطار.
+// خلفية الكارت الموحّدة: تدرّج موف + هالات دهبي/موف فاتح + إطار دهبي.
 // gradient اختياري [من, ل] لثيمات الرانك/البروفايل المختارة من العضو.
 function canvas(W, H, { accent = GOLD, gradient = null } = {}) {
   fonts();
@@ -61,18 +64,18 @@ function canvas(W, H, { accent = GOLD, gradient = null } = {}) {
   const ctx = c.getContext('2d');
   const g = ctx.createLinearGradient(0, 0, W, H);
   if (gradient && gradient[0] && gradient[1]) {
-    g.addColorStop(0, gradient[0]); g.addColorStop(0.55, gradient[1]); g.addColorStop(1, INK);
+    g.addColorStop(0, gradient[0]); g.addColorStop(0.55, gradient[1]); g.addColorStop(1, gradient[0]);
   } else {
-    g.addColorStop(0, '#07130c'); g.addColorStop(0.55, '#0d2117'); g.addColorStop(1, INK);
+    g.addColorStop(0, '#6d28d9'); g.addColorStop(0.55, '#8b5cf6'); g.addColorStop(1, '#5b21b6');
   }
   ctx.fillStyle = g; ctx.fillRect(0, 0, W, H);
   const halo = ctx.createRadialGradient(W - 140, 30, 10, W - 140, 30, 460);
-  halo.addColorStop(0, 'rgba(216,180,90,.32)'); halo.addColorStop(1, 'rgba(216,180,90,0)');
+  halo.addColorStop(0, 'rgba(245,197,66,.35)'); halo.addColorStop(1, 'rgba(245,197,66,0)');
   ctx.fillStyle = halo; ctx.fillRect(0, 0, W, H);
   const halo2 = ctx.createRadialGradient(60, H - 40, 10, 60, H - 40, 380);
-  halo2.addColorStop(0, 'rgba(46,204,113,.22)'); halo2.addColorStop(1, 'rgba(46,204,113,0)');
+  halo2.addColorStop(0, 'rgba(196,181,253,.35)'); halo2.addColorStop(1, 'rgba(196,181,253,0)');
   ctx.fillStyle = halo2; ctx.fillRect(0, 0, W, H);
-  ctx.strokeStyle = accentOf(accent) === GOLD ? 'rgba(216,180,90,.75)' : accentOf(accent);
+  ctx.strokeStyle = accentOf(accent) === GOLD ? 'rgba(245,197,66,.9)' : accentOf(accent);
   ctx.lineWidth = 3;
   rr(ctx, 12, 12, W - 24, H - 24, 30); ctx.stroke();
   return { c, ctx };
@@ -86,9 +89,9 @@ async function bgImage(ctx, W, H, url) {
     const r = Math.max(W / img.width, H / img.height);
     ctx.save(); rr(ctx, 12, 12, W - 24, H - 24, 30); ctx.clip();
     ctx.drawImage(img, (W - img.width * r) / 2, (H - img.height * r) / 2, img.width * r, img.height * r);
-    ctx.fillStyle = 'rgba(4,10,7,.62)'; ctx.fillRect(0, 0, W, H);
+    ctx.fillStyle = 'rgba(0,0,0,.45)'; ctx.fillRect(0, 0, W, H);
     ctx.restore();
-    ctx.strokeStyle = 'rgba(216,180,90,.75)'; ctx.lineWidth = 3;
+    ctx.strokeStyle = 'rgba(245,197,66,.9)'; ctx.lineWidth = 3;
     rr(ctx, 12, 12, W - 24, H - 24, 30); ctx.stroke();
     return true;
   } catch { return false; }
@@ -97,12 +100,12 @@ async function bgImage(ctx, W, H, url) {
 // هيكل الكارت: خلفية + هيدر (البراند + الاسم + رقم الصفحة) + فوتر
 function shell(W, H, { kicker = 'MEGZ', username = '', page = null, total = null, footer = '', accent = GOLD, gradient = null } = {}) {
   const { c, ctx } = canvas(W, H, { accent, gradient });
-  text(ctx, kicker, 52, 62, { weight: 700, size: 24, color: GREEN, maxW: 420 });
+  text(ctx, kicker, 52, 62, { weight: 700, size: 24, color: INK, maxW: 420 });
   if (username) text(ctx, username, W / 2, 62, { weight: 700, size: 26, color: '#fff', align: 'center', maxW: 380 });
   if (page != null && total) {
     text(ctx, `${page + 1} / ${total}`, W - 52, 62, { weight: 700, size: 24, color: MUTED, align: 'right', maxW: 160 });
   }
-  if (footer) text(ctx, footer, 52, H - 36, { size: 21, color: FAINT, maxW: W - 260 });
+  if (footer) text(ctx, footer, 52, H - 36, { size: 21, color: '#fff', maxW: W - 260 });
   text(ctx, 'M̷e̷G̷z̷', W - 52, H - 36, { weight: 700, size: 25, color: GOLD, align: 'right', maxW: 160 });
   return { c, ctx };
 }
@@ -114,9 +117,9 @@ function titleRow(ctx, W, en, ar, y = 132) {
 }
 
 // لوحة زجاجية موحّدة
-function panel(ctx, x, y, w, h, { accent = GOLD, fill = 'rgba(255,255,255,.06)' } = {}) {
+function panel(ctx, x, y, w, h, { accent = GOLD, fill = 'rgba(10,10,10,.82)' } = {}) {
   ctx.fillStyle = fill; rr(ctx, x, y, w, h, 18); ctx.fill();
-  ctx.strokeStyle = accentOf(accent) === GOLD ? 'rgba(216,180,90,.35)' : accentOf(accent);
+  ctx.strokeStyle = accentOf(accent) === GOLD ? 'rgba(245,197,66,.55)' : accentOf(accent);
   ctx.lineWidth = 2; rr(ctx, x, y, w, h, 18); ctx.stroke();
 }
 
@@ -129,9 +132,9 @@ function statBox(ctx, x, y, w, h, { ar, en, value, accent = GOLD }) {
   text(ctx, en, x + 20, y + h - 9, { size: 15, color: FAINT, maxW: w - 40 });
 }
 
-function progressBar(ctx, x, y, w, ratio, color = GREEN, h = 16) {
+function progressBar(ctx, x, y, w, ratio, color = GOLD, h = 16) {
   const r = Math.min(1, Math.max(0, Number(ratio) || 0));
-  ctx.fillStyle = 'rgba(255,255,255,.12)'; rr(ctx, x, y, w, h, h / 2); ctx.fill();
+  ctx.fillStyle = 'rgba(0,0,0,.4)'; rr(ctx, x, y, w, h, h / 2); ctx.fill();
   if (r > 0) { ctx.fillStyle = color; rr(ctx, x, y, Math.max(h, w * r), h, h / 2); ctx.fill(); }
 }
 
@@ -143,7 +146,7 @@ async function avatar(ctx, url, username, cx, cy, R, { crown = true, ring = GOLD
     try { ctx.drawImage(await loadImage(await fetchImageBuffer(url)), cx - R, cy - R, R * 2, R * 2); drew = true; } catch { /* fallback */ }
   }
   if (!drew) {
-    ctx.fillStyle = '#14532d'; ctx.fillRect(cx - R, cy - R, R * 2, R * 2);
+    ctx.fillStyle = '#0a0a0a'; ctx.fillRect(cx - R, cy - R, R * 2, R * 2);
     text(ctx, String(username || '?').trim().charAt(0).toUpperCase() || '?', cx, cy + R * 0.36,
       { weight: 700, size: Math.round(R * 1.1), align: 'center', maxW: R * 2 });
   }
@@ -171,8 +174,8 @@ function listRows(ctx, rows, x, y, w, { rowH = 56, gap = 10, accent = GOLD } = {
   rows.forEach((r, idx) => {
     const ry = y + idx * (rowH + gap);
     panel(ctx, x, ry, w, rowH, {
-      accent: r.highlight ? GREEN : accent,
-      fill: r.highlight ? 'rgba(46,204,113,.16)' : 'rgba(255,255,255,.06)',
+      accent: r.highlight ? PURPLE_LIGHT : accent,
+      fill: r.highlight ? 'rgba(139,92,246,.45)' : 'rgba(10,10,10,.82)',
     });
     if (r.icon) text(ctx, r.icon, x + 40, ry + rowH / 2 + 12, { size: 32, align: 'center', maxW: 76 });
     const tx = x + (r.icon ? 86 : 24);
@@ -192,7 +195,7 @@ function iconStrip(ctx, icons, x, cy, { r = 22, gap = 12, accent = GOLD } = {}) 
   ctx.textBaseline = 'middle';
   icons.slice(0, 8).forEach((icon, idx) => {
     const cx = x + r + idx * (r * 2 + gap);
-    ctx.fillStyle = 'rgba(255,255,255,.10)'; ctx.beginPath(); ctx.arc(cx, cy, r, 0, Math.PI * 2); ctx.fill();
+    ctx.fillStyle = 'rgba(10,10,10,.82)'; ctx.beginPath(); ctx.arc(cx, cy, r, 0, Math.PI * 2); ctx.fill();
     ctx.lineWidth = 2; ctx.strokeStyle = accentOf(accent);
     ctx.beginPath(); ctx.arc(cx, cy, r, 0, Math.PI * 2); ctx.stroke();
     text(ctx, icon, cx, cy + 1, { size: Math.round(r * 1.15), align: 'center', maxW: r * 2 });
@@ -236,14 +239,14 @@ async function serviceCard({
   }
   if (progress && y < H - 90) {
     text(ctx, progress.labelAr || '', W - 52, y + 8, { size: 21, color: MUTED, align: 'right', maxW: 380 });
-    text(ctx, progress.labelEn || '', 52, y + 8, { weight: 700, size: 20, color: GREEN, maxW: 420 });
+    text(ctx, progress.labelEn || '', 52, y + 8, { weight: 700, size: 20, color: '#fff', maxW: 420 });
     progressBar(ctx, 52, y + 22, W - 104, progress.ratio, accentOf(accent));
   }
   return c.toBuffer('image/png');
 }
 
 module.exports = {
-  GOLD, GREEN, INK, MUTED, FAINT, FONT, isHex, accentOf,
+  GOLD, PURPLE, PURPLE_LIGHT, GREEN, INK, MUTED, FAINT, FONT, isHex, accentOf,
   fonts, rr, fit, text, canvas, bgImage, shell, titleRow,
   panel, statBox, statGrid, progressBar, listRows, iconStrip,
   avatar, num, serviceCard,

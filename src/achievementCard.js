@@ -15,7 +15,7 @@ async function achievementCard({ username, avatarUrl, title, subtitle, guildName
   kit.text(ctx, username || '', 310, 222, { weight: 700, size: 42, maxW: W - 362 });
   if (subtitle) {
     kit.panel(ctx, 232, 248, W - 284, 72, { accent });
-    kit.text(ctx, subtitle, W - 76, 294, { size: 29, color: '#e8dfc8', align: 'right', maxW: W - 340 });
+    kit.text(ctx, subtitle, W - 76, 294, { size: 29, color: '#ffffff', align: 'right', maxW: W - 340 });
   }
   return c.toBuffer('image/png');
 }
