@@ -3,6 +3,8 @@
 // اضبط ERROR_WEBHOOK_URL في Environment Variables للويب هوك؛ التسجيل في القاعدة
 // شغال بـ DATABASE_URL اللي البوت بيستخدمه أصلًا.
 const recent = new Map();
+let botTag = 'main';
+try { botTag = require('./botRole').me.id; } catch { /* */ }
 let pool = null;
 
 function logToDb(where, msg) {
@@ -20,7 +22,7 @@ function logToDb(where, msg) {
     return pool.query(`CREATE TABLE IF NOT EXISTS error_log (
         id BIGSERIAL PRIMARY KEY, source TEXT NOT NULL, where_at TEXT, message TEXT,
         created_at TIMESTAMPTZ DEFAULT NOW())`)
-      .then(() => pool.query('INSERT INTO error_log(source,where_at,message) VALUES($1,$2,$3)', ['bot', where, msg]))
+      .then(() => pool.query('INSERT INTO error_log(source,where_at,message) VALUES($1,$2,$3)', ['bot:' + botTag, where, msg]))
       .then(() => pool.query('DELETE FROM error_log WHERE id IN (SELECT id FROM error_log ORDER BY id DESC OFFSET 500)').catch(() => {}))
       .catch(() => {});
   } catch { return Promise.resolve(); }
@@ -39,7 +41,7 @@ function report(where, error) {
     jobs.push(fetch(url, {
       method: 'POST',
       headers: { 'content-type': 'application/json' },
-      body: JSON.stringify({ username: 'M̷e̷G̷z̷ errors', content: `🚨 **${where}**\n\`\`\`\n${msg.replace(/```/g, "'''")}\n\`\`\`` }),
+      body: JSON.stringify({ username: `M̷e̷G̷z̷ errors (${botTag})`, content: `🚨 **${where}**\n\`\`\`\n${msg.replace(/```/g, "'''")}\n\`\`\`` }),
       signal: AbortSignal.timeout(8000),
     }).catch(() => {}));
   }
