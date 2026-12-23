@@ -11,7 +11,8 @@ console.error = (...a) => {
   try {
     const m = a.map((x) => (x instanceof Error ? (x.message || String(x)) : typeof x === 'string' ? x : JSON.stringify(x))).join(' ').replace(/\s+/g, ' ').slice(0, 400);
     if (m.includes('فشل نشر الأوامر')) cmdErr = m;
-    lastErr = m; lastErrAt = new Date(); dirty = true;
+    // تحذيرات الإهمال (DeprecationWarning) مش أخطاء تشغيل — متظهرش كـ«آخر خطأ» في الصحة
+    if (!m.includes('DeprecationWarning')) { lastErr = m; lastErrAt = new Date(); dirty = true; }
   } catch { /* ignore */ }
   orig(...a);
 };
