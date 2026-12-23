@@ -58,6 +58,33 @@ module.exports = [
     },
   },
   {
+    data: base('family', 'فحص بوتات عيلة MeGz | Family bots status'),
+    async execute(i) {
+      const isOwner = i.guild && i.guild.ownerId === i.user.id;
+      const isAdmin = i.member?.permissions?.has?.('Administrator');
+      if (!isOwner && !isAdmin) return i.reply({ content: '❌ الأمر ده لصاحب السيرفر والأدمن بس.', flags: EPH });
+      await i.deferReply({ flags: EPH });
+      const botRole = require('../../botRole');
+      const { fmtAgo } = require('../../familyWatch');
+      const { rows } = await db.q('SELECT bot_id,name,guild_count,ping,last_heartbeat FROM bot_family_status').catch(() => ({ rows: [] }));
+      const errs = await db.q("SELECT DISTINCT ON (source) source,where_at,message,created_at FROM error_log WHERE source LIKE 'bot:%' ORDER BY source,id DESC").catch(() => ({ rows: [] }));
+      const byId = Object.fromEntries(rows.map((r) => [r.bot_id, r]));
+      const errBy = Object.fromEntries(errs.rows.map((r) => [String(r.source).slice(4), r]));
+      const now = Date.now();
+      const lines = botRole.IDS.map((id) => {
+        const r = byId[id];
+        const online = id === 'main' ? true : (!!r?.last_heartbeat && now - new Date(r.last_heartbeat).getTime() < 180000);
+        const guilds = id === 'main' ? i.client.guilds.cache.size : (r?.guild_count ?? '—');
+        const ping = id === 'main' ? Math.round(i.client.ws.ping) : (r?.ping ?? '—');
+        const hb = id === 'main' ? 'دلوقتي' : fmtAgo(r?.last_heartbeat, now);
+        const e = errBy[id];
+        const err = e ? `\n   ⚠️ آخر خطأ (${e.where_at || '?'}، ${fmtAgo(e.created_at, now)}): ${String(e.message || '').slice(0, 140)}` : '';
+        return `${online ? '🟢' : '🔴'} **${r?.name || botRole.NAMES[id]}** — ${online ? 'أونلاين' : 'أوفلاين'} · ${guilds} سيرفر · ping ${ping}ms · آخر نبضة: ${hb}${err}`;
+      });
+      return i.editReply({ content: `👨‍👩‍👧 **حالة عيلة MeGz**\n${lines.join('\n')}`.slice(0, 1900) });
+    },
+  },
+  {
     data: base('wiki', 'ابحث في ويكيبيديا | Wikipedia lookup')
       .addStringOption((o) => o.setName('query').setDescription('كلمة البحث').setRequired(true)),
     async execute(i) {
