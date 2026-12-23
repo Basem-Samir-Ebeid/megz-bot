@@ -176,7 +176,7 @@ Object.assign(buttons, {
     const { useMainPlayer, useQueue } = require('discord-player');
     const cfg = require('./config');
     const guardSvc = require('./musicGuard');
-    const vc = i.member.voice.channel;
+    const vc = i.member?.voice?.channel;
     if (!vc) return i.reply({ embeds: [err('ادخل روم صوتي الأول.')], flags: EPH });
     await i.deferUpdate();
     try {

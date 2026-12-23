@@ -17,7 +17,7 @@ const deny = (i, m) => i.reply({ embeds: [err(m)], flags: EPH });
 function canAct(i, m) {
   if (m.id === i.guild.ownerId) return false;
   if (i.user.id === i.guild.ownerId) return true;
-  return i.member.roles.highest.position > m.roles.highest.position;
+  return (i.member.roles?.highest?.position ?? 0) > m.roles.highest.position;
 }
 async function target(i) {
   const user = i.options.getUser('user');

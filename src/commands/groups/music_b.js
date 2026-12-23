@@ -15,9 +15,9 @@ const q0 = (o) => o.setName('query').setDescription('اسم الأغنية أو 
 const deny = (i, m) => i.reply({ embeds: [err(m)], flags: EPH });
 
 function guard(i, needQueue = true) {
-  const vc = i.member.voice.channel;
+  const vc = i.member?.voice?.channel;
   if (!vc) return 'لازم تدخل روم صوتي الأول 🎧';
-  const mine = i.guild.members.me.voice.channelId;
+  const mine = i.guild.members.me?.voice?.channelId;
   if (mine && mine !== vc.id) return 'لازم تكون معايا في نفس الروم الصوتي.';
   if (needQueue && !useQueue(i.guild.id)) return 'مفيش حاجة شغالة دلوقتي.';
   return null;
@@ -54,7 +54,7 @@ module.exports = [
     data: cmd('join', 'انضمام البوت لرومك الصوتي'),
     async execute(i) {
       const g = guard(i, false); if (g) return deny(i, g);
-      const vc = i.member.voice.channel;
+      const vc = i.member?.voice?.channel;
       const queue = useMainPlayer().nodes.create(i.guild, { metadata: { channel: i.channel }, ...(await nodeOpts(i)) });
       if (!queue.connection) await queue.connect(vc);
       return i.reply({ embeds: [ok(`🎧 انضممت إلى ${vc}`)] });
@@ -66,7 +66,7 @@ module.exports = [
     async execute(i) {
       const q = useQueue(i.guild.id);
       if (q) { const d = await djDeny(i); if (d) return deny(i, d); q.delete(); session.clearSession(i.guild.id).catch(() => {}); }
-      else i.guild.members.me.voice.disconnect().catch(() => {});
+      else i.guild.members.me?.voice?.disconnect().catch(() => {});
       return i.reply({ embeds: [ok('👋 خرجت من الروم الصوتي')] });
     },
   },
@@ -237,14 +237,14 @@ module.exports = [
         const g = guard(i, false); if (g) return deny(i, g);
         const pl2 = await guildPlaylists.getByName(gid, name);
         if (!pl2) return deny(i, 'مفيش بلاي ليست سيرفر بالاسم ده. شوف /playlist serverlist');
-        const perms = i.member.voice.channel.permissionsFor(i.guild.members.me);
+        const perms = i.member?.voice?.channel?.permissionsFor(i.guild.members.me);
         if (!perms?.has(['Connect', 'Speak'])) return deny(i, 'معنديش صلاحية دخول أو تكلم في الروم ده.');
         await i.deferReply();
         try {
           const mc = await cfg.get(gid, 'music');
           const dj = guardSvc.djError(i.member, mc, 'control');
           if (dj) return i.editReply({ embeds: [err(dj)] });
-          const res = await guildPlaylists.play({ player: useMainPlayer(), vc: i.member.voice.channel, playlist: pl2, requestedBy: i.user, mc, queue: useQueue(gid), nodeOptions: await nodeOpts(i) });
+          const res = await guildPlaylists.play({ player: useMainPlayer(), vc: i.member?.voice?.channel, playlist: pl2, requestedBy: i.user, mc, queue: useQueue(gid), nodeOptions: await nodeOpts(i) });
           if (res.queue) { session.ensureOwner(res.queue, i.user.id); session.scheduleSave(gid); }
           return i.editReply({ embeds: [ok(`▶️ تشغيل بلاي ليست السيرفر **${pl2.name}** (${res.count} مقطع)${res.droppedBlocked ? `\n⚠️ 🚫 ${res.droppedBlocked} مقطع اتشال لأنه في قائمة الحظر` : ''}`)] });
         } catch (e) { return i.editReply({ embeds: [err(e.message || 'معرفتش أشغّل البلاي ليست.')] }); }
@@ -304,7 +304,7 @@ module.exports = [
           allowed.push(t);
         }
         if (!allowed.length) return i.editReply({ embeds: [err(firstBlocked ? ops.blockedMessage(firstBlocked.track, firstBlocked.reason) : 'معرفتش أشغّل القائمة.')] });
-        const res = await player.play(i.member.voice.channel, allowed[0], { requestedBy: i.user, nodeOptions: await nodeOpts(i) });
+        const res = await player.play(i.member?.voice?.channel, allowed[0], { requestedBy: i.user, nodeOptions: await nodeOpts(i) });
         if (allowed.length > 1) res.queue.addTrack(allowed.slice(1));
         if (res.queue) { session.ensureOwner(res.queue, i.user.id); session.scheduleSave(i.guild.id); }
         return i.editReply({ embeds: [ok(`▶️ تشغيل قائمة **${pl.name}** (${allowed.length} مقطع)${droppedBlocked ? `\n⚠️ 🚫 ${droppedBlocked} مقطع اتشال لأنه في قائمة الحظر` : ''}`)] });

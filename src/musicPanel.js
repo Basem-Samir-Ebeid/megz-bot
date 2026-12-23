@@ -20,9 +20,9 @@ async function addLiked(gid, uid, t) {
 
 async function onButton(i) {
   const q = useQueue(i.guild.id);
-  const vc = i.member.voice.channel;
+  const vc = i.member?.voice?.channel;
   if (!q || !q.currentTrack) return i.reply({ embeds: [err('مفيش حاجة شغالة.')], flags: EPH });
-  if (!vc || vc.id !== i.guild.members.me.voice.channelId) return i.reply({ embeds: [err('لازم تكون معايا في نفس الروم الصوتي.')], flags: EPH });
+  if (!vc || vc.id !== i.guild.members.me?.voice?.channelId) return i.reply({ embeds: [err('لازم تكون معايا في نفس الروم الصوتي.')], flags: EPH });
   const mc = await cfg.get(i.guild.id, 'music');
   const action = i.customId.split(':')[1];
   const step = (Number(mc.seek_step) || 10) * 1000;

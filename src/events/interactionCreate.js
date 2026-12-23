@@ -15,6 +15,13 @@ module.exports = {
   name: Events.InteractionCreate,
   async execute(i) {
     try {
+      // i.member ممكن ييجي كائن خام من Discord (العضو مش في الكاش) من غير
+      // .voice/.roles.cache/.permissions.has — بنجيب العضو الحقيقي مرة واحدة
+      // هنا عشان كل الأوامر والأزرار تشتغل على GuildMember كامل
+      if (i.guild && i.member && !i.member.voice) {
+        const real = await i.guild.members.fetch(i.user.id).catch(() => null);
+        if (real) i.member = real;
+      }
       if (i.isChatInputCommand() || i.isContextMenuCommand()) {
         const cmd = i.client.commands.get(i.commandName);
         if (!cmd) return;

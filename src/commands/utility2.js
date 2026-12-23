@@ -41,7 +41,7 @@ module.exports = [
       .setContexts(InteractionContextType.Guild)
       .addStringOption((o) => o.setName('channel').setDescription('اسم الروم أو الـ ID بتاعها').setRequired(true)),
     async execute(i) {
-      const vs = i.member.voice;
+      const vs = i.member?.voice;
       if (!vs?.channelId) return i.reply({ embeds: [err('لازم تكون في روم صوتي الأول عشان أقدر أنقلك.')], flags: EPH });
       const target = findVoiceChannel(i.guild, i.options.getString('channel'));
       if (!target) return i.reply({ embeds: [err('مش لاقي روم صوتي بالاسم/الـ ID ده.')], flags: EPH });
