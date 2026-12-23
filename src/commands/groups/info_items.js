@@ -9,7 +9,7 @@ const link = (label, url) => new ActionRowBuilder().addComponents(new ButtonBuil
 
 // جداول فيها بيانات شخصية للعضو. اللي مش موجود بيتخطّى. سجلات الدفع والاشتراكات بتتحفظ للمحاسبة.
 const KEEP = new Set(['payment_requests', 'subscriptions', 'codes', 'user_grants', 'megz_schema']);
-const EXTRA = [['reports', 'reporter_id'], ['reports', 'target_id'], ['invite_stats', 'inviter_id'], ['staffdm_msgs', 'author_id'], ['event_log', 'target_id'], ['tickets', 'owner_id'], ['temp_voice', 'owner_id']];
+const EXTRA = [['reports', 'reporter_id'], ['reports', 'target_id'], ['invite_stats', 'inviter_id'], ['staffdm_msgs', 'author_id'], ['event_log', 'target_id'], ['tickets', 'owner_id'], ['temp_voice', 'owner_id'], ['game_links', 'user_id']];
 
 async function wipe(uid) {
   const { rows } = await db.q("SELECT table_name FROM information_schema.columns WHERE table_schema='public' AND column_name='user_id'");
@@ -57,5 +57,23 @@ module.exports = [
       });
     },
   },
+  {
+    data: base('wiki', 'ابحث في ويكيبيديا | Wikipedia lookup')
+      .addStringOption((o) => o.setName('query').setDescription('كلمة البحث').setRequired(true)),
+    async execute(i) {
+      await i.deferReply();
+      try {
+        const r = await require('../../gamesApi').wikiLookup(i.options.getString('query'));
+        const { EmbedBuilder } = require('discord.js');
+        const e = new EmbedBuilder().setColor(0x7c5cff).setTitle(`📚 ${r.title}`)
+          .setDescription(r.extract).setURL(r.url)
+          .setFooter({ text: r.lang === 'ar' ? 'ويكيبيديا العربية' : 'Wikipedia (English)' });
+        if (r.thumb) e.setThumbnail(r.thumb);
+        return i.editReply({ embeds: [e] });
+      } catch (e) {
+        console.warn('[wiki]', e.code || '', e.message);
+        return i.editReply({ content: e.code === 'notfound' ? '❌ مش لاقي مقالة بالاسم ده في ويكيبيديا، جرّب كلمة تانية.' : '❌ ويكيبيديا مش بترد دلوقتي، جرّب بعد شوية.' });
+      }
+    },
+  },
 ];
-
