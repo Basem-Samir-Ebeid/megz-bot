@@ -5,6 +5,7 @@ const db = require('../db');
 const deck = require('../gameDeck');
 const cfg = require('../config');
 const { embed, err, EPH } = require('../utils');
+const newGames = require('../newGames');
 
 const category = '🕹️ الألعاب';
 const rnd = (a) => a[Math.floor(Math.random() * a.length)];
@@ -15,10 +16,19 @@ const lev = (a, b) => { const m = a.length, n = b.length; const d = Array.from({
 let uid = 0; const nid = () => (++uid).toString(36) + Date.now().toString(36).slice(-4);
 
 // ---- نقاط + بطاقة الفوز (نفس نظام الألعاب الأخرى) ----
-async function award(guild, user) {
+// تسجيل الفوز في نظام الشارات (بيتبني بالتوازي) — اختياري، ولو مش جاهز اللعبة تكمل عادي.
+function recordWin(guildId, userId, game) {
+  try {
+    const badges = require('../badgeSystem');
+    if (typeof badges?.recordGameWin === 'function') Promise.resolve(badges.recordGameWin(guildId, userId, game, 1)).catch(() => {});
+  } catch { /* نظام الشارات لسه مش جاهز */ }
+}
+
+async function award(guild, user, game = 'arcade') {
   const c = await cfg.get(guild.id, 'fun');
   const pts = Number(c.points_per_win) || 1;
   await db.q(`INSERT INTO game_points(guild_id,user_id,points) VALUES($1,$2,$3) ON CONFLICT (guild_id,user_id) DO UPDATE SET points=game_points.points+EXCLUDED.points`, [guild.id, user.id, pts]);
+  recordWin(guild.id, user.id, game);
   return { c, pts };
 }
 async function winCard(bg, user, showName) {
@@ -29,8 +39,8 @@ async function winCard(bg, user, showName) {
   if (showName) { ctx.textAlign = 'center'; ctx.fillStyle = '#fff'; ctx.shadowColor = '#000'; ctx.shadowBlur = 8; ctx.font = '700 40px MegzCairo'; ctx.fillText(user.username, W / 2, 300); }
   return cv.toBuffer('image/png');
 }
-async function announce(channel, guild, user, title, extra = '') {
-  const { c, pts } = await award(guild, user);
+async function announce(channel, guild, user, title, extra = '', game = 'arcade') {
+  const { c, pts } = await award(guild, user, game);
   const payload = { embeds: [embed(`🏆 ${user} كسب! (+${pts} نقطة)${extra}`, title)] };
   if (c.win_bg && /^https?:/.test(c.win_bg)) {
     try { payload.files = [{ attachment: await winCard(c.win_bg, user, c.show_username !== false), name: 'win.png' }]; payload.embeds[0].setImage('attachment://win.png'); } catch { /* */ }
@@ -710,7 +720,7 @@ const timeOf = async (guild, def) => Math.min(120, Math.max(8, Number((await cfg
 const wrongMsg = (m, text) => m.reply({ content: text, allowedMentions: { repliedUser: false } }).catch(() => {});
 
 // جولة بالكتابة: judge(m) => 'WIN' | 'END' | نص رد | false (غلط) | null (تجاهل)
-async function typedRound(channel, guild, { title, prompt, judge, reveal, def = 25, onSent, endText }) {
+async function typedRound(channel, guild, { title, prompt, judge, reveal, def = 25, onSent, endText, game = 'arcade' }) {
   const secs = await timeOf(guild, def);
   const msg = await channel.send({ embeds: [embed(`${prompt}\n\n⏱️ ${secs} ثانية`, title)] });
   if (onSent) onSent(msg);
@@ -729,7 +739,7 @@ async function typedRound(channel, guild, { title, prompt, judge, reveal, def = 
       wrongMsg(m, typeof r === 'string' ? r : '❌ غلط');
     });
     col.on('end', async (_c, reason) => {
-      if (reason === 'win') { await announce(channel, guild, winner, title, reveal ? `\n${reveal()}` : '').catch(() => {}); return resolve(winner); }
+      if (reason === 'win') { await announce(channel, guild, winner, title, reveal ? `\n${reveal()}` : '', game).catch(() => {}); return resolve(winner); }
       await channel.send({ embeds: [embed(reason === 'end' ? (endText ? endText() : '❌ خلصت المحاولات.') : `⌛ انتهى الوقت.${reveal ? `\n${reveal()}` : ''}`, title)] }).catch(() => {});
       resolve(null);
     });
@@ -738,7 +748,7 @@ async function typedRound(channel, guild, { title, prompt, judge, reveal, def = 
 
 // جولة بأزرار: بتستنى أول إجابة صح
 const BTN = new Map();
-async function buttonRound(channel, guild, { title, prompt, options, correct, def = 20, reveal }) {
+async function buttonRound(channel, guild, { title, prompt, options, correct, def = 20, reveal, game = 'arcade' }) {
   const secs = await timeOf(guild, def); const id = nid();
   const rows = [new ActionRowBuilder().addComponents(options.map((o, k) => new ButtonBuilder().setCustomId(`g2:b:${id}:${k}`).setLabel(o.label.slice(0, 80)).setStyle(o.style || ButtonStyle.Secondary)))];
   if (options.some((o) => o.emoji)) rows[0].components.forEach((b, k) => { if (options[k].emoji) b.setEmoji(options[k].emoji); });
@@ -747,7 +757,7 @@ async function buttonRound(channel, guild, { title, prompt, options, correct, de
     const st = { correct, tried: new Set(), done: false, finish: null };
     const finish = async (winner, inter) => {
       if (st.done) return; st.done = true; BTN.delete(id); clearTimeout(tm);
-      if (winner) { await inter.update({ components: [] }).catch(() => {}); inter.followUp({ content: '✅ صح!', flags: EPH }).catch(() => {}); await announce(channel, guild, winner, title, reveal ? `\n${reveal()}` : '').catch(() => {}); }
+      if (winner) { await inter.update({ components: [] }).catch(() => {}); inter.followUp({ content: '✅ صح!', flags: EPH }).catch(() => {}); await announce(channel, guild, winner, title, reveal ? `\n${reveal()}` : '', game).catch(() => {}); }
       else { await msg.edit({ components: [] }).catch(() => {}); await channel.send({ embeds: [embed(`⌛ انتهى الوقت.${reveal ? `\n${reveal()}` : ''}`, title)] }).catch(() => {}); }
       resolve(winner);
     };
@@ -759,14 +769,14 @@ async function buttonRound(channel, guild, { title, prompt, options, correct, de
 // ================= الألعاب (جولة واحدة لكل لعبة) =================
 const G = {};
 
-G.trivia = async (ch, g) => {
+G.trivia = async (ch, g, game) => {
   const _k = await deck.draw(g.id, 'arcade-trivia', TRIVIA.map((x) => x[0])); const [q, opts, ci] = TRIVIA.find((x) => x[0] === _k);
   const order = shuffle(opts.map((o, k) => [o, k === ci])); const correct = order.findIndex((x) => x[1]);
-  return buttonRound(ch, g, { title: '🧠 معلومات عامة', prompt: `**${q}**`, options: order.map((x) => ({ label: x[0] })), correct, def: 20, reveal: () => `الإجابة: **${order[correct][0]}**` });
+  return buttonRound(ch, g, { game, title: '🧠 معلومات عامة', prompt: `**${q}**`, options: order.map((x) => ({ label: x[0] })), correct, def: 20, reveal: () => `الإجابة: **${order[correct][0]}**` });
 };
-G.truefalse = async (ch, g) => {
+G.truefalse = async (ch, g, game) => {
   const _k = await deck.draw(g.id, 'arcade-tf', TF.map((x) => x[0])); const [q, a] = TF.find((x) => x[0] === _k);
-  return buttonRound(ch, g, { title: '✅❌ صح ولا خطأ', prompt: `**${q}**`, options: [{ label: 'صح', emoji: '✅', style: ButtonStyle.Success }, { label: 'خطأ', emoji: '❌', style: ButtonStyle.Danger }], correct: a ? 0 : 1, def: 15, reveal: () => `الإجابة: **${a ? 'صح' : 'خطأ'}**` });
+  return buttonRound(ch, g, { game, title: '✅❌ صح ولا خطأ', prompt: `**${q}**`, options: [{ label: 'صح', emoji: '✅', style: ButtonStyle.Success }, { label: 'خطأ', emoji: '❌', style: ButtonStyle.Danger }], correct: a ? 0 : 1, def: 15, reveal: () => `الإجابة: **${a ? 'صح' : 'خطأ'}**` });
 };
 
 function mathQ() {
@@ -776,14 +786,14 @@ function mathQ() {
   if (t === 2) { const a = r(6, 19), b = r(6, 15), c = r(2, 40); return [`${a} × ${b} + ${c}`, a * b + c]; }
   const b = r(3, 12), q = r(4, 25), c = r(1, 30); return [`${b * q} ÷ ${b} + ${c}`, q + c];
 }
-G.math = (ch, g) => {
+G.math = (ch, g, game) => {
   const [q, a] = mathQ();
-  return typedRound(ch, g, { title: '🧮 احسبها', prompt: `احسبها بسرعة:\n# ${q} = ؟`, reveal: () => `الإجابة: **${a}**`,
+  return typedRound(ch, g, { game, title: '🧮 احسبها', prompt: `احسبها بسرعة:\n# ${q} = ؟`, reveal: () => `الإجابة: **${a}**`,
     judge: (m) => { const t = digits(m.content).trim().replace(/[,،]/g, ''); if (!/^-?\d+$/.test(t)) return null; return Number(t) === a ? 'WIN' : false; } });
 };
-G.proverb = async (ch, g) => {
+G.proverb = async (ch, g, game) => {
   const _k = await deck.draw(g.id, 'arcade-proverb', PROVERBS.map((x) => x[0])); const [a, b] = PROVERBS.find((x) => x[0] === _k); const tb = norm(b);
-  return typedRound(ch, g, { title: '📜 كمّل المثل', prompt: `كمّل المثل:\n# ${a} ...\nاكتب الباقي بس`, def: 30, reveal: () => `**${a} ${b}**`,
+  return typedRound(ch, g, { game, title: '📜 كمّل المثل', prompt: `كمّل المثل:\n# ${a} ...\nاكتب الباقي بس`, def: 30, reveal: () => `**${a} ${b}**`,
     judge: (m) => { const t = norm(m.content); if (!t) return null; return (t === tb || t === norm(a + ' ' + b) || lev(t, tb) <= Math.floor(tb.length / 6)) ? 'WIN' : false; } });
 };
 
@@ -846,9 +856,9 @@ const FAMOUS = [
 ["مطرب عراقي لقبه «القيصر» 🎤🇮🇶",["كاظم الساهر","كاظم"]],
 ["ممثل مصري لقبه «العالمي» وشارك في فيلم لورانس العرب 🎬",["عمر الشريف"]]
 ];
-G.famous = async (ch, g) => {
+G.famous = async (ch, g, game) => {
   const _k = await deck.draw(g.id, 'arcade-famous', FAMOUS.map((x) => x[0])); const [clue, ans] = FAMOUS.find((x) => x[0] === _k); const na = ans.map(norm);
-  return typedRound(ch, g, { title: '🌟 من هو المشهور؟', prompt: `خمّن المشهور:\n# ${clue}`, def: 30, reveal: () => `هو **${ans[0]}**`,
+  return typedRound(ch, g, { game, title: '🌟 من هو المشهور؟', prompt: `خمّن المشهور:\n# ${clue}`, def: 30, reveal: () => `هو **${ans[0]}**`,
     judge: (m) => { const t = norm(m.content); return t && na.some((x) => t === x || lev(t, x) <= Math.floor(x.length / 6)) ? 'WIN' : false; } });
 };
 const EMOJIQ = [
@@ -899,9 +909,9 @@ const EMOJIQ = [
 ["🦔💨🔵",["سونيك","sonic"]],
 ["🍄👨🔧",["ماريو","mario","سوبر ماريو"]]
 ];
-G.emoji = async (ch, g) => {
+G.emoji = async (ch, g, game) => {
   const _k = await deck.draw(g.id, 'arcade-emoji', EMOJIQ.map((x) => x[0])); const [e, ans] = EMOJIQ.find((x) => x[0] === _k); const na = ans.map(norm);
-  return typedRound(ch, g, { title: '🎬 خمّن من الإيموجي', prompt: `إيه اسم الفيلم؟\n# ${e}`, def: 30, reveal: () => `الفيلم: **${ans[0]}**`,
+  return typedRound(ch, g, { game, title: '🎬 خمّن من الإيموجي', prompt: `إيه اسم الفيلم؟\n# ${e}`, def: 30, reveal: () => `الفيلم: **${ans[0]}**`,
     judge: (m) => { const t = norm(m.content); return t && na.some((x) => t === x || lev(t, x) <= Math.floor(x.length / 6)) ? 'WIN' : false; } });
 };
 const CAPS = [
@@ -978,9 +988,9 @@ const CAPS = [
 ["كوبا",["هافانا"]],
 ["تشيلي",["سانتياغو"]]
 ];
-G.capital = async (ch, g) => {
+G.capital = async (ch, g, game) => {
   const _k = await deck.draw(g.id, 'arcade-capital', CAPS.map((x) => x[0])); const [c, ans] = CAPS.find((x) => x[0] === _k); const na = ans.map(norm);
-  return typedRound(ch, g, { title: '🌍 خمّن العاصمة', prompt: `إيه عاصمة **${c}**؟`, def: 20, reveal: () => `العاصمة: **${ans[0]}**`, judge: (m) => { const t = norm(m.content); return t && na.some((x) => t === x || lev(t, x) <= (x.length > 5 ? 1 : 0)) ? 'WIN' : false; } });
+  return typedRound(ch, g, { game, title: '🌍 خمّن العاصمة', prompt: `إيه عاصمة **${c}**؟`, def: 20, reveal: () => `العاصمة: **${ans[0]}**`, judge: (m) => { const t = norm(m.content); return t && na.some((x) => t === x || lev(t, x) <= (x.length > 5 ? 1 : 0)) ? 'WIN' : false; } });
 };
 const TR = [
 ["apple",["تفاحة","تفاح"]],
@@ -1077,21 +1087,21 @@ const TR = [
 ["head",["رأس","راس"]],
 ["heart",["قلب"]]
 ];
-G.translate = async (ch, g) => {
+G.translate = async (ch, g, game) => {
   const _k = await deck.draw(g.id, 'arcade-translate', TR.map((x) => x[0])); const [w, ans] = TR.find((x) => x[0] === _k); const na = ans.map(norm);
-  return typedRound(ch, g, { title: '🔤 ترجم بسرعة', prompt: `معنى الكلمة بالعربي:\n# ${w}`, def: 15, reveal: () => `المعنى: **${ans[0]}**`, judge: (m) => { const t = norm(m.content); return t && na.includes(t) ? 'WIN' : false; } });
+  return typedRound(ch, g, { game, title: '🔤 ترجم بسرعة', prompt: `معنى الكلمة بالعربي:\n# ${w}`, def: 15, reveal: () => `المعنى: **${ans[0]}**`, judge: (m) => { const t = norm(m.content); return t && na.includes(t) ? 'WIN' : false; } });
 };
-G.number = (ch, g) => {
+G.number = (ch, g, game) => {
   const n = 1 + Math.floor(Math.random() * 100); let tries = 0;
-  return typedRound(ch, g, { title: '🔢 خمّن الرقم', prompt: 'اخترت رقم من **1 لـ 100**. اكتب تخمينك وهقولك أكبر ولا أصغر.', def: 60, reveal: () => `الرقم كان **${n}** (بعد ${tries} تخمين)`,
+  return typedRound(ch, g, { game, title: '🔢 خمّن الرقم', prompt: 'اخترت رقم من **1 لـ 100**. اكتب تخمينك وهقولك أكبر ولا أصغر.', def: 60, reveal: () => `الرقم كان **${n}** (بعد ${tries} تخمين)`,
     judge: (m) => { const t = digits(m.content).trim(); if (!/^\d+$/.test(t)) return null; tries++; const v = Number(t); return v === n ? 'WIN' : v < n ? '⬆️ غلط، الرقم أكبر' : '⬇️ غلط، الرقم أصغر'; } });
 };
-G.hangman = async (ch, g) => {
+G.hangman = async (ch, g, game) => {
   const word = await deck.draw(g.id, 'arcade-hangman', HANG); const guessed = new Set(); let wrong = 0; const MAX = 6; let msg = null;
   const shown = () => [...word].map((c) => (guessed.has(c) ? c : '＿')).join(' ');
   const stages = ['😀', '🙂', '😐', '😟', '😰', '😱', '💀'];
   const upd = () => msg?.edit({ embeds: [embed(`${stages[wrong]}  الكلمة: **${shown()}**\nالغلطات: ${wrong}/${MAX}${[...guessed].filter((c) => !word.includes(c)).length ? `\nحروف غلط: ${[...guessed].filter((c) => !word.includes(c)).join(' ')}` : ''}`, '🪢 الشنق')] }).catch(() => {});
-  return typedRound(ch, g, { title: '🪢 الشنق', prompt: `خمّن الكلمة حرف حرف (أو الكلمة كلها)\n# ${shown()}\nكل غلطة بتقرّبك من الشنق (6 غلطات)`, def: 90, reveal: () => `الكلمة: **${word}**`, endText: () => `💀 خلصت المحاولات. الكلمة كانت **${word}**`,
+  return typedRound(ch, g, { game, title: '🪢 الشنق', prompt: `خمّن الكلمة حرف حرف (أو الكلمة كلها)\n# ${shown()}\nكل غلطة بتقرّبك من الشنق (6 غلطات)`, def: 90, reveal: () => `الكلمة: **${word}**`, endText: () => `💀 خلصت المحاولات. الكلمة كانت **${word}**`,
     onSent: (m) => { msg = m; },
     judge: (m) => {
       const t = nw(m.content); if (!t) return null;
@@ -1107,13 +1117,13 @@ G.hangman = async (ch, g) => {
     } });
 };
 const MEM = ['🍎', '🚗', '⭐', '🐱', '🌙', '🔥', '🎈', '🍕', '⚽', '🌸', '🐶', '🎵'];
-G.memory = (ch, g) => {
+G.memory = (ch, g, game) => {
   const seq = shuffle(MEM).slice(0, 4); const s = seq.join('');
-  return typedRound(ch, g, { title: '🧠 تحدي الذاكرة', prompt: `احفظ الترتيب (هيختفي بعد 4 ثواني):\n# ${seq.join(' ')}`, def: 25, reveal: () => `الترتيب: ${seq.join(' ')}`,
+  return typedRound(ch, g, { game, title: '🧠 تحدي الذاكرة', prompt: `احفظ الترتيب (هيختفي بعد 4 ثواني):\n# ${seq.join(' ')}`, def: 25, reveal: () => `الترتيب: ${seq.join(' ')}`,
     onSent: (m) => setTimeout(() => m.edit({ embeds: [embed('اكتب الإيموجي بنفس الترتيب (ممكن من غير مسافات).\n# ❓ ❓ ❓ ❓', '🧠 تحدي الذاكرة')] }).catch(() => {}), 4000).unref?.(),
     judge: (m) => { const t = m.content.replace(/\s/g, ''); if (!MEM.some((e) => t.includes(e))) return null; return t === s ? 'WIN' : false; } });
 };
-G.story = async (ch, g) => {
+G.story = async (ch, g, game) => {
   const starts = ['في يوم من الأيام، كان فيه', 'الساعة كانت منتصف الليل لما سمعنا', 'فجأة ظهر قدامنا', 'قال لي صاحبي إنه شاف', 'في قرية صغيرة على البحر', 'كان يا ما كان في قديم الزمان', 'صحيت من النوم على صوت غريب', 'في آخر يوم في الإجازة', 'جالي رسالة غامضة بتقول', 'وأنا ماشي في الشارع بالليل', 'فتحنا الباب القديم لقينا', 'القط بتاعي اختفى وفجأة', 'في قلب الصحرا لقينا', 'يوم ما الكهربا قطعت في الحي كله', 'سمعت جدتي بتحكي عن', 'ركبنا القطر الغلط ووصلنا'];
   const parts = [await deck.draw(g.id, 'arcade-story', starts)]; const secs = await timeOf(g, 60); let lastUser = null;
   const msg = await ch.send({ embeds: [embed(`كل واحد يكتب **كلمة واحدة** تكمل القصة (مش نفس الشخص مرتين ورا بعض).\n\n**${parts.join(' ')}**\n\n⏱️ ${secs} ثانية`, '📖 قصة جماعية')] });
@@ -1338,9 +1348,9 @@ const FB = [
 ["أحمد حجازي لعب في أي نادي إنجليزي؟",["وست بروميتش","أرسنال","إيفرتون","برايتون"],0],
 ["مين أول فريق فاز بالدوري الإنجليزي الممتاز في أول مواسمه 1992-93؟",["مانشستر يونايتد","أرسنال","ليفربول","بلاكبيرن"],0]
 ];
-G.football = async (ch, g) => {
+G.football = async (ch, g, game) => {
   const _k = await deck.draw(g.id, 'arcade-football', FB.map((x) => x[0])); const q = FB.find((x) => x[0] === _k); const order = shuffle(q[1].map((o, k) => [o, k === q[2]])); const correct = order.findIndex((x) => x[1]);
-  return buttonRound(ch, g, { title: '⚽ أسئلة كروية', prompt: `**${q[0]}**`, options: order.map((x) => ({ label: x[0] })), correct, def: 20, reveal: () => `الإجابة: **${order[correct][0]}**` });
+  return buttonRound(ch, g, { game, title: '⚽ أسئلة كروية', prompt: `**${q[0]}**`, options: order.map((x) => ({ label: x[0] })), correct, def: 20, reveal: () => `الإجابة: **${order[correct][0]}**` });
 };
 
 // ================= كلمة السر (فردية، خاصة) =================
@@ -1378,7 +1388,7 @@ async function wordleGuess(i, id) {
   const payload = { embeds: [embed(`${wordleRows(st)}\n\n${head}`, '🔤 كلمة السر')], components: [over ? again : wBtn(id)] };
   if (over) { st.done = true; WORDLE_STATE.delete(id); }
   if (i.isFromMessage()) await i.update(payload); else await i.reply({ ...payload, flags: EPH });
-  if (win) await announce(st.channel, st.guild, i.user, '🔤 كلمة السر', `\nحلّها في ${st.guesses.length} محاولة.`);
+  if (win) await announce(st.channel, st.guild, i.user, '🔤 كلمة السر', `\nحلّها في ${st.guesses.length} محاولة.`, 'wordle');
 }
 
 // ================= حجر ورقة مقص =================
@@ -1391,7 +1401,7 @@ async function rpsClick(i, pick) {
   const bot = rnd(['rock', 'paper', 'scissors']);
   const res = pick === bot ? '🤝 تعادل' : beats[pick] === bot ? '✅ صح، كسبت!' : '❌ غلط، البوت كسب';
   await i.reply({ embeds: [embed(`انت: ${names[pick]}\nالبوت: ${names[bot]}\n\n**${res}**`, '🪨📄✂️')], flags: EPH });
-  if (beats[pick] === bot) await announce(i.channel, i.guild, i.user, '🪨📄✂️ حجر ورقة مقص', `\nضد البوت (${names[pick]} على ${names[bot]})`).catch(() => {});
+  if (beats[pick] === bot) await announce(i.channel, i.guild, i.user, '🪨📄✂️ حجر ورقة مقص', `\nضد البوت (${names[pick]} على ${names[bot]})`, 'rps').catch(() => {});
 }
 
 // ================= مافيا =================
@@ -1436,7 +1446,7 @@ async function mafia(i) {
   MAFIA.delete(id);
   if (!winner) return ch.send({ embeds: [embed('⏹️ انتهت اللعبة من غير فائز (عدد جولات كبير).', '🔪 المافيا')] });
   const w = [...st.players.values()].filter((p) => (winner === 'mafia') === (p.role === 'mafia'));
-  for (const p of w) await award(guild, p.user).catch(() => {});
+  for (const p of w) await award(guild, p.user, 'mafia').catch(() => {});
   return ch.send({ embeds: [embed(`🏆 ${winner === 'mafia' ? '**المافيا** كسبت!' : '**القرية** كسبت!'}\nالفايزين (+نقاط): ${w.map((p) => p.user).join('، ')}\n\nالأدوار: ${[...st.players.values()].map((p) => `${p.user} ${ROLE[p.role]}`).join(' | ')}`, '🔪 نهاية المافيا')], allowedMentions: { parse: [] } });
 }
 async function mafiaBtn(i, k, id) {
@@ -1487,7 +1497,7 @@ async function session(i, name) {
   let idle = 0, rounds = 0;
   try {
     while (!s.stop) {
-      const r = await G[name](ch, i.guild).catch((e) => { console.error('[arcade]', name, e.message); return null; });
+      const r = await G[name](ch, i.guild, name).catch((e) => { console.error('[arcade]', name, e.message); return null; });
       rounds++;
       if (name === 'story') break;
       idle = r ? 0 : idle + 1;
@@ -1528,6 +1538,10 @@ module.exports = [
       return b.addSubcommand((s) => s.setName('wordle').setDescription('كلمة السر (وردل عربي)'))
         .addSubcommand((s) => s.setName('rps').setDescription('حجر ورقة مقص ضد البوت'))
         .addSubcommand((s) => s.setName('mafia').setDescription('لعبة المافيا الجماعية'))
+        .addSubcommand((s) => s.setName('guessplace').setDescription('خمّن المكان من الدليل 🗺️'))
+        .addSubcommand((s) => s.setName('oneclue').setDescription('دليل واحد — كل دليل إضافي بينقّص الدرجة 💡'))
+        .addSubcommand((s) => s.setName('missing').setDescription('الحرف الناقص من الكلمة 🔤'))
+        .addSubcommand((s) => s.setName('pubg').setDescription('أسئلة ببجي موبايل 🍗'))
         .addSubcommand((s) => s.setName('stop').setDescription('إيقاف الجولات المتتالية في الروم'));
     })(),
     async execute(i) {
@@ -1536,6 +1550,10 @@ module.exports = [
       if (sub === 'wordle') return wordleStart(i);
       if (sub === 'rps') return rps(i);
       if (sub === 'mafia') return mafia(i);
+      if (sub === 'guessplace') return newGames.playGuessplace(i);
+      if (sub === 'oneclue') return newGames.playOneClue(i);
+      if (sub === 'missing') return newGames.playMissing(i);
+      if (sub === 'pubg') return newGames.playPubg(i);
       return session(i, sub);
     },
   },

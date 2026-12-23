@@ -199,6 +199,10 @@ async function flush() {
   await ensureTables();
   const v = new Map(pendingVoice); pendingVoice.clear();
   const m = new Map(pendingMsgs); pendingMsgs.clear();
+  // نسخة لملخص الـ Wrapped السنوي — بتتبعت بس بعد نجاح الكتابة الأصلية كلها
+  let wrappedVoice = [];
+  let wrappedMsgs = [];
+  let flushed = false;
   try {
     if (v.size) {
       const rows = [...v.entries()].map(([k, sec]) => { const [gid, uid, cid, h] = k.split('|'); return { gid, uid, cid, h: Number(h), sec: Math.round(sec) }; }).filter((r) => r.sec > 0);
@@ -209,6 +213,7 @@ async function flush() {
         await db.q(`INSERT INTO voice_activity_hourly(guild_id,user_id,channel_id,hour_bucket,seconds) VALUES ${vals.join(',')}
                     ON CONFLICT (guild_id,user_id,channel_id,hour_bucket)
                     DO UPDATE SET seconds = voice_activity_hourly.seconds + EXCLUDED.seconds`, params);
+        wrappedVoice = rows.map((r) => ({ gid: r.gid, uid: r.uid, hourStartMs: r.h, sec: r.sec }));
       }
     }
     if (m.size) {
@@ -219,12 +224,23 @@ async function flush() {
       await db.q(`INSERT INTO message_activity_daily(guild_id,user_id,channel_id,day,messages) VALUES ${vals.join(',')}
                   ON CONFLICT (guild_id,user_id,channel_id,day)
                   DO UPDATE SET messages = message_activity_daily.messages + EXCLUDED.messages`, params);
+      wrappedMsgs = rows.map((r) => ({ gid: r.gid, uid: r.uid, day: r.day, n: r.n }));
     }
+    flushed = true;
   } catch (e) {
     // رجّع البيانات للبفر عشان ما تضيعش مع فشل مؤقت
     for (const [k, sec] of v) pendingVoice.set(k, (pendingVoice.get(k) || 0) + sec);
     for (const [k, n] of m) pendingMsgs.set(k, (pendingMsgs.get(k) || 0) + n);
     console.error('[activity:flush]', e.message);
+  }
+  // تغذية الـ Wrapped السنوي (جداوله مفيهاش حذف احتفاظ) — فشله عمره ما
+  // يوقّع الفلاش ولا يرجّع البفر؛ أقصى حاجة ملخص ناقص حبة.
+  if (flushed && (wrappedVoice.length || wrappedMsgs.length)) {
+    try {
+      const wrapped = require('./wrapped');
+      if (wrappedVoice.length) await wrapped.recordVoice(wrappedVoice);
+      if (wrappedMsgs.length) await wrapped.recordMessages(wrappedMsgs);
+    } catch (e) { console.error('[activity:wrapped]', e.message); }
   }
 }
 

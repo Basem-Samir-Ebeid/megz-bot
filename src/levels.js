@@ -66,6 +66,10 @@ function ensureSchema() {
         guild_id TEXT, user_id TEXT, preset TEXT, bg_url TEXT, color TEXT,
         updated_at TIMESTAMPTZ DEFAULT NOW(), PRIMARY KEY (guild_id, user_id)
       )`);
+      // متجر البطاقة (src/rankThemes.js): ثيمات مملوكة + شارات مختارة + انتهاء دابل XP
+      await db.q(`ALTER TABLE rank_card_prefs ADD COLUMN IF NOT EXISTS owned_themes TEXT`).catch(() => {});
+      await db.q(`ALTER TABLE rank_card_prefs ADD COLUMN IF NOT EXISTS selected_badges TEXT`).catch(() => {});
+      await db.q(`ALTER TABLE rank_card_prefs ADD COLUMN IF NOT EXISTS xp_boost_until TIMESTAMPTZ`).catch(() => {});
     })().catch((e) => { schemaReady = null; throw e; });
   }
   return schemaReady;
@@ -91,7 +95,7 @@ async function logEvent(gid, uid, kind, track, amount) {
 
 const cooldown = new Map();
 const rxCooldown = new Map();
-setInterval(() => { const n = Date.now(); for (const [k, v] of cooldown) if (v < n) cooldown.delete(k); for (const [k, v] of rxCooldown) if (v < n) rxCooldown.delete(k); for (const [k, v] of voteCache) if (v.until < n) voteCache.delete(k); if (lastEffortHash.size > 5000) lastEffortHash.clear(); }, 60000).unref();
+setInterval(() => { const n = Date.now(); for (const [k, v] of cooldown) if (v < n) cooldown.delete(k); for (const [k, v] of rxCooldown) if (v < n) rxCooldown.delete(k); for (const [k, v] of voteCache) if (v.until < n) voteCache.delete(k); for (const [k, v] of xpBoostCache) if (v.until < n) xpBoostCache.delete(k); if (lastEffortHash.size > 5000) lastEffortHash.clear(); }, 60000).unref();
 
 // مضاعفات الرتب: 'max' = أعلى مضاعف بس (السلوك القديم)، 'stack' = ضرب كل المضاعفات المطابقة بسقف multiplier_cap
 function roleMult(lv, member) {
@@ -172,24 +176,49 @@ function effortBonus(msg, lv, key) {
 async function getRankPrefs(gid, uid) {
   try {
     await ensureSchema();
-    const { rows } = await db.q('SELECT preset, bg_url, color FROM rank_card_prefs WHERE guild_id=$1 AND user_id=$2', [gid, String(uid)]);
+    const { rows } = await db.q('SELECT preset, bg_url, color, owned_themes, selected_badges, xp_boost_until FROM rank_card_prefs WHERE guild_id=$1 AND user_id=$2', [gid, String(uid)]);
     return rows[0] || null;
   } catch (e) { console.error('[levels:rank-prefs]', e.message); return null; }
 }
-async function setRankPrefs(gid, uid, { preset = null, bg = null, color = null } = {}) {
+async function setRankPrefs(gid, uid, { preset = null, bg = null, color = null, selectedBadges = null, ownedThemes = null } = {}) {
   await ensureSchema();
-  await db.q(`INSERT INTO rank_card_prefs(guild_id,user_id,preset,bg_url,color,updated_at)
-              VALUES($1,$2,$3,$4,$5,NOW())
+  const list = (v) => (v == null ? null : (Array.isArray(v) ? v.join(',') : String(v)));
+  await db.q(`INSERT INTO rank_card_prefs(guild_id,user_id,preset,bg_url,color,selected_badges,owned_themes,updated_at)
+              VALUES($1,$2,$3,$4,$5,$6,$7,NOW())
               ON CONFLICT (guild_id,user_id) DO UPDATE SET
                 preset=COALESCE(EXCLUDED.preset, rank_card_prefs.preset),
                 bg_url=COALESCE(EXCLUDED.bg_url, rank_card_prefs.bg_url),
                 color=COALESCE(EXCLUDED.color, rank_card_prefs.color),
-                updated_at=NOW()`, [gid, String(uid), preset, bg, color]);
+                selected_badges=COALESCE(EXCLUDED.selected_badges, rank_card_prefs.selected_badges),
+                owned_themes=COALESCE(EXCLUDED.owned_themes, rank_card_prefs.owned_themes),
+                updated_at=NOW()`, [gid, String(uid), preset, bg, color, list(selectedBadges), list(ownedThemes)]);
 }
+// الريسيت بيمسح الشكل بس (بريسيت/خلفية/لون) — الثيمات المشتراة والشارات والدابل بيضلوا
 async function clearRankPrefs(gid, uid) {
   await ensureSchema();
-  await db.q('DELETE FROM rank_card_prefs WHERE guild_id=$1 AND user_id=$2', [gid, String(uid)]);
+  await db.q('UPDATE rank_card_prefs SET preset=NULL, bg_url=NULL, color=NULL, updated_at=NOW() WHERE guild_id=$1 AND user_id=$2', [gid, String(uid)]);
 }
+
+// ===== دابل XP المشترى من متجر البطاقة: ×2 لحد xp_boost_until =====
+// كاش 60 ثانية لكل (سيرفر، عضو) عشان applyGain ميضربش الداتابيز كل كسب
+const xpBoostCache = new Map(); // `${gid}:${uid}` -> {mult, until}
+async function xpBoostMult(gid, uid) {
+  const key = `${gid}:${uid}`;
+  const now = Date.now();
+  const hit = xpBoostCache.get(key);
+  if (hit && hit.until > now) return hit.mult;
+  let mult = 1;
+  try {
+    await ensureSchema();
+    const { rows } = await db.q(
+      'SELECT 1 FROM rank_card_prefs WHERE guild_id=$1 AND user_id=$2 AND xp_boost_until > NOW()',
+      [gid, String(uid)]);
+    if (rows.length) mult = 2;
+  } catch (e) { console.error('[levels:xp-boost]', e.message); }
+  xpBoostCache.set(key, { mult, until: now + 60000 });
+  return mult;
+}
+function clearXpBoostCache(gid, uid) { xpBoostCache.delete(`${gid}:${uid}`); }
 
 async function applyRewards(member, lv, list, level, kind) {
   for (const r of list || []) {
@@ -242,7 +271,9 @@ async function applyGain(gid, member, { amount, kind, lv, channel = null, track 
   const { rows: [u] } = await db.q('SELECT xp, level, total_xp, vxp, vlevel, total_vxp, prestige FROM users WHERE guild_id=$1 AND user_id=$2', [gid, member.id]);
   const voice = track === 'voice';
   if (!voice) { try { amount = require('./prestige').applyMultiplier(amount, u.prestige, lv); } catch { /* prestige migration not run yet */ } }
-  amount = Math.round(Number(amount) || 0) + Math.max(0, Math.round(Number(effort) || 0)); // الجهد بعد البرستيج — سقفه يفضل حقيقي
+  // دابل XP المشترى: ×2 على الكسب الطبيعي بس (مش تعديلات الإدارة، ومش المبالغ السالبة)
+  if (kind !== 'admin' && Number(amount) > 0) amount = Math.round(Number(amount) * await xpBoostMult(gid, member.id));
+  amount = Math.round(Number(amount) || 0) + Math.max(0, Math.round(Number(effort) || 0)); // الجهد بعد البرستيج والدابل — سقفه يفضل حقيقي
   const curLevel = (voice ? u.vlevel : u.level) || 0;
   const curXp = (voice ? u.vxp : u.xp) || 0;
   let total = voice ? u.total_vxp : u.total_xp;
@@ -451,4 +482,4 @@ async function sweepGuild(guild) {
   await maybeHighlights(guild, lv).catch((e) => console.error('[levels:highlights]', e.message));
 }
 
-module.exports = { onMessage, voiceTick, needXp, onReactionAdd, applyGain, adminAdjust, periodTop, sweepGuild, ensureSchema, needFor, curveMult, totalForLevel, splitTotal, isoWeekKey, roleMult, effortBonus, voteBoostMult, getRankPrefs, setRankPrefs, clearRankPrefs };
+module.exports = { onMessage, voiceTick, needXp, onReactionAdd, applyGain, adminAdjust, periodTop, sweepGuild, ensureSchema, needFor, curveMult, totalForLevel, splitTotal, isoWeekKey, roleMult, effortBonus, voteBoostMult, getRankPrefs, setRankPrefs, clearRankPrefs, xpBoostMult, clearXpBoostCache };

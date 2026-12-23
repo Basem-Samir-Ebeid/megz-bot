@@ -52,7 +52,7 @@ module.exports = [
           prefs = await profileCard.setPrefs(gid, i.user.id, { bg: bg ?? undefined, color: color ?? undefined, bio: bio ?? undefined, reset: !!reset });
         } else prefs = await profileCard.getPrefs(gid, target.id);
         const badgeRows = await db.q('SELECT badge FROM badges WHERE guild_id=$1 AND user_id=$2 ORDER BY awarded_at', [gid, target.id]).catch(() => ({ rows: [] }));
-        const icons = { first_daily: '🌅', level5: '⭐', level10: '🌟', level25: '💫', rich: '💰', recruiter: '📣', gamer: '🎮', veteran: '🎖️' };
+        const icons = Object.fromEntries(require('../badgeSystem').BADGES.map((b) => [b.key, b.icon]));
         const partnerUser = a.partnerId ? await i.client.users.fetch(a.partnerId).catch(() => null) : null;
         const png = await profileCard.renderProfileCard({
           username: target.username, avatarUrl: target.displayAvatarURL({ extension: 'png', size: 256 }),
