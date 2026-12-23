@@ -1,60 +1,77 @@
-// الإنجازات والأوسمة: وسام تلقائي لكل عضو حسب نشاطه (مستوى، عملات، دعوات، ألعاب، أول راتب، قدم العضوية)
-// بفحص دوري كل 10 دقائق، والأوسمة الجديدة بتتعلن في روم بيتحدد من الداشبورد (خدمة achievements).
-// + أمر /badges يعرض أوسمة أي عضو. ملف جديد مستقل، مفيش تعديل على أي ملف موجود.
+// الإنجازات والأوسمة: وسام تلقائي لكل عضو حسب نشاطه (مستوى، عملات، دعوات،
+// ألعاب، عضوية، انتصارات ألعاب، صوت ليلي، Wrapped) بفحص دوري كل 10 دقائق،
+// والأوسمة الجديدة بتتعلن في روم بيتحدد من الداشبورد (خدمة achievements).
+// التعريفات والنقاط والتقدّم في src/badgeSystem.js — هنا المسح والعرض بس.
+// أمر /badges بقى فروع: view (اللي معاه + ندرة + نقاط) / missing (التقدّم
+// للي ناقصه، والسري 🔒 لحد ما يتاخد) / collectors (لوحة الجامعين).
+// نفس أمر سلاش واحد، فعدد الأوامر ما اتغيرش.
 const { Events, SlashCommandBuilder: B, EmbedBuilder, AttachmentBuilder } = require('discord.js');
 const db = require('../db');
 const cfg = require('../config');
 const access = require('../access');
 const dialect = require('../dialect');
-const { embed, err, EPH, COLOR } = require('../utils');
+const badgeSystem = require('../badgeSystem');
+const { BADGES, byKey, MEMBERSHIP_KEYS } = badgeSystem;
+const { embed, err, EPH, COLOR, memberLabel } = require('../utils');
 
-const BADGES = [
-  { key: 'first_daily', icon: '🌅', name: 'أول راتب', desc: 'استلم الراتب اليومي أول مرة' },
-  { key: 'level5', icon: '⭐', name: 'نجم صاعد', desc: 'وصل للمستوى 5' },
-  { key: 'level10', icon: '🌟', name: 'نجم لامع', desc: 'وصل للمستوى 10' },
-  { key: 'level25', icon: '💫', name: 'أسطورة السيرفر', desc: 'وصل للمستوى 25' },
-  { key: 'rich', icon: '💰', name: 'جيب مليان', desc: 'جمع 10,000 عملة' },
-  { key: 'recruiter', icon: '📣', name: 'مسوّق السيرفر', desc: 'جاب 5 أعضاء بدعواته' },
-  { key: 'gamer', icon: '🎮', name: 'بطل الألعاب', desc: 'جمع 50 نقطة ألعاب' },
-  { key: 'veteran', icon: '🎖️', name: 'قديم الخير', desc: 'عضو في السيرفر من 90 يوم' },
-];
-const byKey = Object.fromEntries(BADGES.map((b) => [b.key, b]));
+const init = () => badgeSystem.ensure();
 
-let ready = null;
-function init() {
-  if (!ready) {
-    ready = db.q(`CREATE TABLE IF NOT EXISTS badges (
-      guild_id TEXT, user_id TEXT, badge TEXT, awarded_at TIMESTAMPTZ DEFAULT NOW(),
-      PRIMARY KEY (guild_id, user_id, badge))`).catch((e) => { ready = null; throw e; });
+// بيبني metrics لكل عضو من كل المصادر، وبيرجّع Map(userId -> metrics)
+async function collectMetrics(guild) {
+  const gid = guild.id;
+  const [users, invites, games, wins, night, viewed] = await Promise.all([
+    db.q('SELECT user_id, level, balance, last_daily FROM users WHERE guild_id=$1', [gid]),
+    db.q('SELECT inviter_id, joins, leaves FROM invite_stats WHERE guild_id=$1', [gid]),
+    db.q('SELECT user_id, points FROM game_points WHERE guild_id=$1', [gid]),
+    // الجداول دي ممكن ما تكونش اتعملت لسه في سيرفر قديم — غيابها مش خطأ
+    db.q('SELECT user_id, game, wins FROM game_wins WHERE guild_id=$1', [gid]).catch(() => ({ rows: [] })),
+    // صوت ليلي: ساعات 0-4 (يعني 00:00–04:59) من بيانات النشاط العميق
+    db.q(`SELECT user_id, SUM(seconds)::bigint AS s FROM voice_activity_hourly
+          WHERE guild_id=$1 AND EXTRACT(HOUR FROM hour_bucket) BETWEEN 0 AND 4
+          GROUP BY user_id`, [gid]).catch(() => ({ rows: [] })),
+    db.q('SELECT DISTINCT user_id FROM wrapped_views WHERE guild_id=$1', [gid]).catch(() => ({ rows: [] })),
+  ]);
+  const metrics = new Map();
+  const get = (uid) => {
+    if (!metrics.has(uid)) {
+      metrics.set(uid, {
+        level: 0, balance: 0, lastDaily: null, invites: 0, gamePoints: 0,
+        joinedDays: 0, gameWins: {}, totalWins: 0, nightVoiceSeconds: 0, wrappedViewed: false,
+      });
+    }
+    return metrics.get(uid);
+  };
+  for (const u of users.rows) {
+    const m = get(u.user_id);
+    m.level = Number(u.level) || 0;
+    m.balance = Number(u.balance) || 0;
+    m.lastDaily = u.last_daily;
   }
-  return ready;
+  for (const r of invites.rows) get(r.inviter_id).invites = Math.max(0, (r.joins || 0) - (r.leaves || 0));
+  for (const r of games.rows) get(r.user_id).gamePoints = Number(r.points) || 0;
+  for (const r of wins.rows) {
+    const m = get(r.user_id);
+    m.gameWins[r.game] = Number(r.wins) || 0;
+    m.totalWins += Number(r.wins) || 0;
+  }
+  for (const r of night.rows) get(r.user_id).nightVoiceSeconds = Number(r.s) || 0;
+  for (const r of viewed.rows) get(r.user_id).wrappedViewed = true;
+  const now = Date.now();
+  for (const m of guild.members.cache.values()) {
+    if (!m.user.bot && m.joinedTimestamp) {
+      get(m.id).joinedDays = Math.floor((now - m.joinedTimestamp) / 864e5);
+    }
+  }
+  return metrics;
 }
 
 async function scanGuild(guild) {
   if (!(await access.ok(guild.id, 'achievements').catch(() => false))) return;
-  const [users, invites, games] = await Promise.all([
-    db.q('SELECT user_id, level, balance, last_daily FROM users WHERE guild_id=$1', [guild.id]),
-    db.q('SELECT inviter_id, joins, leaves FROM invite_stats WHERE guild_id=$1', [guild.id]),
-    db.q('SELECT user_id, points FROM game_points WHERE guild_id=$1', [guild.id]),
-  ]);
-  const earned = new Map();
-  const add = (uid, b) => { if (!earned.has(uid)) earned.set(uid, new Set()); earned.get(uid).add(b); };
-  for (const u of users.rows) {
-    if (u.last_daily) add(u.user_id, 'first_daily');
-    if (u.level >= 5) add(u.user_id, 'level5');
-    if (u.level >= 10) add(u.user_id, 'level10');
-    if (u.level >= 25) add(u.user_id, 'level25');
-    if (Number(u.balance) >= 10000) add(u.user_id, 'rich');
-  }
-  for (const r of invites.rows) if ((r.joins || 0) - (r.leaves || 0) >= 5) add(r.inviter_id, 'recruiter');
-  for (const r of games.rows) if (r.points >= 50) add(r.user_id, 'gamer');
-  const cutoff = Date.now() - 90 * 864e5;
-  for (const m of guild.members.cache.values()) {
-    if (!m.user.bot && m.joinedTimestamp && m.joinedTimestamp < cutoff) add(m.id, 'veteran');
-  }
+  await init();
+  const metrics = await collectMetrics(guild);
   const fresh = [];
-  for (const [uid, set] of earned) {
-    for (const b of set) {
+  for (const [uid, m] of metrics) {
+    for (const b of badgeSystem.earnedKeys(m)) {
       const r = await db.q('INSERT INTO badges(guild_id,user_id,badge) VALUES($1,$2,$3) ON CONFLICT DO NOTHING', [guild.id, uid, b]);
       if (r.rowCount) fresh.push([uid, b]);
     }
@@ -66,7 +83,11 @@ async function scanGuild(guild) {
   const per = new Map();
   for (const [uid, b] of fresh) { if (!per.has(uid)) per.set(uid, []); per.get(uid).push(b); }
   const entries = [...per].slice(0, 20);
-  const lines = entries.map(([uid, bs]) => `<@${uid}> ${bs.map((b) => `${byKey[b].icon} **${byKey[b].name}**`).join('، ')}`);
+  const lines = entries.map(([uid, bs]) => {
+    const celebrate = bs.some((b) => MEMBERSHIP_KEYS.has(b));
+    const line = `<@${uid}> ${bs.map((b) => `${byKey[b].icon} **${byKey[b].name}** (+${byKey[b].points} نقطة)`).join('، ')}`;
+    return celebrate ? `🎉 ${line} — محطة عضوية جديدة، مبروك!` : line;
+  });
   const d = await dialect.forGuild(guild.id).catch(() => 'masri');
   const e = new EmbedBuilder().setColor(COLOR).setTitle(dialect.t(d, 'achievementTitle')).setDescription(lines.join('\n')).setTimestamp();
   const embeds = [e];
@@ -108,22 +129,109 @@ function startLoop(client) {
   setInterval(run, 10 * 60000);
 }
 
+// metrics عضو واحد لعرض التقدّم في /badges missing (نفس مصادر المسح)
+async function metricsFor(guild, uid) {
+  const gid = guild.id;
+  const [u, inv, gp, wins, night, viewed] = await Promise.all([
+    db.q('SELECT level, balance, last_daily FROM users WHERE guild_id=$1 AND user_id=$2', [gid, uid]),
+    db.q('SELECT joins, leaves FROM invite_stats WHERE guild_id=$1 AND inviter_id=$2', [gid, uid]),
+    db.q('SELECT points FROM game_points WHERE guild_id=$1 AND user_id=$2', [gid, uid]),
+    db.q('SELECT game, wins FROM game_wins WHERE guild_id=$1 AND user_id=$2', [gid, uid]).catch(() => ({ rows: [] })),
+    db.q(`SELECT COALESCE(SUM(seconds),0)::bigint AS s FROM voice_activity_hourly
+          WHERE guild_id=$1 AND user_id=$2 AND EXTRACT(HOUR FROM hour_bucket) BETWEEN 0 AND 4`,
+      [gid, uid]).catch(() => ({ rows: [{ s: 0 }] })),
+    db.q('SELECT 1 FROM wrapped_views WHERE guild_id=$1 AND user_id=$2 LIMIT 1', [gid, uid]).catch(() => ({ rows: [] })),
+  ]);
+  const member = guild.members.cache.get(uid) || await guild.members.fetch(uid).catch(() => null);
+  const gameWins = {};
+  let totalWins = 0;
+  for (const r of wins.rows) { gameWins[r.game] = Number(r.wins) || 0; totalWins += Number(r.wins) || 0; }
+  return {
+    level: Number(u.rows[0]?.level) || 0,
+    balance: Number(u.rows[0]?.balance) || 0,
+    lastDaily: u.rows[0]?.last_daily || null,
+    invites: Math.max(0, (inv.rows[0]?.joins || 0) - (inv.rows[0]?.leaves || 0)),
+    gamePoints: Number(gp.rows[0]?.points) || 0,
+    joinedDays: member?.joinedTimestamp ? Math.floor((Date.now() - member.joinedTimestamp) / 864e5) : 0,
+    gameWins,
+    totalWins,
+    nightVoiceSeconds: Number(night.rows[0]?.s) || 0,
+    wrappedViewed: viewed.rows.length > 0,
+  };
+}
+
+async function viewCmd(i) {
+  const u = i.options.getUser('user') || i.user;
+  const [owned, rarityMap, holders] = await Promise.all([
+    badgeSystem.userBadges(i.guild.id, u.id),
+    badgeSystem.rarity(i.guild.id),
+    badgeSystem.holdersCount(i.guild.id),
+  ]);
+  const known = owned.filter((o) => byKey[o.key]);
+  const totalPoints = badgeSystem.badgePoints(known.map((o) => o.key));
+  const lines = known.map((o) => {
+    const b = byKey[o.key];
+    const pct = holders > 0 ? Math.round(((rarityMap.get(o.key) || 0) / holders) * 100) : 100;
+    return `${b.icon} **${b.name}** — ${b.desc} · ${b.points} نقطة · مع ${pct}% من الأعضاء`;
+  });
+  const e = embed(
+    lines.length ? lines.join('\n') : 'لسه مفيش أوسمة. جرّب `/badges missing` عشان تشوف اللي قربت منه.',
+    `🏅 أوسمة ${u.username}`,
+  ).setThumbnail(u.displayAvatarURL({ size: 128 }))
+    .setFooter({ text: `المجموع: ${known.length}/${BADGES.length} شارة · ${totalPoints} نقطة` });
+  return i.reply({ embeds: [e] });
+}
+
+async function missingCmd(i) {
+  const u = i.options.getUser('user') || i.user;
+  const [owned, metrics] = await Promise.all([
+    badgeSystem.userBadges(i.guild.id, u.id),
+    metricsFor(i.guild, u.id),
+  ]);
+  const ownedKeys = new Set(owned.map((o) => o.key));
+  const missing = BADGES.filter((b) => !ownedKeys.has(b.key));
+  if (!missing.length) {
+    return i.reply({ embeds: [embed('🎉 جمع كل الشارات! مفيش حاجة ناقصة.', `🏅 شارات ${u.username}`)] });
+  }
+  const lines = missing.map((b) => {
+    if (b.secret) return '🔒 **شارة سرية** — اكتشفها بنفسك!';
+    const p = badgeSystem.progressFor(b, metrics);
+    const bar = '█'.repeat(Math.round(p.ratio * 10)) + '░'.repeat(10 - Math.round(p.ratio * 10));
+    return `${b.icon} **${b.name}** — ${b.desc}\n\`${bar}\` ${p.current.toLocaleString('en-US')}/${p.target.toLocaleString('en-US')} · ${b.points} نقطة`;
+  });
+  const e = embed(lines.join('\n'), `🎯 الشارات الناقصة — ${u.username}`)
+    .setThumbnail(u.displayAvatarURL({ size: 128 }))
+    .setFooter({ text: `معاه ${ownedKeys.size}/${BADGES.length} شارة` });
+  return i.reply({ embeds: [e] });
+}
+
+async function collectorsCmd(i) {
+  const rows = await badgeSystem.collectors(i.guild.id, 10);
+  if (!rows.length) return i.reply({ embeds: [embed('لسه محدش جمع شارات في السيرفر ده.', '🏅 لوحة جامعي الشارات')] });
+  const medal = (x) => ['🥇', '🥈', '🥉'][x] || `**${x + 1}.**`;
+  const lines = await Promise.all(rows.map(async (r, x) =>
+    `${medal(x)} ${await memberLabel(i.guild, r.userId)} — ${r.count} شارة · ${r.points} نقطة`));
+  return i.reply({ embeds: [embed(lines.join('\n'), '🏅 لوحة جامعي الشارات')] });
+}
+
 const cmds = [{
-  data: new B().setName('badges').setDescription('عرض أوسمة الإنجاز | Show achievement badges')
-    .addUserOption((o) => o.setName('user').setDescription('العضو (اختياري)')),
+  data: new B().setName('badges').setDescription('أوسمة الإنجاز: عرض، الناقص، ولوحة الجامعين | Achievement badges')
+    .addSubcommand((s) => s.setName('view').setDescription('الشارات اللي مع عضو (نقاط وندرة)')
+      .addUserOption((o) => o.setName('user').setDescription('العضو (اختياري)')))
+    .addSubcommand((s) => s.setName('missing').setDescription('الشارات الناقصة وتقدّمك فيها')
+      .addUserOption((o) => o.setName('user').setDescription('العضو (اختياري)')))
+    .addSubcommand((s) => s.setName('collectors').setDescription('لوحة أكتر الأعضاء جمعًا للشارات')),
   async execute(i) {
     if (!i.guild) return i.reply({ embeds: [err('الأمر ده جوه السيرفر بس.')], flags: EPH });
     await init();
-    const u = i.options.getUser('user') || i.user;
-    const { rows } = await db.q('SELECT badge FROM badges WHERE guild_id=$1 AND user_id=$2 ORDER BY awarded_at', [i.guild.id, u.id]);
-    const e = embed(rows.length
-      ? rows.map((r) => { const b = byKey[r.badge]; return b ? `${b.icon} **${b.name}** — ${b.desc}` : null; }).filter(Boolean).join('\n')
-      : 'لسه مفيش أوسمة.', `🏅 أوسمة ${u.username}`);
-    e.setThumbnail(u.displayAvatarURL({ size: 128 }));
-    return i.reply({ embeds: [e] });
+    const sub = i.options.getSubcommand();
+    if (sub === 'missing') return missingCmd(i);
+    if (sub === 'collectors') return collectorsCmd(i);
+    return viewCmd(i);
   },
 }];
 
 module.exports = [{ name: Events.ClientReady, once: true, execute(client) { startLoop(client); } }];
 module.exports.cmds = cmds;
 module.exports.BADGES = BADGES;
+module.exports._pure = { collectMetrics, metricsFor };
