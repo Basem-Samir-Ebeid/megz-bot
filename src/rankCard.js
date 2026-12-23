@@ -22,6 +22,11 @@ const RANK_PRESETS = {
   emerald_night: ['#02120b', '#0a3d24', '#00e676'],
   royal_gold: ['#140d02', '#4a3205', '#ffd54f'],
   wrapped_gold: ['#160830', '#2a1150', '#f5c542'],
+  // عائلة موف MeGz المجانية — نفس أشكال قوالب الكروت (welcomeTemplates MG)
+  megz_purple: ['#12071f', '#2a1150', '#f5c542'],
+  megz_orbital: ['#0d0520', '#33135e', '#c4b5fd'],
+  megz_glow: ['#160830', '#3b1470', '#f5c542'],
+  megz_deep: ['#07030f', '#1a0b33', '#a78bfa'],
 };
 
 async function rankCard({ username, avatarUrl, level, xp, need, rank, vlevel, bg, color, prestige, preset, coins, weeklyPoints, badges, badgePoints }) {

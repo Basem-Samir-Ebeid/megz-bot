@@ -147,7 +147,9 @@ module.exports = [
         { name: 'بنفسجي', value: 'violet' }, { name: 'أوبسيديان ذهبي', value: 'obsidian' },
         { name: 'محيط', value: 'ocean' }, { name: 'غروب', value: 'sunset' },
         { name: 'غابة', value: 'forest' }, { name: 'وردي', value: 'rose' },
-        { name: 'منتصف الليل', value: 'midnight' }, { name: 'جمر', value: 'ember' }))
+        { name: 'منتصف الليل', value: 'midnight' }, { name: 'جمر', value: 'ember' },
+        { name: 'موف MeGz', value: 'megz_purple' }, { name: 'موف مداري', value: 'megz_orbital' },
+        { name: 'موف متوهج', value: 'megz_glow' }, { name: 'موف عميق', value: 'megz_deep' }))
       .addStringOption((o) => o.setName('bg').setDescription('رابط صورة خلفية بطاقتك (https — اكتب none للإلغاء)').setMaxLength(500))
       .addStringOption((o) => o.setName('color').setDescription('لون بطاقتك بصيغة #RRGGBB (اكتب none للإلغاء)').setMaxLength(7))
       .addBooleanOption((o) => o.setName('reset').setDescription('ارجع لشكل بطاقة السيرفر الافتراضي'))

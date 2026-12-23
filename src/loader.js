@@ -32,9 +32,10 @@ function validateEvent(e) {
 function loadDir(baseDir, dir, fn, opts = {}) {
   const logger = opts.logger || console;
   const critical = new Set(opts.critical || []);
+  const ignore = new Set(opts.ignore || []); // ملفات معروفة مش أوامر/أحداث (نسخة شاردة في المجلد الغلط) — تتخطى بصمت
   const skipped = [];
   let loaded = 0;
-  const files = fs.readdirSync(path.join(baseDir, 'src', dir)).filter((x) => x.endsWith('.js')).sort();
+  const files = fs.readdirSync(path.join(baseDir, 'src', dir)).filter((x) => x.endsWith('.js') && !ignore.has(x)).sort();
   for (const f of files) {
     let items;
     try {
