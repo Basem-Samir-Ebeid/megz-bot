@@ -34,7 +34,7 @@ test('info/welcome/vote files expose what they should', () => {
   const grp = [].concat(info)[0];
   assert.strictEqual(grp.data.name, 'info');
   assert.deepStrictEqual(grp.listing().map((e) => e.path).sort(),
-    ['info docs', 'info forgetme', 'info privacy', 'info status', 'info support', 'info terms', 'info wiki']);
+    ['info docs', 'info family', 'info forgetme', 'info privacy', 'info status', 'info support', 'info terms', 'info wiki']);
   const w = require('../src/events/zwelcome.js');
   assert.ok(w[0].name && typeof w[0].execute === 'function');
 });
