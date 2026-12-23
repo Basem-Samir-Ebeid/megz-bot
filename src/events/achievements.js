@@ -69,9 +69,11 @@ async function scanGuild(guild) {
   if (!(await access.ok(guild.id, 'achievements').catch(() => false))) return;
   await init();
   const metrics = await collectMetrics(guild);
+  const revoked = await badgeSystem.revokedSet(guild.id).catch(() => new Set());
   const fresh = [];
   for (const [uid, m] of metrics) {
     for (const b of badgeSystem.earnedKeys(m)) {
+      if (revoked.has(`${uid}:${b}`)) continue; // اتسحبت يدويًا من الداشبورد
       const r = await db.q('INSERT INTO badges(guild_id,user_id,badge) VALUES($1,$2,$3) ON CONFLICT DO NOTHING', [guild.id, uid, b]);
       if (r.rowCount) fresh.push([uid, b]);
     }
