@@ -91,6 +91,14 @@ function ensure() {
       await db.q(`CREATE TABLE IF NOT EXISTS badges (
         guild_id TEXT, user_id TEXT, badge TEXT, awarded_at TIMESTAMPTZ DEFAULT NOW(),
         PRIMARY KEY (guild_id, user_id, badge))`);
+      // سحب يدوي من الداشبورد: المسح التلقائي ما يرجّعش شارة اتسحبت
+      // يدويًا حتى لو شرطها لسه متحقق، لحد ما تتمنح يدويًا تاني.
+      await db.q(`CREATE TABLE IF NOT EXISTS badge_revoked (
+        guild_id TEXT, user_id TEXT, badge TEXT, revoked_at TIMESTAMPTZ DEFAULT NOW(),
+        PRIMARY KEY (guild_id, user_id, badge))`);
+      await db.q(`CREATE TABLE IF NOT EXISTS badge_grants_log (
+        id SERIAL PRIMARY KEY, guild_id TEXT, user_id TEXT, badge TEXT,
+        action TEXT, actor_id TEXT, actor_name TEXT, created_at TIMESTAMPTZ DEFAULT NOW())`);
       await db.q(`CREATE TABLE IF NOT EXISTS game_wins (
         guild_id TEXT, user_id TEXT, game TEXT, wins INTEGER DEFAULT 0,
         last_win_at TIMESTAMPTZ DEFAULT NOW(),
@@ -166,8 +174,15 @@ async function userBadges(gid, uid) {
   return rows.map((r) => ({ key: r.badge, awardedAt: r.awarded_at }));
 }
 
+// شارات مسحوبة يدويًا في سيرفر: Set("userId:badge") — المسح بيخطيها
+async function revokedSet(gid) {
+  await ensure();
+  const { rows } = await db.q('SELECT user_id, badge FROM badge_revoked WHERE guild_id=$1', [gid]).catch(() => ({ rows: [] }));
+  return new Set(rows.map((r) => `${r.user_id}:${r.badge}`));
+}
+
 module.exports = {
   BADGES, byKey, MEMBERSHIP_KEYS,
   progressFor, metricValue, earnedKeys, badgePoints,
-  ensure, recordGameWin, awardBadge, rarity, holdersCount, collectors, userBadges,
+  ensure, recordGameWin, awardBadge, rarity, holdersCount, collectors, userBadges, revokedSet,
 };
