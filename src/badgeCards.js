@@ -22,7 +22,7 @@ function base(data, page) {
 
 // شريحة شارة: أيقونة + اسم + معلومة يمين
 function badgeChip(ctx, x, y, w, h, icon, name, info, accent = kit.GOLD) {
-  ctx.fillStyle = 'rgba(10,10,10,.82)'; kit.rr(ctx, x, y, w, h, 16); ctx.fill();
+  ctx.fillStyle = 'rgba(12,5,24,.86)'; kit.rr(ctx, x, y, w, h, 16); ctx.fill();
   ctx.strokeStyle = 'rgba(245,197,66,.55)'; ctx.lineWidth = 2; kit.rr(ctx, x, y, w, h, 16); ctx.stroke();
   kit.text(ctx, icon, x + 34, y + h / 2 + 14, { size: 36, align: 'center', maxW: 64 });
   kit.text(ctx, name, x + 74, y + h / 2 + 10, { weight: 700, size: 27, maxW: w - 190 });
@@ -81,7 +81,7 @@ async function pageMissing(data, pageIdx) {
   const gx = 52; const gw = W - gx * 2; const gh = 48;
   slice.forEach((m, idx) => {
     const y = 156 + idx * (gh + 7);
-    ctx.fillStyle = 'rgba(10,10,10,.82)'; kit.rr(ctx, gx, y, gw, gh, 16); ctx.fill();
+    ctx.fillStyle = 'rgba(12,5,24,.86)'; kit.rr(ctx, gx, y, gw, gh, 16); ctx.fill();
     ctx.strokeStyle = 'rgba(245,197,66,.5)'; ctx.lineWidth = 2; kit.rr(ctx, gx, y, gw, gh, 16); ctx.stroke();
     if (m.secret) {
       kit.text(ctx, '🔒', gx + 36, y + 38, { size: 34, align: 'center', maxW: 64 });
@@ -125,7 +125,7 @@ async function pageCollectors(data) {
     const x = gx + (idx % 2) * (gw + 24);
     const y = 168 + Math.floor(idx / 2) * (gh + 12);
     const mine = r.userId && data.targetId && String(r.userId) === String(data.targetId);
-    ctx.fillStyle = mine ? 'rgba(139,92,246,.45)' : 'rgba(10,10,10,.82)';
+    ctx.fillStyle = mine ? 'rgba(76,29,149,.55)' : 'rgba(12,5,24,.86)';
     kit.rr(ctx, x, y, gw, gh, 16); ctx.fill();
     ctx.strokeStyle = mine ? kit.GREEN : 'rgba(245,197,66,.5)'; ctx.lineWidth = 2;
     kit.rr(ctx, x, y, gw, gh, 16); ctx.stroke();

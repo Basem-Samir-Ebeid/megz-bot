@@ -21,7 +21,7 @@ const RANK_PRESETS = {
   carbon: ['#050505', '#232323', '#9e9e9e'],
   emerald_night: ['#02120b', '#0a3d24', '#00e676'],
   royal_gold: ['#140d02', '#4a3205', '#ffd54f'],
-  wrapped_gold: ['#6d28d9', '#8b5cf6', '#f5c542'],
+  wrapped_gold: ['#160830', '#2a1150', '#f5c542'],
 };
 
 async function rankCard({ username, avatarUrl, level, xp, need, rank, vlevel, bg, color, prestige, preset, coins, weeklyPoints, badges, badgePoints }) {
@@ -29,7 +29,7 @@ async function rankCard({ username, avatarUrl, level, xp, need, rank, vlevel, bg
   const hasStats = coins != null || weeklyPoints != null || badgePoints != null;
   const W = 1000;
   const H = 470 + (hasStats ? 116 : 0) + (badgeIcons.length ? 76 : 0);
-  const presetDef = RANK_PRESETS[String(preset || '').toLowerCase()] || RANK_PRESETS.wrapped_gold;
+  const presetDef = RANK_PRESETS[String(preset || '').toLowerCase()] || RANK_PRESETS.violet;
   const accent = kit.accentOf(color, presetDef[2]);
   const { c, ctx } = kit.shell(W, H, {
     kicker: 'MEGZ | RANK', username: username || '', accent,

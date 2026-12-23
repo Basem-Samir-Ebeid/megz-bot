@@ -1,13 +1,13 @@
 // ============================================================
 // Card Kit — نظام تصميم كروت MeGz الموحّد (كل كروت الخدمات)
-// هوية MeGz: موف أساسي + لوحات سودا (هودي البوت) + أبيض + دهبي التاج.
+// هوية MeGz: موف غامق أوي (قريب من الأسود) + لوحات سودا مموّفة + أبيض + دهبي التاج.
 // ============================================================
 const { createCanvas, loadImage, GlobalFonts } = require('@napi-rs/canvas');
 const path = require('path');
 const { fetchImageBuffer } = require('./safeImage');
 
 const GOLD = '#f5c542';
-const PURPLE = '#8b5cf6';
+const PURPLE = '#7c3aed';
 const PURPLE_LIGHT = '#c4b5fd';
 const GREEN = PURPLE_LIGHT; // اسم قديم للتوافق — القيمة موف فاتح
 const INK = '#0a0a0a';
@@ -56,7 +56,7 @@ function text(ctx, str, x, y, { weight = 400, size = 26, color = '#fff', align =
   ctx.fillText(fit(ctx, str, weight, size, maxW), x, y);
 }
 
-// خلفية الكارت الموحّدة: تدرّج موف + هالات دهبي/موف فاتح + إطار دهبي.
+// خلفية الكارت الموحّدة: تدرّج موف غامق + نجوم/مدارات خفيفة + إطار دهبي.
 // gradient اختياري [من, ل] لثيمات الرانك/البروفايل المختارة من العضو.
 function canvas(W, H, { accent = GOLD, gradient = null } = {}) {
   fonts();
@@ -66,15 +66,26 @@ function canvas(W, H, { accent = GOLD, gradient = null } = {}) {
   if (gradient && gradient[0] && gradient[1]) {
     g.addColorStop(0, gradient[0]); g.addColorStop(0.55, gradient[1]); g.addColorStop(1, gradient[0]);
   } else {
-    g.addColorStop(0, '#6d28d9'); g.addColorStop(0.55, '#8b5cf6'); g.addColorStop(1, '#5b21b6');
+    g.addColorStop(0, '#12071f'); g.addColorStop(0.55, '#1e0a33'); g.addColorStop(1, '#2a1150');
   }
   ctx.fillStyle = g; ctx.fillRect(0, 0, W, H);
   const halo = ctx.createRadialGradient(W - 140, 30, 10, W - 140, 30, 460);
-  halo.addColorStop(0, 'rgba(245,197,66,.35)'); halo.addColorStop(1, 'rgba(245,197,66,0)');
+  halo.addColorStop(0, 'rgba(245,197,66,.16)'); halo.addColorStop(1, 'rgba(245,197,66,0)');
   ctx.fillStyle = halo; ctx.fillRect(0, 0, W, H);
   const halo2 = ctx.createRadialGradient(60, H - 40, 10, 60, H - 40, 380);
-  halo2.addColorStop(0, 'rgba(196,181,253,.35)'); halo2.addColorStop(1, 'rgba(196,181,253,0)');
+  halo2.addColorStop(0, 'rgba(124,58,237,.22)'); halo2.addColorStop(1, 'rgba(196,181,253,0)');
   ctx.fillStyle = halo2; ctx.fillRect(0, 0, W, H);
+  // نجوم وخطوط مدارية خفيفة (ثابتة لكل مقاس — من غير عشوائية وقت التشغيل)
+  let seed = (W * 73856093) ^ (H * 19349663);
+  const rnd = () => { seed = (seed * 1103515245 + 12345) & 0x7fffffff; return seed / 0x7fffffff; };
+  for (let i = 0; i < 90; i++) {
+    ctx.fillStyle = `rgba(255,255,255,${(0.12 + rnd() * 0.5).toFixed(2)})`;
+    ctx.beginPath(); ctx.arc(rnd() * W, rnd() * H, rnd() * 1.6 + 0.4, 0, Math.PI * 2); ctx.fill();
+  }
+  ctx.strokeStyle = 'rgba(196,181,253,.14)'; ctx.lineWidth = 1.5;
+  for (const [ox, oy, orad] of [[W * 0.82, H * 0.16, W * 0.34], [W * 0.9, H * 0.05, W * 0.42], [W * 0.08, H * 0.96, W * 0.3]]) {
+    ctx.beginPath(); ctx.ellipse(ox, oy, orad, orad * 0.32, -0.35, 0, Math.PI * 2); ctx.stroke();
+  }
   ctx.strokeStyle = accentOf(accent) === GOLD ? 'rgba(245,197,66,.9)' : accentOf(accent);
   ctx.lineWidth = 3;
   rr(ctx, 12, 12, W - 24, H - 24, 30); ctx.stroke();
@@ -100,7 +111,7 @@ async function bgImage(ctx, W, H, url) {
 // هيكل الكارت: خلفية + هيدر (البراند + الاسم + رقم الصفحة) + فوتر
 function shell(W, H, { kicker = 'MEGZ', username = '', page = null, total = null, footer = '', accent = GOLD, gradient = null } = {}) {
   const { c, ctx } = canvas(W, H, { accent, gradient });
-  text(ctx, kicker, 52, 62, { weight: 700, size: 24, color: INK, maxW: 420 });
+  text(ctx, kicker, 52, 62, { weight: 700, size: 24, color: GOLD, maxW: 420 });
   if (username) text(ctx, username, W / 2, 62, { weight: 700, size: 26, color: '#fff', align: 'center', maxW: 380 });
   if (page != null && total) {
     text(ctx, `${page + 1} / ${total}`, W - 52, 62, { weight: 700, size: 24, color: MUTED, align: 'right', maxW: 160 });
@@ -117,7 +128,7 @@ function titleRow(ctx, W, en, ar, y = 132) {
 }
 
 // لوحة زجاجية موحّدة
-function panel(ctx, x, y, w, h, { accent = GOLD, fill = 'rgba(10,10,10,.82)' } = {}) {
+function panel(ctx, x, y, w, h, { accent = GOLD, fill = 'rgba(12,5,24,.86)' } = {}) {
   ctx.fillStyle = fill; rr(ctx, x, y, w, h, 18); ctx.fill();
   ctx.strokeStyle = accentOf(accent) === GOLD ? 'rgba(245,197,66,.55)' : accentOf(accent);
   ctx.lineWidth = 2; rr(ctx, x, y, w, h, 18); ctx.stroke();
@@ -175,7 +186,7 @@ function listRows(ctx, rows, x, y, w, { rowH = 56, gap = 10, accent = GOLD } = {
     const ry = y + idx * (rowH + gap);
     panel(ctx, x, ry, w, rowH, {
       accent: r.highlight ? PURPLE_LIGHT : accent,
-      fill: r.highlight ? 'rgba(139,92,246,.45)' : 'rgba(10,10,10,.82)',
+      fill: r.highlight ? 'rgba(76,29,149,.55)' : 'rgba(12,5,24,.86)',
     });
     if (r.icon) text(ctx, r.icon, x + 40, ry + rowH / 2 + 12, { size: 32, align: 'center', maxW: 76 });
     const tx = x + (r.icon ? 86 : 24);
@@ -195,7 +206,7 @@ function iconStrip(ctx, icons, x, cy, { r = 22, gap = 12, accent = GOLD } = {}) 
   ctx.textBaseline = 'middle';
   icons.slice(0, 8).forEach((icon, idx) => {
     const cx = x + r + idx * (r * 2 + gap);
-    ctx.fillStyle = 'rgba(10,10,10,.82)'; ctx.beginPath(); ctx.arc(cx, cy, r, 0, Math.PI * 2); ctx.fill();
+    ctx.fillStyle = 'rgba(12,5,24,.86)'; ctx.beginPath(); ctx.arc(cx, cy, r, 0, Math.PI * 2); ctx.fill();
     ctx.lineWidth = 2; ctx.strokeStyle = accentOf(accent);
     ctx.beginPath(); ctx.arc(cx, cy, r, 0, Math.PI * 2); ctx.stroke();
     text(ctx, icon, cx, cy + 1, { size: Math.round(r * 1.15), align: 'center', maxW: r * 2 });
