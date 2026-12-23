@@ -25,9 +25,9 @@ function base(data, page) {
 }
 
 function grid4(ctx, boxes, y = 352) {
-  const gx = 52; const gw = (W - gx * 2 - 24) / 2; const gh = 90;
+  const gx = 52; const gw = (W - gx * 2 - 24) / 2; const gh = 88;
   boxes.forEach((b, idx) => {
-    kit.statBox(ctx, gx + (idx % 2) * (gw + 24), y + Math.floor(idx / 2) * (gh + 14), gw, gh, b);
+    kit.statBox(ctx, gx + (idx % 2) * (gw + 24), y + Math.floor(idx / 2) * (gh + 12), gw, gh, b);
   });
 }
 
@@ -83,7 +83,7 @@ async function pageTitle(data) {
     { ar: 'نقاط السنة', en: 'Year score', value: kit.num(wrapped.scoreFor(r)) },
   ];
   const gx = 52; const gw = (W - gx * 2 - 3 * 16) / 4;
-  boxes.forEach((b, idx) => kit.statBox(ctx, gx + idx * (gw + 16), 452, gw, 104, b));
+  boxes.forEach((b, idx) => kit.statBox(ctx, gx + idx * (gw + 16), 438, gw, 100, b));
   return c.toBuffer('image/png');
 }
 
@@ -134,7 +134,7 @@ async function pageLevel(data) {
     { ar: 'شاراتك', en: 'Badges', value: `${kit.num(r.badgesCount)} / 19` },
     { ar: 'نقاط الشارات', en: 'Badge points', value: kit.num(r.badgePoints) },
     { ar: 'رسايلك', en: 'Messages', value: kit.num(r.messages) },
-  ], 366);
+  ], 352);
   return c.toBuffer('image/png');
 }
 
@@ -196,7 +196,7 @@ async function pageRewards(data) {
     },
   ];
   const bw = (W - gx * 2 - 24) / 2;
-  boxes.forEach((b, idx) => kit.statBox(ctx, gx + idx * (bw + 24), 396, bw, 104, b));
+  boxes.forEach((b, idx) => kit.statBox(ctx, gx + idx * (bw + 24), 392, bw, 100, b));
   kit.text(ctx, 'هداياك محفوظة — فعّل الثيم من متجر كارت الرانك وقت ما تحب',
     W / 2, 536, { size: 23, color: kit.MUTED, align: 'center', maxW: W - 140 });
   return c.toBuffer('image/png');

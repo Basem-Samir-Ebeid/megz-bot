@@ -90,8 +90,8 @@ async function pageMissing(data, pageIdx) {
       return;
     }
     kit.text(ctx, m.badge.icon, gx + 36, y + 38, { size: 34, align: 'center', maxW: 64 });
-    kit.text(ctx, m.badge.name, gx + 78, y + 24, { weight: 700, size: 26, maxW: 330 });
-    kit.text(ctx, m.badge.desc, gx + 78, y + 44, { size: 19, color: '#8fa294', maxW: 420 });
+    kit.text(ctx, m.badge.name, gx + 78, y + 20, { weight: 700, size: 22, maxW: 330 });
+    kit.text(ctx, m.badge.desc, gx + 78, y + 40, { size: 16, color: '#8fa294', maxW: 420 });
     kit.progressBar(ctx, gx + 520, y + 18, 220, m.ratio);
     kit.text(ctx, `${kit.num(m.current)}/${kit.num(m.target)}`, gx + 756, y + 34,
       { weight: 700, size: 24, color: kit.GREEN, maxW: 130 });

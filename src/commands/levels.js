@@ -1,5 +1,5 @@
 // أوامر المستويات الإضافية: /xp (إدارة XP — ManageGuild بس) و /leaderboard (لوحات أسبوعية/شهرية/الكل).
-const { SlashCommandBuilder: B, InteractionContextType, PermissionFlagsBits } = require('discord.js');
+const { SlashCommandBuilder: B, InteractionContextType, PermissionFlagsBits, AttachmentBuilder } = require('discord.js');
 const db = require('../db');
 const cfg = require('../config');
 const levels = require('../levels');
@@ -50,6 +50,26 @@ async function xpChange(i, mode) {
 const userOpt = (o) => o.setName('user').setDescription('العضو').setRequired(true);
 const trackOpt = (o) => o.setName('track').setDescription('المسار').addChoices(...TRACKS);
 
+
+// كارت متصدرين موحّد (cardKit) مع رجوع للإمبد لو الرسم وقع.
+async function leaderboardReply(i, { en, ar, rows, footer }) {
+  try {
+    const buf = await require('../cardKit').serviceCard({
+      kicker: 'MEGZ | LEADERBOARD', en, ar, guildName: i.guild.name, footer,
+      rows: rows.map((r, n) => ({
+        icon: ['🥇', '🥈', '🥉'][n] || `#${n + 1}`,
+        label: r.name, value: r.value,
+        highlight: String(r.userId) === String(i.user.id),
+      })),
+    });
+    return i.reply({ files: [new AttachmentBuilder(buf, { name: 'leaderboard.png' })], allowedMentions: { parse: [] } });
+  } catch (e) {
+    console.error('[levels:leaderboard-card]', e.message);
+    return null;
+  }
+}
+const plainName = (label, id) => String(label || '').replace(/\*\*/g, '').replace(/\s*\(<@\d+>\)\s*$/, '') || String(id);
+
 module.exports = [
   {
     category: lvl,
@@ -88,8 +108,15 @@ module.exports = [
         const fmt = (sec) => { const h = Math.floor(sec / 3600); const m = Math.round((sec % 3600) / 60); return h > 0 ? `${h} ساعة و ${m} دقيقة` : `${m} دقيقة`; };
         const medals2 = ['🥇', '🥈', '🥉'];
         const labels2 = await memberLabels(i.guild, vrows.map((r) => r.userId));
+        const periodAr = period === 'week' ? 'الأسبوع ده' : period === 'month' ? 'الشهر ده' : 'الكل';
+        const card = await leaderboardReply(i, {
+          en: 'Voice time leaders', ar: 'متصدرو وقت الصوت',
+          footer: `الفترة: ${periodAr} · ${i.guild.name}`,
+          rows: vrows.map((r) => ({ userId: r.userId, name: plainName(labels2.get(String(r.userId)), r.userId), value: fmt(r.value) })),
+        });
+        if (card) return card;
         const lines2 = vrows.map((r, n) => `${medals2[n] || `**${n + 1}.**`} ${labels2.get(String(r.userId))} — 🎧 **${fmt(r.value)}**`);
-        return i.reply({ embeds: [embed(lines2.join('\n'), `🎧 متصدرو وقت الصوت — ${period === 'week' ? 'الأسبوع ده' : period === 'month' ? 'الشهر ده' : 'الكل'}`)], allowedMentions: { parse: [] } });
+        return i.reply({ embeds: [embed(lines2.join('\n'), `🎧 متصدرو وقت الصوت — ${periodAr}`)], allowedMentions: { parse: [] } });
       }
       const rows = await levels.periodTop(i.guild.id, period, track, 10);
       if (!rows.length) return i.reply({ embeds: [embed('لسه مفيش بيانات في الفترة دي.')], flags: EPH });
@@ -102,7 +129,19 @@ module.exports = [
           : `**${(r.gained || 0).toLocaleString()}** XP`;
         return `${medals[n] || `**${n + 1}.**`} ${labels.get(String(r.user_id))} — ${right}`;
       });
-      const title = `${track === 'voice' ? '🎙️' : '🏆'} المتصدرين — ${period === 'week' ? 'الأسبوع ده' : period === 'month' ? 'الشهر ده' : 'الكل'}${track === 'voice' ? ' (صوتي)' : ''}`;
+      const periodAr = period === 'week' ? 'الأسبوع ده' : period === 'month' ? 'الشهر ده' : 'الكل';
+      const card = await leaderboardReply(i, {
+        en: track === 'voice' ? 'Voice leaderboard' : 'Leaderboard',
+        ar: track === 'voice' ? 'المتصدرين (صوتي)' : 'المتصدرين',
+        footer: `الفترة: ${periodAr} · ${i.guild.name}`,
+        rows: rows.map((r) => ({
+          userId: r.user_id,
+          name: plainName(labels.get(String(r.user_id)), r.user_id),
+          value: period === 'all' ? `لفل ${r.level} · ${r.xp}/${levels.needFor(lv, r.level)} XP` : `${(r.gained || 0).toLocaleString()} XP`,
+        })),
+      });
+      if (card) return card;
+      const title = `${track === 'voice' ? '🎙️' : '🏆'} المتصدرين — ${periodAr}${track === 'voice' ? ' (صوتي)' : ''}`;
       return i.reply({ embeds: [embed(lines.join('\n'), title)], allowedMentions: { parse: [] } });
     },
   },

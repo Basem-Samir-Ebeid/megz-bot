@@ -1,0 +1,58 @@
+// توحيد كروت الخدمات على cardKit + مفاتيح الداشبورد — رسم PNG فعلي من غير DB/شبكة.
+const test = require('node:test');
+const assert = require('node:assert');
+const kit = require('../src/cardKit');
+const { DEFAULTS } = require('../src/config');
+
+const isPng = (buf) => Buffer.isBuffer(buf) && buf.length > 1000
+  && buf[0] === 0x89 && buf[1] === 0x50 && buf[2] === 0x4e && buf[3] === 0x47;
+
+test('cardKit serviceCard: stats/rows/progress render PNG', async () => {
+  assert.ok(isPng(await kit.serviceCard({
+    kicker: 'MEGZ | TEST', en: 'Test', ar: 'اختبار', username: 'Basem', guildName: 'MeGz',
+    stats: [{ ar: 'أ', en: 'A', value: '1' }, { ar: 'ب', en: 'B', value: '2', accent: kit.GREEN }],
+    progress: { labelAr: 'تقدم', labelEn: 'PROGRESS', ratio: 0.5 },
+  })));
+  const rows = Array.from({ length: 10 }, (_, i) => ({ icon: `#${i + 1}`, label: `User${i}`, value: `${i} XP` }));
+  assert.ok(isPng(await kit.serviceCard({ en: 'Board', ar: 'لوحة', rows })));
+  assert.ok(isPng(await kit.serviceCard({ en: 'Empty', ar: 'فاضي' })));
+});
+
+test('unified cards render PNG (rank/profile/achievement/welcome/prayer/win/wrapped)', async () => {
+  assert.ok(isPng(await require('../src/rankCard').rankCard({
+    username: 'Basem', level: 66, xp: 4000, need: 6746, rank: 2, vlevel: 30,
+    coins: 17060, weeklyPoints: 320, badges: ['🏆'], badgePoints: 420,
+  })));
+  assert.ok(isPng(await require('../src/rankCard').rankCard({ username: 'X', level: 1, xp: 0, need: 100, rank: 9 })));
+  assert.ok(isPng(await require('../src/profileCard').renderProfileCard({
+    username: 'Basem', level: 66, balance: 17060, rep: 42, repGlobal: 100, streak: 12,
+    partnerName: 'Omar', badges: ['🏆'], prefs: { bio: 'نبذة' },
+  })));
+  assert.ok(isPng(await require('../src/achievementCard').achievementCard({
+    username: 'Basem', title: 'إنجاز جديد', enTitle: 'Achievement unlocked', subtitle: '🏆 البطل', guildName: 'MeGz',
+  })));
+  const w = require('../src/welcomeImage');
+  assert.ok(isPng(await w.renderWelcome(
+    { title: 'أهلاً بك في {serverName}', subtitle: 'أنت العضو رقم {memberCount}' },
+    { username: 'Basem', serverName: 'MeGz', memberCount: 30 })));
+  const { normalizeFreeConfig } = require('../src/welcomeConfig');
+  assert.ok(isPng(await w.renderFree(normalizeFreeConfig({}),
+    { username: 'Basem', serverName: 'MeGz', memberCount: 30, memberNumber: 31 })));
+  assert.ok(isPng(require('../src/prayerPlus').renderCard(
+    [{ city: 'القاهرة', timings: { Fajr: '05:10', Dhuhr: '11:45', Asr: '14:50', Maghrib: '17:05', Isha: '18:30' } }],
+    'الأربعاء')));
+  assert.ok(isPng(await require('../src/winCard').winCard('', { username: 'Basem' }, true, 'سباق')));
+  assert.ok(isPng(await require('../src/wrapped').wrappedCard({
+    username: 'Basem', year: 2026, guildName: 'MeGz',
+    recap: { messages: 10, voiceSeconds: 3600, gameWins: 2, peakHour: 23 },
+  })));
+});
+
+test('dashboard toggles: achievements defaults include new keys', () => {
+  const a = DEFAULTS.achievements;
+  assert.strictEqual(a.announce_enabled, true);
+  assert.strictEqual(a.membership_enabled, true);
+  assert.strictEqual(a.membership_channel, null);
+  assert.strictEqual(a.wrapped_enabled, true);
+  assert.strictEqual(a.card_enabled, true);
+});

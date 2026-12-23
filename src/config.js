@@ -52,7 +52,7 @@ const DEFAULTS = {
   highlights: { enabled: false, blocklist: [], max_keywords: 10, min_account_days: 0, rate_limit_minutes: 10, dm_fallback_channel: true },
   reputation: { enabled: true, cooldown_hours: 12, thanks_detection: true, thanks_cooldown_hours: 12, daily_cap: 3, points_per_rep: 1, log_channel: null, global_card_enabled: true },
   settings: { dialect: 'masri' },
-  achievements: { announce_channel: null, card_enabled: true },
+  achievements: { announce_channel: null, card_enabled: true, announce_enabled: true, membership_enabled: true, membership_channel: null, wrapped_enabled: true },
   quests: { enabled: true, daily_count: 3, weekly_count: 3, streak_enabled: true, streak_bonus_coins: 100, announce_channel: null },
 };
 

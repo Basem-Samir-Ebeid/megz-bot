@@ -77,14 +77,33 @@ async function scanGuild(guild) {
     }
   }
   if (!fresh.length) return;
+  // مفاتيح الداشبورد (خدمة achievements):
+  // announce_enabled=false -> الشارات بتتسجل بصمت من غير إعلان عادي.
+  // membership_enabled/channel -> احتفالات محطات العضوية لوحدها:
+  //   مقفول = العضوية بتتسجل بصمت؛ روم مخصص = الاحتفال يروح له،
+  //   ومن غير روم مخصص بيروح روم الإعلان العادي. المفتاحين مستقلين:
+  //   قفل الإعلان العادي مش بيقفل احتفال العضوية والعكس.
   const c = await cfg.get(guild.id, 'achievements');
-  const ch = c.announce_channel && guild.channels.cache.get(c.announce_channel);
-  if (!ch) return;
-  const per = new Map();
-  for (const [uid, b] of fresh) { if (!per.has(uid)) per.set(uid, []); per.get(uid).push(b); }
-  const entries = [...per].slice(0, 20);
+  const regular = new Map(); const membership = new Map();
+  for (const [uid, b] of fresh) {
+    const map = MEMBERSHIP_KEYS.has(b) ? membership : regular;
+    if (!map.has(uid)) map.set(uid, []);
+    map.get(uid).push(b);
+  }
+  if (c.announce_enabled !== false && regular.size) {
+    const ch = c.announce_channel && guild.channels.cache.get(c.announce_channel);
+    if (ch) await sendAnnouncement(guild, c, [...regular].slice(0, 20), false, ch);
+  }
+  if (c.membership_enabled !== false && membership.size) {
+    const chId = c.membership_channel || c.announce_channel;
+    const ch = chId && guild.channels.cache.get(chId);
+    if (ch) await sendAnnouncement(guild, c, [...membership].slice(0, 20), true, ch);
+  }
+}
+
+// إعلان مجموعة شارات في روم: إمبد + كارت صورة لكل عضو (حد أقصى 5).
+async function sendAnnouncement(guild, c, entries, celebrate, ch) {
   const lines = entries.map(([uid, bs]) => {
-    const celebrate = bs.some((b) => MEMBERSHIP_KEYS.has(b));
     const line = `<@${uid}> ${bs.map((b) => `${byKey[b].icon} **${byKey[b].name}** (+${byKey[b].points} نقطة)`).join('، ')}`;
     return celebrate ? `🎉 ${line} — محطة عضوية جديدة، مبروك!` : line;
   });
@@ -92,8 +111,6 @@ async function scanGuild(guild) {
   const e = new EmbedBuilder().setColor(COLOR).setTitle(dialect.t(d, 'achievementTitle')).setDescription(lines.join('\n')).setTimestamp();
   const embeds = [e];
   const files = [];
-  // كارت صورة لكل عضو خد وسام جديد (حد أقصى 5 كروت في المسحة الواحدة عشان
-  // منزحمش الروم؛ الباقي بيبان في سطور الإمبد فوق). لو الكارت فشل، النص بيكفي.
   if (c.card_enabled !== false) {
     const { achievementCard } = require('../achievementCard');
     let n = 0;
@@ -106,7 +123,8 @@ async function scanGuild(guild) {
         const buf = await achievementCard({
           username: member ? member.displayName : user.username,
           avatarUrl: user.displayAvatarURL({ extension: 'png', size: 256 }),
-          title: dialect.t(d, 'achievementCardTitle'),
+          title: celebrate ? 'محطة عضوية جديدة' : dialect.t(d, 'achievementCardTitle'),
+          enTitle: celebrate ? 'Membership milestone' : 'Achievement unlocked',
           subtitle: bs.map((b) => `${byKey[b].icon} ${byKey[b].name}`).join('، '),
           guildName: guild.name,
         });
@@ -119,7 +137,6 @@ async function scanGuild(guild) {
   }
   await ch.send({ embeds, files }).catch(() => {});
 }
-
 function startLoop(client) {
   const run = async () => {
     await init();
