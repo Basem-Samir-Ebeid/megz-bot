@@ -1,7 +1,7 @@
 @echo off
 chcp 65001 >nul
 rem MeGz Family setup: run this INSIDE the main bot folder (megz-bot).
-rem Creates sibling folders megz-music, megz-music2, megz-music3, megz-quran, megz-voice,
+rem Creates sibling folders megz-pop, megz-rock, megz-jazz, megz-quran, megz-voice,
 rem copies the code, creates .env from template if missing (EDIT TOKENS YOURSELF),
 rem and registers hidden Windows scheduled tasks.
 net session >nul 2>&1
@@ -16,7 +16,7 @@ if "%PARENT:~-1%"=="\" set "PARENT=%PARENT:~0,-1%"
 echo Main bot folder: %MAIN%
 echo Family folders will be created in: %PARENT%
 echo.
-for %%B in (music music2 music3 quran voice) do call :setup %%B
+for %%B in (pop rock jazz quran voice) do call :setup %%B
 echo.
 echo Done. NOW: put each bot token in its .env file, then run restart-family.bat
 pause

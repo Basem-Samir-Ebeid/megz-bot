@@ -1,0 +1,8 @@
+# MeGz Pop - حط التوكن بتاع البوت ده هنا بنفسك (من Discord Developer Portal)
+DISCORD_TOKEN=PUT_TOKEN_HERE
+# نفس رابط قاعدة البيانات بتاع البوت الأساسي بالظبط (انسخه من .env الأساسي)
+DATABASE_URL=PUT_SAME_DATABASE_URL_HERE
+DATABASE_SSL_INSECURE=1
+BOT_ID=pop
+BOT_ROLE=music
+BOT_NAME=MeGz Pop
