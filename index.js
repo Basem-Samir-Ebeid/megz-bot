@@ -15,6 +15,7 @@ if (process.env.SHARDING === '1' && !process.env.SHARDING_MANAGER) {
 }
 
 const errors = require('./src/errors');
+const { isTransientDbError } = require('./src/db');
 
 const client = new Client({
   intents: [
@@ -51,7 +52,7 @@ const cmdLoad = loadDir(__dirname, 'commands', (c) => {
 const evtLoad = loadDir(__dirname, 'events', (e) => {
   validateEvent(e);
   const run = async (...args) => {
-    try { await e.execute(...args); } catch (err) { console.error(`[event:${e.name}]`, err); errors.report(`event:${e.name}`, err); }
+    try { await e.execute(...args); } catch (err) { if (isTransientDbError(err)) console.warn(`[event:${e.name}] db transient:`, err.message); else { console.error(`[event:${e.name}]`, err); errors.report(`event:${e.name}`, err); } }
   };
   client[e.once ? 'once' : 'on'](e.name, run);
 }, { critical: CRITICAL_EVENTS });
@@ -69,7 +70,7 @@ if (cmdLoad.skipped.length || evtLoad.skipped.length) {
 
 require('./src/music').initMusic(client).catch((e) => console.error('[music:init]', e));
 
-process.on('unhandledRejection', (e) => { console.error('[unhandledRejection]', e); errors.report('unhandledRejection', e); });
+process.on('unhandledRejection', (e) => { if (isTransientDbError(e)) { console.warn('[unhandledRejection] db transient:', e.message); return; } console.error('[unhandledRejection]', e); errors.report('unhandledRejection', e); });
 process.on('uncaughtException', async (e) => {
   console.error('[uncaughtException]', e);
   // الحالة الداخلية ممكن تكون فاسدة بعد خطأ غير ملتقط: بنبلّغ ونخرج، والـ service wrapper هيعيد التشغيل.
