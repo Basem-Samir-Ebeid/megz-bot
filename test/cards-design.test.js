@@ -56,3 +56,18 @@ test('dashboard toggles: achievements defaults include new keys', () => {
   assert.strictEqual(a.wrapped_enabled, true);
   assert.strictEqual(a.card_enabled, true);
 });
+
+test('عائلة موف MeGz في قوالب الكروت: 8 أشكال مجانية + نسخ معلومات العضو', () => {
+  const WT = require('../src/welcomeTemplates');
+  assert.equal(WT.MG.length, 8);
+  assert.equal(WT.COUNT, WT.MG0 + 16);
+  for (let v = 0; v < 8; v++) {
+    assert.equal(WT.tierOf(WT.MG0 + v), 'free');
+    assert.equal(WT.tierOf(WT.MG0 + 8 + v), 'free');
+    assert.ok(WT.info(WT.MG0 + v).palette.includes('موف'));
+    assert.equal(WT.spec(WT.MG0 + v).info, false);
+    assert.equal(WT.spec(WT.MG0 + 8 + v).info, true);
+  }
+  const { RANK_PRESETS } = require('../src/rankCard');
+  for (const k of ['megz_purple', 'megz_orbital', 'megz_glow', 'megz_deep']) assert.ok(RANK_PRESETS[k], k);
+});

@@ -48,7 +48,7 @@ const CRITICAL_EVENTS = ['antinuke.js', 'cmdperms.js', 'protection.js', 'interac
 const cmdLoad = loadDir(__dirname, 'commands', (c) => {
   validateCommand(c);
   client.commands.set(c.data.name, c);
-});
+}, { ignore: ['badgeGrant.js'] }); // badgeGrant مكانه src/features — نسخة شاردة هنا تتجاهل بصمت بدل سبام أخطاء الإقلاع
 const evtLoad = loadDir(__dirname, 'events', (e) => {
   validateEvent(e);
   const run = async (...args) => {
