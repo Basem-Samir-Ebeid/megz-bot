@@ -1,5 +1,4 @@
 const { SlashCommandBuilder: B, PermissionFlagsBits: P, InteractionContextType, ActionRowBuilder, ButtonBuilder, ButtonStyle } = require('discord.js');
-const { createCanvas, loadImage } = require('@napi-rs/canvas');
 const db = require('../db');
 const deck = require('../gameDeck');
 const cfg = require('../config');
@@ -168,20 +167,12 @@ async function award(guild, user, game = 'race') {
   return { c, pts };
 }
 
-async function winCard(bg, user, showName) {
-  const W = 800, H = 450, cv = createCanvas(W, H), ctx = cv.getContext('2d');
-  try { const img = await loadImage(bg); const r = Math.max(W / img.width, H / img.height); ctx.drawImage(img, (W - img.width * r) / 2, (H - img.height * r) / 2, img.width * r, img.height * r); }
-  catch { ctx.fillStyle = '#2a1470'; ctx.fillRect(0, 0, W, H); }
-  try { ctx.save(); ctx.beginPath(); ctx.arc(W / 2, 170, 70, 0, Math.PI * 2); ctx.clip(); ctx.drawImage(await loadImage(user.displayAvatarURL({ extension: 'png', size: 256 })), W / 2 - 70, 100, 140, 140); ctx.restore(); } catch { /* */ }
-  if (showName) { ctx.textAlign = 'center'; ctx.fillStyle = '#fff'; ctx.shadowColor = '#000'; ctx.shadowBlur = 8; ctx.font = '700 40px MegzCairo'; ctx.fillText(user.username, W / 2, 300); }
-  return cv.toBuffer('image/png');
-}
 
 async function announce(channel, guild, user, title, game = 'race') {
   const { c, pts } = await award(guild, user, game);
   const payload = { embeds: [embed(`🏆 ${user} كسب! (+${pts} نقطة)`, title)] };
   if (c.win_bg && /^https?:/.test(c.win_bg)) {
-    try { payload.files = [{ attachment: await winCard(c.win_bg, user, c.show_username !== false), name: 'win.png' }]; payload.embeds[0].setImage('attachment://win.png'); } catch { /* */ }
+    try { payload.files = [{ attachment: await require('../winCard').winCard(c.win_bg, user, c.show_username !== false, title), name: 'win.png' }]; payload.embeds[0].setImage('attachment://win.png'); } catch { /* */ }
   }
   return channel.send({ ...payload, allowedMentions: { parse: [] } });
 }

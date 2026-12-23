@@ -12,6 +12,20 @@
 // مع تنضيف الاحتفاظ ومش بيترجع.
 // ============================================================
 const db = require('./db');
+const cfg = require('./config');
+
+// مفتاح الداشبورد wrapped_enabled (خدمة achievements): مقفول = لا تجميع ولا عرض.
+// cfg.get بيكاش 5 دقايق وبيقع على الافتراضي (مفتوح) لو الاتصال وقع لحظيًا.
+async function wrappedEnabled(gid) {
+  try { return (await cfg.get(gid, 'achievements')).wrapped_enabled !== false; }
+  catch { return true; }
+}
+async function filterEnabled(rows, gidOf) {
+  const gids = [...new Set(rows.map(gidOf).filter(Boolean).map(String))];
+  if (!gids.length) return rows;
+  const on = new Map(await Promise.all(gids.map(async (g) => [g, await wrappedEnabled(g)])));
+  return rows.filter((r) => on.get(String(gidOf(r))));
+}
 
 let ready = null;
 function ensure() {
@@ -71,6 +85,7 @@ async function backfillOnce() {
 // ---------- تسجيل (بيتنادى من activity.flush و badgeSystem) ----------
 // rows: [{gid, uid, day:'YYYY-MM-DD'|Date, n}]
 async function recordMessages(rows = []) {
+  rows = await filterEnabled(rows, (r) => r?.gid);
   const agg = new Map();
   for (const r of rows) {
     const n = Math.floor(Number(r?.n));
@@ -94,6 +109,7 @@ async function recordMessages(rows = []) {
 
 // rows: [{gid, uid, hourStartMs, sec}] — الساعة والسنة بالتوقيت المحلي للسيرفر
 async function recordVoice(rows = []) {
+  rows = await filterEnabled(rows, (r) => r?.gid);
   const yearly = new Map(); const hours = new Map();
   for (const r of rows) {
     const sec = Math.round(Number(r?.sec));
@@ -132,6 +148,7 @@ async function recordVoice(rows = []) {
 async function recordGameWin(gid, uid, times = 1, year = new Date().getFullYear()) {
   const n = Math.floor(Number(times));
   if (!gid || !uid || !(n > 0)) return;
+  if (!(await wrappedEnabled(gid))) return;
   await ensure();
   await db.q(`INSERT INTO wrapped_yearly(guild_id,user_id,year,game_wins) VALUES($1,$2,$3,$4)
     ON CONFLICT (guild_id,user_id,year)
@@ -252,109 +269,26 @@ const hourLabel = (h) => (h == null || !Number.isFinite(Number(h))
   ? '—'
   : `${String(((Number(h) % 24) + 24) % 24).padStart(2, '0')}:00`);
 
-// ---------- كارت الصورة (تصميم MeGz أصلي: بنفسجي غامق + دهبي) ----------
-const { createCanvas, loadImage, GlobalFonts } = require('@napi-rs/canvas');
-const path = require('path');
-const { fetchImageBuffer } = require('./safeImage');
+// ---------- كارت الصورة المفرد (cardKit الموحّد؛ الكروت متعددة الصفحات في wrappedCards) ----------
+const kit = require('./cardKit');
 
-let fontsReady = false;
-function fonts() {
-  if (fontsReady) return;
-  fontsReady = true;
-  try {
-    const dir = path.dirname(require.resolve('@fontsource/cairo/package.json')) + '/files';
-    for (const w of [400, 700]) for (const sub of ['arabic', 'latin']) {
-      for (const ext of ['woff2', 'woff']) {
-        try { if (GlobalFonts.registerFromPath(`${dir}/cairo-${sub}-${w}-normal.${ext}`, 'MegzCairo')) break; } catch { /* next */ }
-      }
-    }
-  } catch (e) { console.error('[wrapped] font:', e.message); }
-}
-const FONT = 'MegzCairo, Cairo, sans-serif';
-function rr(ctx, x, y, w, h, r) {
-  ctx.beginPath();
-  if (typeof ctx.roundRect === 'function') { ctx.roundRect(x, y, w, h, r); return; }
-  ctx.moveTo(x + r, y); ctx.arcTo(x + w, y, x + w, y + h, r); ctx.arcTo(x + w, y + h, x, y + h, r);
-  ctx.arcTo(x, y + h, x, y, r); ctx.arcTo(x, y, x + w, y, r); ctx.closePath();
-}
-function fit(ctx, text, weight, size, maxW) {
-  let s = size;
-  const str = String(text || '');
-  ctx.font = `${weight} ${s}px ${FONT}`;
-  while (s > 16 && ctx.measureText(str).width > maxW) { s -= 2; ctx.font = `${weight} ${s}px ${FONT}`; }
-  if (ctx.measureText(str).width <= maxW) return str;
-  let cut = str;
-  while (cut.length > 1 && ctx.measureText(cut + '…').width > maxW) cut = cut.slice(0, -1);
-  return cut + '…';
-}
-
-// {username, avatarUrl, year, recap, guildName} -> Buffer PNG (1000x560)
+// {username, avatarUrl, year, recap, guildName} -> Buffer PNG (1000x600)
 async function wrappedCard({ username, avatarUrl, year, recap = {}, guildName } = {}) {
-  fonts();
-  const W = 1000, H = 560;
-  const GOLD = '#d8b45a'; const VIOLET = '#7c5cff';
-  const c = createCanvas(W, H); const ctx = c.getContext('2d');
-  const g = ctx.createLinearGradient(0, 0, W, H);
-  g.addColorStop(0, '#12082e'); g.addColorStop(0.6, '#241254'); g.addColorStop(1, '#12082e');
-  ctx.fillStyle = g; ctx.fillRect(0, 0, W, H);
-  // هالة دهبية خفيفة فوق على اليمين + إطار
-  const halo = ctx.createRadialGradient(W - 120, 40, 10, W - 120, 40, 420);
-  halo.addColorStop(0, 'rgba(216,180,90,.35)'); halo.addColorStop(1, 'rgba(216,180,90,0)');
-  ctx.fillStyle = halo; ctx.fillRect(0, 0, W, H);
-  ctx.strokeStyle = GOLD; ctx.lineWidth = 4; rr(ctx, 10, 10, W - 20, H - 20, 28); ctx.stroke();
-
-  // الأفاتار + الاسم + عنوان السنة
-  const R = 74; const cx = 128; const cy = 138;
-  ctx.save(); ctx.beginPath(); ctx.arc(cx, cy, R, 0, Math.PI * 2); ctx.clip();
-  let drew = false;
-  if (avatarUrl && /^https?:\/\//.test(avatarUrl)) {
-    try { ctx.drawImage(await loadImage(await fetchImageBuffer(avatarUrl)), cx - R, cy - R, R * 2, R * 2); drew = true; } catch { /* fallback */ }
-  }
-  if (!drew) {
-    ctx.fillStyle = VIOLET; ctx.fillRect(cx - R, cy - R, R * 2, R * 2);
-    ctx.fillStyle = '#fff'; ctx.textAlign = 'center'; ctx.font = `700 64px ${FONT}`;
-    ctx.fillText(String(username || '?').trim().charAt(0).toUpperCase() || '?', cx, cy + 22);
-  }
-  ctx.restore();
-  ctx.lineWidth = 5; ctx.strokeStyle = GOLD;
-  ctx.beginPath(); ctx.arc(cx, cy, R, 0, Math.PI * 2); ctx.stroke();
-
-  const tx = 240; const maxW = W - tx - 48;
-  ctx.textAlign = 'left';
-  ctx.fillStyle = GOLD;
-  ctx.fillText(fit(ctx, `🎁 ملخص ${year || ''} | ${year || ''} Wrapped`, 700, 40, maxW), tx, 104);
-  ctx.fillStyle = '#ffffff';
-  ctx.fillText(fit(ctx, username || '', 700, 48, maxW), tx, 162);
-  ctx.fillStyle = '#cfcfe6';
-  ctx.fillText(fit(ctx, titleFor(recap), 400, 30, maxW), tx, 206);
-
-  // شبكة إحصائيات 2×2
-  const stats = [
-    ['💬 الرسائل | Messages', (Number(recap.messages) || 0).toLocaleString('en-US')],
-    ['🎙️ وقت الصوت | Voice', fmtDuration(recap.voiceSeconds)],
-    ['🏆 انتصارات الألعاب | Wins', String(Number(recap.gameWins) || 0)],
-    ['🕐 أنشط ساعة | Peak hour', hourLabel(recap.peakHour)],
-  ];
-  const gx = 56; const gy = 258; const gw = (W - gx * 2 - 24) / 2; const gh = 104;
-  stats.forEach(([label, value], idx) => {
-    const x = gx + (idx % 2) * (gw + 24);
-    const y = gy + Math.floor(idx / 2) * (gh + 20);
-    ctx.fillStyle = 'rgba(255,255,255,.07)'; rr(ctx, x, y, gw, gh, 18); ctx.fill();
-    ctx.strokeStyle = 'rgba(216,180,90,.45)'; ctx.lineWidth = 2; rr(ctx, x, y, gw, gh, 18); ctx.stroke();
-    ctx.textAlign = 'left'; ctx.fillStyle = '#cfcfe6';
-    ctx.fillText(fit(ctx, label, 400, 24, gw - 40), x + 24, y + 40);
-    ctx.fillStyle = '#ffffff';
-    ctx.fillText(fit(ctx, value, 700, 38, gw - 40), x + 24, y + 84);
+  return kit.serviceCard({
+    kicker: `MEGZ | WRAPPED ${year || ''}`,
+    en: `${year || ''} Wrapped`, ar: `ملخص ${year || ''}`,
+    username: username || '', avatarUrl, guildName,
+    bigText: titleFor(recap),
+    stats: [
+      { ar: 'رسايلك', en: 'Messages', value: kit.num(recap.messages) },
+      { ar: 'وقتك مع الناس', en: 'Voice time', value: fmtDuration(recap.voiceSeconds), accent: kit.GREEN },
+      { ar: 'انتصارات الألعاب', en: 'Game wins', value: kit.num(recap.gameWins) },
+      { ar: 'ساعة الذروة', en: 'Peak hour · Cairo', value: hourLabel(recap.peakHour), accent: kit.GREEN },
+    ],
   });
-
-  ctx.fillStyle = '#a89f8d'; ctx.textAlign = 'left'; ctx.font = `400 24px ${FONT}`;
-  if (guildName) ctx.fillText(fit(ctx, guildName, 400, 24, W - 240), 56, H - 34);
-  ctx.fillStyle = GOLD; ctx.textAlign = 'right'; ctx.font = `700 26px ${FONT}`;
-  ctx.fillText('M̷e̷G̷z̷', W - 48, H - 34);
-  return c.toBuffer('image/png');
 }
 
 module.exports = {
-  ensure, recordMessages, recordVoice, recordGameWin, getRecap, wrappedCard,
+  ensure, recordMessages, recordVoice, recordGameWin, getRecap, wrappedCard, wrappedEnabled,
   titleFor, scoreFor, fmtDuration, hourLabel,
 };

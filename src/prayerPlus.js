@@ -2,8 +2,7 @@
 // (2) كارت مواقيت اليوم كصورة Canvas قابلة للمشاركة.
 // المواقيت بتتاخد من نفس مصدر خدمة الصلاة الأصلية بالظبط: islamic.dayTimings
 // (نفس Aladhan API ونفس الكاش) — مفيش مصدر مواقيت مكرر هنا.
-const { createCanvas, GlobalFonts } = require('@napi-rs/canvas');
-const path = require('path');
+const kit = require('./cardKit');
 const db = require('./db');
 const cfg = require('./config');
 const access = require('./access');
@@ -84,56 +83,25 @@ async function tick(client) {
   }
 }
 
-// ===== كارت المواقيت (Canvas) =====
-let fontsReady = false;
-function fonts() {
-  if (fontsReady) return;
-  fontsReady = true;
-  try {
-    const dir = path.dirname(require.resolve('@fontsource/cairo/package.json')) + '/files';
-    for (const w of [400, 700]) for (const sub of ['arabic', 'latin']) {
-      for (const ext of ['woff2', 'woff']) {
-        try { if (GlobalFonts.registerFromPath(`${dir}/cairo-${sub}-${w}-normal.${ext}`, 'MegzCairo')) break; } catch { /* next */ }
-      }
-    }
-  } catch (e) { console.error('[prayerCard] font:', e.message); }
-}
-const FONT = 'MegzCairo, Cairo, sans-serif';
-function rr(ctx, x, y, w, h, r) {
-  ctx.beginPath();
-  if (typeof ctx.roundRect === 'function') { ctx.roundRect(x, y, w, h, r); return; }
-  ctx.moveTo(x + r, y); ctx.arcTo(x + w, y, x + w, y + h, r); ctx.arcTo(x + w, y + h, x, y, h, r);
-  ctx.arcTo(x, y + h, x, y, r); ctx.arcTo(x, y, x + w, y, r); ctx.closePath();
-}
-
+// ===== كارت المواقيت (cardKit الموحّد) =====
 // بيرسم كارت مواقيت اليوم لكل مدن الجداول المضبوطة (حد أقصى 4 مدن).
 // cities: [{ city, tz, timings }] — بتتجهّز من dayTimings في cardForGuild.
 function renderCard(cities, dateLabel, accent = '#c9a227') {
-  fonts();
-  const W = 1000, pad = 44, blockH = 96 + ORDER.length * 62;
-  const H = 150 + cities.length * blockH + 30;
-  const c = createCanvas(W, H), x = c.getContext('2d');
-  const g = x.createLinearGradient(0, 0, W, H);
-  g.addColorStop(0, '#0b1526'); g.addColorStop(1, '#13293f');
-  x.fillStyle = g; x.fillRect(0, 0, W, H);
-  x.strokeStyle = accent; x.lineWidth = 4; rr(x, 10, 10, W - 20, H - 20, 24); x.stroke();
-  x.fillStyle = accent; x.font = `700 52px ${FONT}`; x.textAlign = 'center';
-  x.fillText('🕌 مواقيت الصلاة', W / 2, 84);
-  x.fillStyle = '#e8eef5'; x.font = `400 30px ${FONT}`;
-  x.fillText(dateLabel, W / 2, 128);
-  let y = 150;
+  const W = 1000;
+  const blockH = 64 + ORDER.length * 62;
+  const H = 196 + cities.length * blockH + 64;
+  const acc = kit.accentOf(accent, kit.GOLD);
+  const { c, ctx } = kit.shell(W, H, {
+    kicker: 'MEGZ | PRAYER TIMES', footer: dateLabel || '', accent: acc,
+  });
+  kit.titleRow(ctx, W, 'Prayer times', '🕌 مواقيت الصلاة');
+  let y = 168;
   for (const city of cities) {
-    x.fillStyle = 'rgba(255,255,255,0.06)'; rr(x, pad, y, W - pad * 2, blockH - 18, 18); x.fill();
-    x.fillStyle = accent; x.font = `700 38px ${FONT}`; x.textAlign = 'center';
-    x.fillText(`📍 ${city.city}`, W / 2, y + 52);
-    let ry = y + 96;
-    for (const p of ORDER) {
-      x.fillStyle = '#e8eef5'; x.font = `400 34px ${FONT}`; x.textAlign = 'right';
-      x.fillText(NAMES[p], W - pad - 40, ry + 34);
-      x.font = `700 34px ${FONT}`; x.textAlign = 'left';
-      x.fillText(String(city.timings[p] || '--:--').slice(0, 5), pad + 40, ry + 34);
-      ry += 62;
-    }
+    kit.text(ctx, `📍 ${city.city}`, W - 52, y + 34,
+      { weight: 700, size: 32, color: acc, align: 'right', maxW: W - 104 });
+    kit.listRows(ctx, ORDER.map((k) => ({
+      label: NAMES[k], value: String(city.timings[k] || '--:--').slice(0, 5), accent: acc,
+    })), 52, y + 52, W - 104, { rowH: 52, gap: 10, accent: acc });
     y += blockH;
   }
   return c.toBuffer('image/png');

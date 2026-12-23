@@ -252,6 +252,7 @@ async function levelUp(member, channel, lv, kind, oldLevel, newLevel) {
         username: member.displayName,
         avatarUrl: member.displayAvatarURL({ extension: 'png', size: 256 }),
         title: dialect.t(d, 'levelUpCardTitle'),
+        enTitle: 'Level up',
         subtitle: dialect.t(d, kind === 'voice' ? 'voiceLevelUpCardSub' : 'levelUpCardSub', { level: newLevel }),
         guildName: member.guild.name,
         color: lv.card_color,
