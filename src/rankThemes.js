@@ -15,6 +15,8 @@ const THEMES = [
   { key: 'emerald_night', nameAr: 'ليلة زمردية', price: 5000 },
   // حصري لصاحب السيرفر — مجاني له وممنوع على غيره
   { key: 'royal_gold', nameAr: 'ذهب ملكي', price: 0, ownerOnly: true },
+  // هدية Wrapped — بيتمنح عند أول مشاهدة للملخص، مش للشراء
+  { key: 'wrapped_gold', nameAr: 'ذهب الملخص', price: 0, rewardOnly: true },
 ];
 const DOUBLE_XP = { key: 'double_xp', nameAr: 'دابل XP', price: 1500, hours: 24 };
 const MAX_SELECTED_BADGES = 6;
@@ -88,6 +90,13 @@ async function buyTheme(guild, userId, key) {
   if (theme.ownerOnly && String(guild.ownerId) !== uid) {
     throw fail('OWNER_ONLY', `ثيم «${theme.nameAr}» حصري لصاحب السيرفر بس.`);
   }
+  if (theme.rewardOnly) {
+    // اللي معاه الهدية يقدر يعيد تفعيلها مجانًا من المتجر
+    const prefs = await getPrefsExt(gid, uid).catch(() => null);
+    if (!prefs?.ownedThemes?.includes(theme.key)) {
+      throw fail('REWARD_ONLY', `ثيم «${theme.nameAr}» هدية Wrapped — افتح /activity wrapped عشان تاخده.`);
+    }
+  }
   await ensure();
   await db.getUser(gid, uid);
   let result;
@@ -152,8 +161,30 @@ async function recentLedger(gid, uid, limit = 10) {
   return rows.map((r) => ({ delta: Number(r.delta) || 0, reason: r.reason || '', ref: r.ref || null, createdAt: r.created_at }));
 }
 
+// منح ثيم هدية (Wrapped) من غير خصم — true لو جديد. مش بيغيّر الثيم المفعّل.
+async function grantTheme(gid, uid, key) {
+  const theme = themeByKey(key);
+  if (!theme) return false;
+  uid = String(uid);
+  await ensure();
+  let granted = false;
+  await db.withTransaction(async (client) => {
+    await client.query('INSERT INTO rank_card_prefs(guild_id,user_id) VALUES($1,$2) ON CONFLICT DO NOTHING', [gid, uid]);
+    const { rows } = await client.query(
+      'SELECT owned_themes FROM rank_card_prefs WHERE guild_id=$1 AND user_id=$2 FOR UPDATE', [gid, uid]);
+    const owned = parseList(rows[0]?.owned_themes);
+    if (owned.includes(theme.key)) return;
+    owned.push(theme.key);
+    granted = true;
+    await client.query(
+      'UPDATE rank_card_prefs SET owned_themes=$3, updated_at=NOW() WHERE guild_id=$1 AND user_id=$2',
+      [gid, uid, formatList(owned)]);
+  });
+  return granted;
+}
+
 module.exports = {
   THEMES, DOUBLE_XP, MAX_SELECTED_BADGES,
   themeByKey, parseList, formatList,
-  ensure, getPrefsExt, buyTheme, buyDoubleXp, setSelectedBadges, recentLedger,
+  ensure, getPrefsExt, buyTheme, buyDoubleXp, setSelectedBadges, recentLedger, grantTheme,
 };

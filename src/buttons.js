@@ -220,5 +220,9 @@ Object.assign(buttons, require('./commands/events').buttons);
 Object.assign(buttons, require('./events/reminders').buttons);
 Object.assign(buttons, require('./commands/quests').buttons);
 Object.assign(buttons, require('./commands/partner').buttons);
+Object.assign(buttons, {
+  wrp: (i) => require('./cardPager').onButton(i),
+  bdg: (i) => require('./cardPager').onButton(i),
+});
 
 module.exports = { buttons, modals };
