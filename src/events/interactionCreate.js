@@ -3,6 +3,7 @@ const { buttons, modals } = require('../buttons');
 const { err, EPH } = require('../utils');
 const sv = require('../services');
 const access = require('../access');
+const botRole = require('../botRole');
 const { report } = require('../errors');
 
 const cooldowns = new Map();
@@ -42,9 +43,21 @@ module.exports = {
             if (!bypass) return i.reply({ embeds: [err(`🛠️ ${String(mp.maintenance_msg || '').trim() || 'البوت في صيانة حاليًا، هنرجع قريب.'}`)], flags: EPH });
           }
         }
+
+        // بوابة العيلة: Pop مجاني، Rock/Jazz بالاشتراك، Quran/Voice حسب خدمتهم
+        if (i.guild && !allowedAlways && botRole.me.id !== 'main') {
+          const g = await access.familyGate(botRole.me.id, i.guild.id, i.user.id).catch(() => ({ ok: true }));
+          if (!g.ok) {
+            const url = access.dashboardUrl(i.guild.id);
+            const label = access.LABELS[g.service] || g.service;
+            return i.reply({ embeds: [err(g.reason === 'disabled'
+              ? '⛔ الخدمة دي معطّلة مؤقتاً من إدارة المنصة، هرجع قريب.'
+              : `👑 **${botRole.me.name}** (${label}) متاح للمشتركين فقط في السيرفر ده. اشترك في الخدمة من الداشبورد وهيشتغل على طول.${url ? `\nللاشتراك: ${url}` : ''}`)], flags: EPH });
+          }
+        }
         // الاشتراك + توقف الخدمة + الأوامر المعطّلة (من الداشبورد)
         const feature = access.CATEGORY_FEATURE[eff.category];
-        if (feature && i.guild && !allowedAlways) {
+        if (feature && i.guild && !allowedAlways && botRole.me.id !== 'pop') { // Pop مجاني دايمًا
           const label = access.LABELS[feature];
           // Kill switch المنصة: الخدمة معطّلة عالميًا من إدارة المنصة (من غير أي استثناء)
           if (await access.isGloballyDisabled(feature)) {

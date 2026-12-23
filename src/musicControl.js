@@ -5,6 +5,8 @@ const session = require('./musicSession');
 const guardSvc = require('./musicGuard');
 const ops = require('./musicOps');
 const guildPlaylists = require('./guildPlaylists');
+const access = require('./access');
+const botRole = require('./botRole');
 
 // تحكم الموسيقى من الداشبورد: handlers على جسر bot_commands + نشر حالة التشغيل في music_state.
 const published = new Set();
@@ -41,7 +43,15 @@ async function publish(client, only) {
   }
 }
 
-function init(client, register) {
+function init(client, registerRaw) {
+  // بوابة العيلة على أوامر الداشبورد: Rock/Jazz بالاشتراك، Pop مجاني، الأساسي زي ما هو
+  const register = (name, fn) => registerRaw(name, async (c, cmd) => {
+    if (botRole.me.id !== 'main' && cmd.guild_id) {
+      const g = await access.familyGate(botRole.me.id, cmd.guild_id).catch(() => ({ ok: true }));
+      if (!g.ok) throw new Error(`👑 ${botRole.me.name} متاح للمشتركين فقط في السيرفر ده — اشترك من الداشبورد وهيشتغل على طول.`);
+    }
+    return fn(c, cmd);
+  });
   db.q(`CREATE TABLE IF NOT EXISTS music_state (guild_id TEXT PRIMARY KEY, state JSONB, updated_at TIMESTAMPTZ DEFAULT NOW())`)
     .then(() => db.q('DELETE FROM music_state')) // حالة قديمة من قبل إعادة التشغيل
     .catch((e) => console.error('[music-control] schema:', e.message));
