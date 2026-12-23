@@ -12,6 +12,7 @@
 //   الإجراء فقط عند مخالفة، وتنبيه «الروم مراقب» يتبعت عند بدء المراقبة.
 const { Events, PermissionFlagsBits } = require('discord.js');
 const config = require('../config');
+const access = require('../access');
 const db = require('../db');
 const core = require('../voiceGuardCore');
 
@@ -458,6 +459,11 @@ async function syncGuildInner(client, guild) {
   const cur = sessions.get(guild.id);
   const allMode = cfg.mode === 'all';
   if (!cfg.enabled || (!allMode && !cfg.channel)) {
+    if (cur) { cur.conn.destroy(); sessions.delete(guild.id); }
+    return;
+  }
+  // بوابة الاشتراك: لو حارس الصوت خدمة مدفوعة والسيرفر مش مشترك، ما يشتغلش
+  if (!(await access.ok(guild.id, 'voiceguard').catch(() => true))) {
     if (cur) { cur.conn.destroy(); sessions.delete(guild.id); }
     return;
   }
