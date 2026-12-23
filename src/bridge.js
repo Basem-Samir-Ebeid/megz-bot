@@ -1,5 +1,6 @@
 const { EmbedBuilder, PermissionsBitField } = require('discord.js');
 const db = require('./db');
+const botRole = require('./botRole');
 
 // جسر الداشبورد ← البوت: الداشبورد بيكتب في bot_commands والبوت بينفّذ هنا.
 // أي ميزة جديدة بتسجّل handler بـ register(kind, async (client, cmd) => 'نص النتيجة').
@@ -72,9 +73,12 @@ function runCommand(client, cmd) {
 }
 
 async function tick(client) {
+  // عيلة MeGz: كل بوت بياخد أوامره بس (payload.target_bot، وغيابه = main).
   const { rows } = await db.q(
     `UPDATE bot_commands SET status='running' WHERE id IN (
-       SELECT id FROM bot_commands WHERE status='pending' ORDER BY id LIMIT 5 FOR UPDATE SKIP LOCKED) RETURNING *`);
+       SELECT id FROM bot_commands WHERE status='pending'
+         AND COALESCE(NULLIF(payload->>'target_bot',''), NULLIF(payload->>'target_role',''), 'main') = $1
+       ORDER BY id LIMIT 5 FOR UPDATE SKIP LOCKED) RETURNING *`, [botRole.me.id]);
   for (const cmd of rows) runCommand(client, cmd); // من غير انتظار: الفحص ما يتعطّلش
 }
 
@@ -84,15 +88,17 @@ async function startBridge(client) {
       id SERIAL PRIMARY KEY, guild_id TEXT, kind TEXT, payload JSONB DEFAULT '{}', status TEXT DEFAULT 'pending',
       result TEXT DEFAULT '', created_by TEXT, created_by_name TEXT, created_at TIMESTAMPTZ DEFAULT NOW(), done_at TIMESTAMPTZ)`);
     // أوامر فضلت "بيتنفّذ" لو البوت وقف في النص
-    await db.q("UPDATE bot_commands SET status='error', result='البوت وقف قبل التنفيذ', done_at=NOW() WHERE status='running'");
-    await db.q("UPDATE bot_commands SET status='error', result='انتهت المهلة', done_at=NOW() WHERE status='pending' AND created_at < NOW() - interval '10 minutes'");
+    // التنضيف مقصور على أوامر البوت ده بس — بوت عيلة تاني ميمسحش أوامر غيره.
+    const mine = "COALESCE(NULLIF(payload->>'target_bot',''), NULLIF(payload->>'target_role',''), 'main') = $1";
+    await db.q(`UPDATE bot_commands SET status='error', result='البوت وقف قبل التنفيذ', done_at=NOW() WHERE status='running' AND ${mine}`, [botRole.me.id]);
+    await db.q(`UPDATE bot_commands SET status='error', result='انتهت المهلة', done_at=NOW() WHERE status='pending' AND created_at < NOW() - interval '10 minutes' AND ${mine}`, [botRole.me.id]);
   } catch (e) { console.error('[bridge] schema:', e.message); }
-  try { require('./musicControl').init(client, register); } catch (e) { console.error('[bridge] music-control:', e.message); }
+  if (botRole.me.role === 'main' || botRole.me.role === 'music') { try { require('./musicControl').init(client, register); } catch (e) { console.error('[bridge] music-control:', e.message); } }
   // أي ملف في src/features بيتحمّل تلقائيًا: module.exports = { init(client, register) }
   try {
     const fs = require('fs'), path = require('path');
     const dir = path.join(__dirname, 'features');
-    if (fs.existsSync(dir)) for (const f of fs.readdirSync(dir).filter((x) => x.endsWith('.js'))) {
+    if (fs.existsSync(dir)) for (const f of fs.readdirSync(dir).filter((x) => x.endsWith('.js') && botRole.featureFileAllowed(botRole.me.role, x))) {
       try { require(path.join(dir, f)).init(client, register); console.log('[bridge] feature:', f); } catch (e) { console.error('[bridge] feature', f, e.message); }
     }
   } catch (e) { console.error('[bridge] features:', e.message); }

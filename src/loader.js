@@ -35,7 +35,10 @@ function loadDir(baseDir, dir, fn, opts = {}) {
   const ignore = new Set(opts.ignore || []); // ملفات معروفة مش أوامر/أحداث (نسخة شاردة في المجلد الغلط) — تتخطى بصمت
   const skipped = [];
   let loaded = 0;
-  const files = fs.readdirSync(path.join(baseDir, 'src', dir)).filter((x) => x.endsWith('.js') && !ignore.has(x)).sort();
+  // فلترة دور العيلة (src/botRole.js): opts.fileAllowed(file) — الملفات بره الدور
+  // بتتخطى بصمت ومش بتتحسب skipped (مش خطأ، ده تصميم العيلة).
+  const files = fs.readdirSync(path.join(baseDir, 'src', dir))
+    .filter((x) => x.endsWith('.js') && !ignore.has(x) && (!opts.fileAllowed || opts.fileAllowed(x))).sort();
   for (const f of files) {
     let items;
     try {

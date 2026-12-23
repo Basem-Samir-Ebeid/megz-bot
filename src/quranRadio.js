@@ -119,7 +119,7 @@ function scheduleAllows(c, now = new Date()) {
 
 // مسار ملف السورة محليًا: <local_dir>/<reciter>/<NNN>.mp3 (أو <N>.mp3) — بيرجع المسار لو الملف موجود، وإلا null
 function localSurahPath(c, reciter, surah) {
-  const dirRaw = String(c?.local_dir || 'quran').trim() || 'quran';
+  const dirRaw = String(process.env.QURAN_DIR || c?.local_dir || 'quran').trim() || 'quran'; // QURAN_DIR: مشاركة ملفات المصحف مع مجلد الأساسي
   const base = path.isAbsolute(dirRaw) ? dirRaw : path.resolve(BOT_ROOT, dirRaw);
   const n = Math.min(114, Math.max(1, Number(surah) || 1));
   for (const name of [`${String(n).padStart(3, '0')}.mp3`, `${n}.mp3`]) {

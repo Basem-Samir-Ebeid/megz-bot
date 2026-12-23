@@ -40,6 +40,8 @@ client.commands = new Collection();
 // ولا يدخّل الـ watchdog في crash-loop. كل export بيتحقق من شكله قبل التسجيل،
 // والعنصر البايظ بيتلوّج باسم ملفه ويتخطّى.
 const { loadDir, validateCommand, validateEvent } = require('./src/loader');
+const botRole = require('./src/botRole');
+console.log(`[family] ${botRole.me.name} (id=${botRole.me.id} role=${botRole.me.role})`);
 // ملفات حماية/تشغيل حرجة: لو أي واحد اتخطّى، البوت بيكمّل (مفيش crash-loop)
 // وبيتسجل تنبيه في error_log (بيظهر في لوحة الأدمن) وبيتبعت للمالك فورًا لو
 // ERROR_WEBHOOK_URL مضبوط — الحماية دي واقعة لحد الإصلاح والـ restart.
@@ -47,15 +49,16 @@ const CRITICAL_EVENTS = ['antinuke.js', 'cmdperms.js', 'protection.js', 'interac
 
 const cmdLoad = loadDir(__dirname, 'commands', (c) => {
   validateCommand(c);
+  if (!botRole.commandNameAllowed(botRole.me.role, c.data.name)) return; // بره دور العيلة
   client.commands.set(c.data.name, c);
-}, { ignore: ['badgeGrant.js'] }); // badgeGrant مكانه src/features — نسخة شاردة هنا تتجاهل بصمت بدل سبام أخطاء الإقلاع
+}, { ignore: ['badgeGrant.js'], fileAllowed: (f) => botRole.commandFileAllowed(botRole.me.role, f) }); // badgeGrant مكانه src/features — نسخة شاردة هنا تتجاهل بصمت بدل سبام أخطاء الإقلاع
 const evtLoad = loadDir(__dirname, 'events', (e) => {
   validateEvent(e);
   const run = async (...args) => {
     try { await e.execute(...args); } catch (err) { if (isTransientDbError(err)) console.warn(`[event:${e.name}] db transient:`, err.message); else { console.error(`[event:${e.name}]`, err); errors.report(`event:${e.name}`, err); } }
   };
   client[e.once ? 'once' : 'on'](e.name, run);
-}, { critical: CRITICAL_EVENTS });
+}, { critical: CRITICAL_EVENTS.filter((f) => botRole.eventFileAllowed(botRole.me.role, f)), fileAllowed: (f) => botRole.eventFileAllowed(botRole.me.role, f) });
 
 // حالة التحميل مكشوفة لباقي البوت (نشر الأوامر/اللوحة) ومبلّغة للمالك لو فيه تخطّي.
 client.loadReport = { commands: cmdLoad, events: evtLoad };
@@ -68,7 +71,7 @@ if (cmdLoad.skipped.length || evtLoad.skipped.length) {
     `ملفات اتخطّت وقت الإقلاع — commands: [${cmdLoad.skipped.join(', ')}] events: [${evtLoad.skipped.join(', ')}]`));
 }
 
-require('./src/music').initMusic(client).catch((e) => console.error('[music:init]', e));
+if (botRole.me.role === 'main' || botRole.me.role === 'music') require('./src/music').initMusic(client).catch((e) => console.error('[music:init]', e));
 
 process.on('unhandledRejection', (e) => { if (isTransientDbError(e)) { console.warn('[unhandledRejection] db transient:', e.message); return; } console.error('[unhandledRejection]', e); errors.report('unhandledRejection', e); });
 process.on('uncaughtException', async (e) => {
