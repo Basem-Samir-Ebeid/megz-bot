@@ -55,24 +55,10 @@ function adminGuildFor(client, userId, preferred) {
 }
 
 async function familyReport(client) {
-  const { rows } = await db.q('SELECT bot_id,name,guild_count,ping,last_heartbeat FROM bot_family_status').catch(() => ({ rows: [] }));
-  const errs = await db.q("SELECT DISTINCT ON (source) source,where_at,message,created_at FROM error_log WHERE source LIKE 'bot:%' ORDER BY source,id DESC").catch(() => ({ rows: [] }));
-  const byId = Object.fromEntries(rows.map((r) => [r.bot_id, r]));
-  const errBy = Object.fromEntries(errs.rows.map((r) => [String(r.source).slice(4), r]));
-  const now = Date.now();
-  const lines = botRole.IDS.map((id) => {
-    const r = byId[id];
-    const online = id === 'main' ? true : (!!r?.last_heartbeat && now - new Date(r.last_heartbeat).getTime() < 180000);
-    const guilds = id === 'main' ? client.guilds.cache.size : (r?.guild_count ?? '—');
-    const ping = id === 'main' ? Math.round(client.ws.ping) : (r?.ping ?? '—');
-    const hb = id === 'main' ? 'دلوقتي' : fmtAgo(r?.last_heartbeat, now);
-    const e = errBy[id];
-    const err = e ? `\n   ⚠️ آخر خطأ (${e.where_at || '?'}، ${fmtAgo(e.created_at, now)}): ${String(e.message || '').slice(0, 140)}` : '';
-    return `${online ? '🟢' : '🔴'} **${r?.name || botRole.NAMES[id]}** — ${online ? 'أونلاين' : 'أوفلاين'} · ${guilds} سيرفر · ping ${ping}ms · آخر نبضة: ${hb}${err}`;
-  });
-  return `👨‍👩‍👧 **تقرير عيلة MeGz** (دلوقتي)\n${lines.join('\n')}`.slice(0, 1900);
+  const { reportCard, reportText } = require('./familyCard');
+  const { bots, png } = await reportCard(client);
+  return { content: reportText(bots), files: [{ attachment: png, name: 'megz-family-report.png' }] };
 }
-
 async function execute(message, intent) {
   const client = message.client;
   const uid = message.author.id;
@@ -83,7 +69,7 @@ async function execute(message, intent) {
   switch (intent.name) {
     case 'family_report': {
       if (!admin) return reply('❌ تقرير العيلة لصاحب السيرفر والأدمن بس.');
-      return reply(await familyReport(client));
+      try { const r = await familyReport(client); return message.reply({ ...r, allowedMentions: { parse: [], repliedUser: false } }).catch(() => {}); } catch { return reply('⚠️ تعذّر عمل تقرير العيلة دلوقتي.'); }
     }
     case 'bot_status': {
       return reply(`🟢 **${botRole.me.name}** أونلاين · ${client.guilds.cache.size} سيرفر · ping ${Math.round(client.ws.ping)}ms · شغال من ${fmtAgo(client.readyTimestamp)}`);

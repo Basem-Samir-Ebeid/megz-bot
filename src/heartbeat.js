@@ -13,11 +13,11 @@ async function beat(client) {
   const mem = Math.round(process.memoryUsage().rss / 1048576);
   // نبضة العيلة: كل بوت في صف لوحده (الداشبورد بيعرض العيلة كلها).
   await db.q(
-    `INSERT INTO bot_family_status(bot_id,role,name,tag,guild_count,ping,started_at,last_heartbeat,uptime_s,mem_mb)
-     VALUES($1,$2,$3,$4,$5,$6,$7,NOW(),$8,$9)
+    `INSERT INTO bot_family_status(bot_id,role,name,tag,guild_count,ping,started_at,last_heartbeat,uptime_s,mem_mb,avatar_url)
+     VALUES($1,$2,$3,$4,$5,$6,$7,NOW(),$8,$9,$10)
      ON CONFLICT (bot_id) DO UPDATE SET role=$2, name=$3, tag=$4, guild_count=$5, ping=$6,
-       started_at=$7, last_heartbeat=NOW(), uptime_s=$8, mem_mb=$9`,
-    [botRole.me.id, botRole.me.role, botRole.me.name, client.user.tag, gs.length, ping, started, uptime, mem]).catch(() => {});
+       started_at=$7, last_heartbeat=NOW(), uptime_s=$8, mem_mb=$9, avatar_url=$10`,
+    [botRole.me.id, botRole.me.role, botRole.me.name, client.user.tag, gs.length, ping, started, uptime, mem, client.user.displayAvatarURL({ extension: 'png', size: 256 })]).catch(() => {});
   if (botRole.me.id !== 'main') return; // bot_status/bot_guilds للأساسي بس
   await db.q(
     `INSERT INTO bot_status(id,last_heartbeat,guild_count,ping,started_at,tag,uptime_s,mem_mb) VALUES(1,NOW(),$1,$2,$3,$4,$5,$6)
@@ -49,6 +49,7 @@ function startHeartbeat(client) {
       bot_id TEXT PRIMARY KEY, role TEXT, name TEXT, tag TEXT, guild_count INTEGER,
       ping INTEGER, started_at TIMESTAMPTZ, last_heartbeat TIMESTAMPTZ,
       uptime_s INTEGER, mem_mb INTEGER)`).catch(() => {});
+    await db.q('ALTER TABLE bot_family_status ADD COLUMN IF NOT EXISTS avatar_url TEXT').catch(() => {});
     await db.q('ALTER TABLE bot_status ADD COLUMN IF NOT EXISTS uptime_s INTEGER').catch(() => {});
     await db.q('ALTER TABLE bot_status ADD COLUMN IF NOT EXISTS mem_mb INTEGER').catch(() => {});
   })();
