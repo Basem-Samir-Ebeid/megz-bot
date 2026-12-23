@@ -84,6 +84,7 @@ module.exports = {
     const isMain = botRole.me.id === 'main';
     if (isMain) require('../invites').init(client);
     startHeartbeat(client);
+    try { require('../voiceTimer').startVoiceTimer(client); } catch (e) { console.error('[voice-timer]', e.message); }
     if (isMain) { try { require('../familyWatch').startFamilyWatch(client); } catch (e) { console.error('[family-watch]', e.message); } }
     if (isMain) startPaymentNotify(client);
     startJobs(client);
