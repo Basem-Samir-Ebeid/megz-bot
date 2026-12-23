@@ -6,7 +6,7 @@ const path = require('path');
 
 test('identity: defaults main, derives role from id', () => {
   assert.deepEqual(role.identity({}), { id: 'main', role: 'main', name: 'MeGz' });
-  assert.equal(role.identity({ BOT_ID: 'music2' }).role, 'music');
+  assert.equal(role.identity({ BOT_ID: 'rock' }).role, 'music');
   assert.equal(role.identity({ BOT_ROLE: 'quran' }).id, 'quran');
   assert.equal(role.identity({ BOT_ID: 'bogus' }).id, 'main');
 });
@@ -27,10 +27,10 @@ test('family roles are narrow', () => {
 });
 test('bridge target routing defaults to main', () => {
   assert.equal(role.targetOf({ payload: {} }), 'main');
-  assert.equal(role.targetOf({ payload: { target_bot: 'music3' } }), 'music3');
+  assert.equal(role.targetOf({ payload: { target_bot: 'jazz' } }), 'jazz');
   assert.equal(role.targetOf({ payload: { target_bot: 'nope' } }), 'main');
   assert.equal(role.isMine({ payload: { target_bot: 'quran' } }, 'quran'), true);
-  assert.equal(role.isMine({ payload: {} }, 'music'), false);
+  assert.equal(role.isMine({ payload: {} }, 'pop'), false);
 });
 test('loader per role registers expected command sets', () => {
   const counts = {};

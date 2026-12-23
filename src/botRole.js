@@ -1,24 +1,24 @@
 // 👑 عيلة MeGz: نفس الكود، الدور من البيئة.
-// BOT_ID: main | music | music2 | music3 | quran | voice (الافتراضي main)
+// BOT_ID: main | pop | rock | jazz | quran | voice (الافتراضي main)
 // BOT_ROLE: main | music | quran | voice (بيتشتق من BOT_ID لو مش مضبوط)
 // كل بوت عيلة: مجلد نسخة لوحده + .env لوحده (توكنه) + نفس DATABASE_URL.
 // الهدف: مفيش تعارض صوت — القرآن شغال 24/7، حارس الصوت شغال دايمًا،
 // والموسيقى في 3 بوتات زيادة، وكل واحد في روم مختلفة في نفس الوقت.
-const IDS = ['main', 'music', 'music2', 'music3', 'quran', 'voice'];
+const IDS = ['main', 'pop', 'rock', 'jazz', 'quran', 'voice'];
 const NAMES = {
-  main: 'MeGz', music: 'MeGz Music', music2: 'MeGz Music 2',
-  music3: 'MeGz Music 3', quran: 'MeGz Quran', voice: 'MeGz Voice',
+  main: 'MeGz', pop: 'MeGz Pop', rock: 'MeGz Rock',
+  jazz: 'MeGz Jazz', quran: 'MeGz Quran', voice: 'MeGz Voice',
 };
 function roleOfId(id) {
   if (id === 'quran') return 'quran';
   if (id === 'voice') return 'voice';
-  if (String(id).startsWith('music')) return 'music';
+  if (['pop', 'rock', 'jazz'].includes(id)) return 'music';
   return 'main';
 }
 function identity(env = process.env) {
   let id = String(env.BOT_ID || '').trim().toLowerCase();
   const roleEnv = String(env.BOT_ROLE || '').trim().toLowerCase();
-  if (!IDS.includes(id)) id = IDS.includes(roleEnv) ? roleEnv : 'main';
+  if (!IDS.includes(id)) id = IDS.includes(roleEnv) ? roleEnv : (roleEnv === 'music' ? 'pop' : 'main');
   const role = ['main', 'music', 'quran', 'voice'].includes(roleEnv) ? roleEnv : roleOfId(id);
   return { id, role, name: String(env.BOT_NAME || NAMES[id] || 'MeGz') };
 }
