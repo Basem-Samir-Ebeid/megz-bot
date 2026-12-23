@@ -13,7 +13,7 @@ function logToDb(where, msg) {
       pool = new Pool({
         connectionString: process.env.DATABASE_URL,
         ssl: { rejectUnauthorized: false },
-        max: 1, connectionTimeoutMillis: 5000, query_timeout: 5000,
+        max: 1, connectionTimeoutMillis: 5000, query_timeout: 5000, keepAlive: true, keepAliveInitialDelayMillis: 10000,
       });
       pool.on('error', () => {});
     }

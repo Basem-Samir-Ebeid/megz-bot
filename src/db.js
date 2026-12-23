@@ -8,10 +8,28 @@ const pool = new Pool({
   // بيناديه (أحداث الدخلة مثلًا) لحد مهلة نظام التشغيل
   connectionTimeoutMillis: 10000,
   query_timeout: 15000,
+  // Supabase session pooler بيقفل الاتصالات الخاملة من ناحيته، فأول استعلام بعد
+  // خمول بيقع بـ Connection terminated due to connection timeout. keepAlive
+  // بيبعت نبضات TCP تمنع القفل الصامت وتكشف الاتصال الميت بدري، ومهلة الخمول
+  // الأطول بتخلي الاتصالات دافية بدل فتح اتصال جديد كل شوية.
+  keepAlive: true,
+  keepAliveInitialDelayMillis: 10000,
+  idleTimeoutMillis: 30000,
 });
 pool.on('error', (e) => console.error('[pg]', e.message));
 
 const q = (text, params) => pool.query(text, params);
+
+// خطأ اتصال عابر (pooler قفل اتصال خامل / شبكة اهتزت لحظة) — الخدمات المفروض
+// تتخطاه بهدوء وتكمل في الجولة الجاية، مش يطلع كخطأ بوت في روم الأخطاء أو
+// صفحة الصحة. أخطاء SQL الحقيقية (syntax/constraint) مش عابرة وبتفضل تظهر.
+const TRANSIENT_CODES = new Set(['57P01', '57P02', '57P03', '08000', '08001', '08003', '08004', '08006', '08007', 'ECONNRESET', 'ECONNREFUSED', 'ETIMEDOUT', 'EPIPE', 'ENOTFOUND', 'EAI_AGAIN']);
+const TRANSIENT_MSG = /connection terminated|connection timeout|timeout expired|server closed the connection|terminating connection|connection ended unexpectedly|client has encountered a connection error|connection reset|socket hang up/i;
+function isTransientDbError(e) {
+  if (!e) return false;
+  if (e.code && TRANSIENT_CODES.has(String(e.code))) return true;
+  return TRANSIENT_MSG.test(String(e.message || e));
+}
 
 async function withTransaction(fn) {
   const client = await pool.connect();
@@ -186,10 +204,19 @@ const cache = new Map();
 async function getSettings(gid) {
   const c = cache.get(gid);
   if (c && Date.now() - c.t < 300000) return c.v; // تخفيض Neon: كاش 5 دقايق
-  await q('INSERT INTO guild_settings(guild_id) VALUES($1) ON CONFLICT DO NOTHING', [gid]);
-  const { rows } = await q('SELECT * FROM guild_settings WHERE guild_id=$1', [gid]);
-  cache.set(gid, { v: rows[0], t: Date.now() });
-  return rows[0];
+  try {
+    await q('INSERT INTO guild_settings(guild_id) VALUES($1) ON CONFLICT DO NOTHING', [gid]);
+    const { rows } = await q('SELECT * FROM guild_settings WHERE guild_id=$1', [gid]);
+    cache.set(gid, { v: rows[0], t: Date.now() });
+    return rows[0];
+  } catch (e) {
+    // قطعة اتصال لحظية مينفعش توقّع الحدث اللي بينادي: نرجع آخر نسخة معروفة
+    // أو صف افتراضي فاضي، ونعيد المحاولة بعد 30 ثانية بدل 5 دقايق.
+    console.warn('[db] getSettings fallback:', e.message);
+    const v = c?.v || { guild_id: gid };
+    cache.set(gid, { v, t: Date.now() - 300000 + 30000 });
+    return v;
+  }
 }
 
 const KEYS = ['welcome_channel', 'welcome_message', 'leave_channel', 'autorole', 'log_channel',
@@ -207,4 +234,4 @@ async function getUser(g, u) {
   return rows[0];
 }
 
-module.exports = { q, init, getSettings, setSetting, getUser, pool, withTransaction };
+module.exports = { q, init, getSettings, setSetting, getUser, pool, withTransaction, isTransientDbError };

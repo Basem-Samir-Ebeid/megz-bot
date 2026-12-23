@@ -61,10 +61,19 @@ async function get(gid, service, maxAgeMs = 300000) {
   const key = `${gid}:${service}`;
   const c = cache.get(key);
   if (c && Date.now() - c.t < maxAgeMs) return c.v; // تخفيض Neon: كاش 5 دقايق افتراضيًا (حارس الصوت بيطلب 60 ثانية عشان ألفاظه الإضافية توصل بسرعة)
-  const { rows } = await db.q('SELECT config FROM service_config WHERE guild_id=$1 AND service=$2', [gid, service]);
-  const v = { ...(DEFAULTS[service] || {}), ...(rows[0]?.config || {}) };
-  cache.set(key, { v, t: Date.now() });
-  return v;
+  try {
+    const { rows } = await db.q('SELECT config FROM service_config WHERE guild_id=$1 AND service=$2', [gid, service]);
+    const v = { ...(DEFAULTS[service] || {}), ...(rows[0]?.config || {}) };
+    cache.set(key, { v, t: Date.now() });
+    return v;
+  } catch (e) {
+    // قطعة اتصال لحظية (Supabase pooler) مينفعش توقّع الخدمة: آخر نسخة معروفة
+    // أو الافتراضي، مع إعادة محاولة بعد 30 ثانية. لوج محلي بس — مفيش تنبيه.
+    console.warn(`[config] ${service} fallback:`, e.message);
+    const v = c?.v || { ...(DEFAULTS[service] || {}) };
+    cache.set(key, { v, t: Date.now() - maxAgeMs + 30000 });
+    return v;
+  }
 }
 
 async function set(gid, service, patch) {

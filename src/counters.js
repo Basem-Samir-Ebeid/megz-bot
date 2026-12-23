@@ -246,14 +246,14 @@ async function sweepGuild(guild, opts = {}) {
 
 async function sweep(client) {
   for (const g of client.guilds.cache.values()) {
-    await sweepGuild(g).catch((e) => console.error('[counters]', g.id, e.message));
+    await sweepGuild(g).catch((e) => (db.isTransientDbError(e) ? console.warn : console.error)('[counters]', g.id, e.message));
   }
 }
 
 let started = false;
 function start(client) {
   if (started) return; started = true;
-  const run = () => sweep(client).catch((e) => console.error('[counters]', e.message));
+  const run = () => sweep(client).catch((e) => (db.isTransientDbError(e) ? console.warn : console.error)('[counters]', e.message));
   setTimeout(run, 45000).unref();
   setInterval(run, 60000).unref(); // مسح كل دقيقة؛ حد إعادة التسمية الفعلي هو min_interval لكل روم
 }
