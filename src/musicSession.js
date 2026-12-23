@@ -2,7 +2,7 @@
 // جلسات الموسيقى: الحفظ في DB + الاستئناف بعد إعادة التشغيل + صلاحيات DJ/المالك
 // + التصويت على التخطي + التشغيل التلقائي (autoplay) + حالة لوحة روم الطلبات.
 const { useMainPlayer, useQueue } = require('discord-player');
-const { PermissionFlagsBits } = require('discord.js');
+const { PermissionFlagsBits, Events } = require('discord.js');
 const db = require('./db');
 const cfg = require('./config');
 const ops = require('./musicOps');
@@ -255,7 +255,9 @@ function init(client) {
       }
     } catch { /* ignore */ }
   }, 20000).unref?.();
-  client.once('ready', () => { setTimeout(() => resumeAll(client).catch(() => {}), 3000).unref?.(); });
+  // Events.ClientReady بدل 'ready' الحرفية: الاسم اتغيّر لـclientReady في discord.js الحديثة
+  // (تحذير إهمال)، والثابت بيحلّ للاسم الصح حسب الإصدار المركّب.
+  client.once(Events.ClientReady, () => { setTimeout(() => resumeAll(client).catch(() => {}), 3000).unref?.(); });
 }
 
 module.exports = {
