@@ -10,9 +10,9 @@ const category = '🎵 الموسيقى';
 const cmd = (n, d) => new B().setName(n).setDescription(d).setContexts(InteractionContextType.Guild);
 
 function guard(i, needQueue = true) {
-  const vc = i.member.voice.channel;
+  const vc = i.member?.voice?.channel;
   if (!vc) return 'لازم تدخل روم صوتي الأول 🎧';
-  const mine = i.guild.members.me.voice.channelId;
+  const mine = i.guild.members.me?.voice?.channelId;
   if (mine && mine !== vc.id) return 'لازم تكون معايا في نفس الروم الصوتي.';
   if (needQueue && !useQueue(i.guild.id)) return 'مفيش حاجة شغالة دلوقتي.';
   return null;
@@ -34,7 +34,7 @@ module.exports = [
     async execute(i) {
       const g = guard(i, false);
       if (g) return deny(i, g);
-      const vc = i.member.voice.channel;
+      const vc = i.member?.voice?.channel;
       const perms = vc.permissionsFor(i.guild.members.me);
       if (!perms.has(['Connect', 'Speak'])) return deny(i, 'معنديش صلاحية دخول أو تكلم في الروم ده.');
       await i.deferReply();

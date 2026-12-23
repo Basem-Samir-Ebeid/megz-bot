@@ -12,9 +12,9 @@ const cmd = (n, d) => new B().setName(n).setDescription(d).setContexts(Interacti
 const deny = (i, m) => i.reply({ embeds: [err(m)], flags: EPH });
 
 function guard(i, needQueue = true) {
-  const vc = i.member.voice.channel;
+  const vc = i.member?.voice?.channel;
   if (!vc) return 'لازم تدخل روم صوتي الأول 🎧';
-  const mine = i.guild.members.me.voice.channelId;
+  const mine = i.guild.members.me?.voice?.channelId;
   if (mine && mine !== vc.id) return 'لازم تكون معايا في نفس الروم الصوتي.';
   if (needQueue && !useQueue(i.guild.id)) return 'مفيش حاجة شغالة دلوقتي.';
   return null;

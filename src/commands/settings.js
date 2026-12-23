@@ -47,7 +47,7 @@ module.exports = [
       }
       if (sub === 'autorole') {
         const role = i.options.getRole('role');
-        if (role.managed || role.id === g || role.position >= i.guild.members.me.roles.highest.position)
+        if (role.managed || role.id === g || role.position >= (i.guild.members.me?.roles.highest.position ?? 0))
           return i.reply({ embeds: [err('مقدرش أدّي الرتبة دي (أعلى مني أو رتبة بوت).')], flags: EPH });
         await db.setSetting(g, 'autorole', role.id);
         return i.reply({ embeds: [ok(`الرتبة التلقائية: ${role}`)], flags: EPH });
