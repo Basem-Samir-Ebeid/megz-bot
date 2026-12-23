@@ -180,6 +180,17 @@ async function handleDmMessage(message) {
 
 async function handle(message) {
   if (message.author.bot || message.webhookId || !message.content) return;
+  // تنفيذ النوايا قبل الـAI: طلب معين => يتنفذ ويترد بالنتيجة (من غير كريدت).
+  // في السيرفر: روم الشات أو منشن للبوت بس. في الخاص: دايمًا.
+  try {
+    const mentioned = message.mentions?.has?.(message.client.user.id);
+    let inScope = !message.guild || mentioned;
+    if (message.guild && !inScope) {
+      const c = core.normCfg(await cfg.get(message.guild.id, 'aichat'));
+      inScope = c.enabled && core.inChatScope(c, message.channel, message.channelId);
+    }
+    if (inScope && await require('../aiActions').tryHandle(message)) return;
+  } catch (e) { console.error('[aichat] action', e.message); }
   if (message.guild) return handleGuildMessage(message);
   return handleDmMessage(message);
 }
