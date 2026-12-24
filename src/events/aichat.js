@@ -9,6 +9,7 @@ const access = require('../access');
 const db = require('../db');
 const core = require('../aichatCore');
 const { embed, err, EPH } = require('../utils');
+const errors = require('../errors');
 
 const store = core.createStore(db);
 store.ensure().catch((e) => console.error('[aichat] schema', e.message));
@@ -99,8 +100,15 @@ async function runConversation(scope, text, replyFn, typingFn) {
   const res = await core.complete(c, history, { model, summary: state.summary });
   if (res.err) {
     if (charge.paid || charge.usedFree) await store.refund(gid, uid, charge, model).catch(() => {});
+    console.error('[aichat] all models failed', res.err, res.detail || '', 'model', model);
+    errors.report('aichat', `AI chat failed: ${res.err} ${res.detail || ''} (model ${model})`).catch(() => {});
     await ownerAlertFor(scope.guild, res);
-    await replyFn(ERR_SAY[res.err] || 'معلش، حصلت مشكلة ومقدرتش أرد دلوقتي 🙏');
+    // رد احتياطي للأسئلة البسيطة بدل الاعتذار العام
+    if (/انت مين|إنت مين|من انت|من أنت|who are you/i.test(text)) {
+      await replyFn('أنا M̷e̷G̷z̷ 🤖 مساعدك الذكي جوه السيرفر. أقدر أجاوبك وأساعدك، وأعمل تقرير عيلة البوتات وحالة البوت وإحصائيات السيرفر ورصيدك لو طلبتها.');
+    } else {
+      await replyFn(ERR_SAY[res.err] || 'معلش، حصلت مشكلة ومقدرتش أرد دلوقتي 🙏 جرب تاني بعد شوية، ولو اتكررت بلغ صاحب السيرفر.');
+    }
     return { ok: false, reason: res.err };
   }
   if (scope.isDM) { // عدّاد الخاص بس (calls) — من غير لمس رصيد
