@@ -32,15 +32,20 @@ function statusLines(rows, now = Date.now()) {
   });
 }
 
-async function notify(client, text) {
+async function notify(client, text, png = null) {
   const url = process.env.ERROR_WEBHOOK_URL;
-  if (url) fetch(url, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ username: 'M̷e̷G̷z̷ family', content: text.slice(0, 1900) }), signal: AbortSignal.timeout(8000) }).catch(() => {});
+  if (url && png) {
+    const fd = new FormData();
+    fd.append('payload_json', JSON.stringify({ username: 'M̷e̷G̷z̷ family', content: text.slice(0, 1900) }));
+    fd.append('files[0]', new Blob([png], { type: 'image/png' }), 'megz-family-report.png');
+    fetch(url, { method: 'POST', body: fd, signal: AbortSignal.timeout(15000) }).catch(() => {});
+  } else if (url) fetch(url, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ username: 'M̷e̷G̷z̷ family', content: text.slice(0, 1900) }), signal: AbortSignal.timeout(8000) }).catch(() => {});
   try {
     const gid = process.env.GUILD_ID;
     const guild = (gid && client.guilds.cache.get(gid)) || client.guilds.cache.first();
     if (!guild) return;
     const owner = await guild.fetchOwner().catch(() => null);
-    if (owner) await owner.send(text.slice(0, 1900)).catch(() => {});
+    if (owner) await owner.send(png ? { content: text.slice(0, 1900), files: [{ attachment: png, name: 'megz-family-report.png' }] } : text.slice(0, 1900)).catch(() => {});
   } catch { /* DM مقفول */ }
 }
 
@@ -59,7 +64,11 @@ async function check(client) {
   }
   if (Date.now() - lastReport >= REPORT_MS) {
     lastReport = Date.now();
-    await notify(client, `👨‍👩‍👧 **تقرير عيلة MeGz** (كل ربع ساعة)\n${st.map((b) => b.line).join('\n')}`);
+    try {
+      const { reportCard, reportText } = require('./familyCard');
+      const { bots, png } = await reportCard(client);
+      await notify(client, reportText(bots), png);
+    } catch { await notify(client, `👨‍👩‍👧 **تقرير عيلة MeGz** (كل ربع ساعة)\n${st.map((b) => b.line).join('\n')}`); }
   }
   await forwardErrors(client);
 }
