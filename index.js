@@ -32,6 +32,8 @@ const client = new Client({
     GatewayIntentBits.DirectMessages,
   ],
   partials: [Partials.Message, Partials.Channel, Partials.Reaction],
+  // شبكة بطيئة: مهلة handshake أطول من الافتراضي (30s) عشان ما يقطعش وهو بيفتح
+  ws: { handshakeTimeout: 60000 },
 });
 
 client.commands = new Collection();
@@ -73,13 +75,25 @@ if (cmdLoad.skipped.length || evtLoad.skipped.length) {
 
 if (botRole.me.role === 'main' || botRole.me.role === 'music') require('./src/music').initMusic(client).catch((e) => console.error('[music:init]', e));
 
-process.on('unhandledRejection', (e) => { if (isTransientDbError(e)) { console.warn('[unhandledRejection] db transient:', e.message); return; } console.error('[unhandledRejection]', e); errors.report('unhandledRejection', e); });
+const { isTransientNetworkError, isFatalLoginError, backoffMs, startDelayMs } = require('./src/loginRetry');
+process.on('unhandledRejection', (e) => { if (isTransientDbError(e)) { console.warn('[unhandledRejection] db transient:', e.message); return; } if (isTransientNetworkError(e)) { console.warn('[unhandledRejection] network transient:', e.message); scheduleRelogin(); return; } console.error('[unhandledRejection]', e); errors.report('unhandledRejection', e); });
 process.on('uncaughtException', async (e) => {
+  // خطأ شبكة مؤقت (handshake timeout وقت الدخول مثلًا) ما يوقعش العملية:
+  // بنلوّج ونعيد محاولة الدخول بـ backoff بدل exit اللي كان سايب العيلة واقعة.
+  if (isTransientNetworkError(e)) {
+    console.warn('[uncaughtException] network transient — مش هنخرج:', e.message);
+    scheduleRelogin();
+    return;
+  }
   console.error('[uncaughtException]', e);
   // الحالة الداخلية ممكن تكون فاسدة بعد خطأ غير ملتقط: بنبلّغ ونخرج، والـ service wrapper هيعيد التشغيل.
   await errors.reportAndWait('uncaughtException', e);
   process.exit(1);
 });
+// قطع الـ gateway بعد الدخول: discord.js بيعيد الاتصال لوحده، بنلوّج بس من غير سبام تنبيهات.
+client.on('shardDisconnect', (ev, id) => console.warn(`[gateway] shard ${id} disconnected (${ev?.code}) — إعادة اتصال تلقائية`));
+client.on('shardReconnecting', (id) => console.log(`[gateway] shard ${id} reconnecting...`));
+client.on('shardError', (e, id) => console.warn(`[gateway] shard ${id} error:`, e?.message || e));
 
 // إيقاف منظم: نقفل عميل ديسكورد وPool قاعدة البيانات (لو متصدّر من src/db.js) قبل الخروج.
 let shuttingDown = false;
@@ -98,4 +112,37 @@ async function shutdown(signal) {
 process.on('SIGINT', () => shutdown('SIGINT'));
 process.on('SIGTERM', () => shutdown('SIGTERM'));
 
-client.login(process.env.DISCORD_TOKEN);
+// تسجيل دخول صامد: إعادة محاولة بـ backoff لحد ما الشبكة تسمح، وخروج بس لو التوكن بايظ فعلًا.
+// الإقلاع متدرج بين العيلة (main → quran → voice → pop → rock → jazz) عشان الستة
+// ما يفتحوش handshake في نفس اللحظة على شبكة الشغل.
+let loginAttempt = 0;
+let loginInFlight = false;
+let reloginTimer = null;
+async function loginWithRetry() {
+  if (loginInFlight || client.isReady()) return;
+  loginInFlight = true;
+  try {
+    await client.login(process.env.DISCORD_TOKEN);
+    loginAttempt = 0;
+  } catch (e) {
+    if (isFatalLoginError(e)) {
+      console.error('[login] خطأ قاتل (توكن/صلاحيات) — خروج:', e.message);
+      await errors.reportAndWait('login:fatal', e);
+      process.exit(1);
+    }
+    const wait = backoffMs(loginAttempt++);
+    console.warn(`[login] فشل مؤقت (${e.message}) — إعادة بعد ${Math.round(wait / 1000)}s (محاولة ${loginAttempt})`);
+    reloginTimer = setTimeout(() => { reloginTimer = null; loginWithRetry(); }, wait);
+  } finally {
+    loginInFlight = false;
+  }
+}
+function scheduleRelogin() {
+  if (client.isReady() || loginInFlight || reloginTimer) return; // جاهز = discord.js بيعيد الاتصال لوحده
+  const wait = backoffMs(loginAttempt++);
+  console.warn(`[login] إعادة دخول مجدولة بعد ${Math.round(wait / 1000)}s`);
+  reloginTimer = setTimeout(() => { reloginTimer = null; loginWithRetry(); }, wait);
+}
+const startDelay = startDelayMs(botRole.me.id);
+if (startDelay > 0) console.log(`[family] إقلاع متدرج: ${botRole.me.name} هيبدأ الدخول بعد ${startDelay / 1000}s`);
+setTimeout(loginWithRetry, startDelay);
