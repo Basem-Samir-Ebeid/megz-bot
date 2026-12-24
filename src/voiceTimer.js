@@ -6,6 +6,7 @@
 // التوجل من الداشبورد: voice_timer في خدمة البوت (music/quranradio/voiceguard)، الافتراضي شغال.
 const config = require('./config');
 const botRole = require('./botRole');
+let errors = null; try { errors = require('./errors'); } catch { /* */ }
 
 const SERVICE_BY_ROLE = { main: 'music', music: 'music', quran: 'quranradio', voice: 'voiceguard' };
 
@@ -42,7 +43,9 @@ async function setStatus(client, channelId, status, guild = null) {
     }
     if (status && !warned.has(channelId)) {
       warned.add(channelId);
-      console.error(`[voice-timer] فشل وضع حالة الروم ${channelId}: ${e.code || e.status || ''} ${e.message} — ادّي رول البوت صلاحية «Set Voice Channel Status» في إعدادات السيرفر`);
+      const msg = `[voice-timer] فشل وضع حالة الروم ${channelId}: ${e.code || e.status || ''} ${e.message} — ادّي رول البوت صلاحية «Set Voice Channel Status» في إعدادات السيرفر`;
+      console.error(msg);
+      errors?.report?.('voice-timer', new Error(msg));
     }
     return false;
   }
@@ -65,19 +68,29 @@ async function tick(client, now = Date.now()) {
       if (prev) await setStatus(client, prev.channelId, null, guild);
       sessions.set(guild.id, { channelId: chId, joinedAt: now });
     }
-    const cfg = await config.get(guild.id, service).catch(() => ({}));
+    const cfg = await Promise.race([
+      config.get(guild.id, service).catch(() => ({})),
+      new Promise((r) => setTimeout(() => r({}), 3000)),
+    ]);
     if (cfg.voice_timer === false) {
       if (prev?.shown) { prev.shown = false; await setStatus(client, chId, null, guild); }
       continue;
     }
     const s = sessions.get(guild.id);
-    s.shown = await setStatus(client, chId, statusText(botRole.me.name, s.joinedAt, now), guild);
+    const text = statusText(botRole.me.name, s.joinedAt, now);
+    s.shown = await setStatus(client, chId, text, guild);
+    if (s.shown && !s.logged) { s.logged = true; console.log(`[voice-timer] المؤقّت ظاهر في روم ${chId}: ${text}`); }
+    if (!s.shown) s.logged = false;
   }
 }
 
 function startVoiceTimer(client) {
   const run = () => tick(client).catch((e) => console.error('[voice-timer]', e.message));
   run();
+  // دخول/خروج البوت نفسه: تحديث فوري بدل انتظار الدقيقة (وكمان بيغطي الدخول بعد ready)
+  client.on?.('voiceStateUpdate', (oldS, newS) => {
+    if (newS?.id === client.user?.id || oldS?.id === client.user?.id) run();
+  });
   const t = setInterval(run, 60000);
   if (t.unref) t.unref();
   return t;
