@@ -19,11 +19,33 @@ function statusText(name, joinedAt, now = Date.now()) {
   return `⏱️ ${fmtElapsed(now - joinedAt)} • ${name}`;
 }
 
-async function setStatus(client, channelId, status) {
+const SET_VOICE_STATUS = 1n << 48n; // SET_VOICE_CHANNEL_STATUS (مش موجود في discord.js القديم عندنا)
+const warned = new Set();
+async function setStatus(client, channelId, status, guild = null) {
   try {
     await client.rest.put(`/channels/${channelId}/voice-status`, { body: { status } });
     return true;
-  } catch { return false; } // تجميلي — الفشل (صلاحيات/ريت ليمت) مش خطأ
+  } catch (e) {
+    // السبب الشائع: رول البوت ما فيهاش صلاحية Set Voice Channel Status (البوتات اتدعت قبل الميزة).
+    // إصلاح ذاتي: لو البوت يقدر يدير الرولات، يضيف الصلاحية لروله الخاص ويعيد المحاولة مرة.
+    if (status && guild && (e.code === 50013 || e.status === 403)) {
+      try {
+        const me = guild.members.me;
+        const role = me?.roles?.botRole || me?.roles?.cache?.find((r) => r.managed);
+        if (role && !(BigInt(role.permissions.bitfield) & SET_VOICE_STATUS)) {
+          await role.setPermissions(BigInt(role.permissions.bitfield) | SET_VOICE_STATUS, 'MeGz voice timer');
+          await client.rest.put(`/channels/${channelId}/voice-status`, { body: { status } });
+          console.log('[voice-timer] أضفت صلاحية Set Voice Channel Status لرول البوت والمؤقّت اشتغل');
+          return true;
+        }
+      } catch { /* مفيش Manage Roles أو الرول أعلى من البوت */ }
+    }
+    if (status && !warned.has(channelId)) {
+      warned.add(channelId);
+      console.error(`[voice-timer] فشل وضع حالة الروم ${channelId}: ${e.code || e.status || ''} ${e.message} — ادّي رول البوت صلاحية «Set Voice Channel Status» في إعدادات السيرفر`);
+    }
+    return false;
+  }
 }
 
 // sessions: guildId -> { channelId, joinedAt }
@@ -32,23 +54,24 @@ const sessions = new Map();
 async function tick(client, now = Date.now()) {
   const service = SERVICE_BY_ROLE[botRole.me.role] || 'music';
   for (const guild of client.guilds.cache.values()) {
-    const chId = guild.members?.me?.voice?.channelId || null;
+    if (!guild.members?.me) await guild.members.fetchMe?.().catch(() => null);
+    const chId = guild.members?.me?.voice?.channelId || guild.voiceStates?.cache?.get(client.user?.id)?.channelId || null;
     const prev = sessions.get(guild.id);
     if (!chId) {
-      if (prev) { sessions.delete(guild.id); await setStatus(client, prev.channelId, null); }
+      if (prev) { sessions.delete(guild.id); await setStatus(client, prev.channelId, null, guild); }
       continue;
     }
     if (!prev || prev.channelId !== chId) {
-      if (prev) await setStatus(client, prev.channelId, null);
+      if (prev) await setStatus(client, prev.channelId, null, guild);
       sessions.set(guild.id, { channelId: chId, joinedAt: now });
     }
     const cfg = await config.get(guild.id, service).catch(() => ({}));
     if (cfg.voice_timer === false) {
-      if (prev?.shown) { prev.shown = false; await setStatus(client, chId, null); }
+      if (prev?.shown) { prev.shown = false; await setStatus(client, chId, null, guild); }
       continue;
     }
     const s = sessions.get(guild.id);
-    s.shown = await setStatus(client, chId, statusText(botRole.me.name, s.joinedAt, now));
+    s.shown = await setStatus(client, chId, statusText(botRole.me.name, s.joinedAt, now), guild);
   }
 }
 
@@ -60,4 +83,4 @@ function startVoiceTimer(client) {
   return t;
 }
 
-module.exports = { startVoiceTimer, fmtElapsed, statusText, _tick: tick, _sessions: sessions, SERVICE_BY_ROLE };
+module.exports = { startVoiceTimer, fmtElapsed, statusText, _tick: tick, _sessions: sessions, SERVICE_BY_ROLE, SET_VOICE_STATUS };

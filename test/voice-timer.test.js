@@ -28,3 +28,16 @@ test('tick sets status, clears on leave', async () => {
   await vt._tick(client, 1_000_000 + 3_660_000);
   assert.equal(calls.at(-1)[1], null);
 });
+test('missing permission: self-heal adds bit48 to bot role and retries', async () => {
+  const calls = [];
+  let perms = 0n;
+  const role = { managed: true, permissions: { get bitfield() { return perms; } },
+    setPermissions: async (v) => { perms = BigInt(v); } };
+  const guild = { id: 'g2', members: { me: { voice: { channelId: 'c9' }, roles: { botRole: role, cache: new Map() } } } };
+  const client = { user: { id: 'b1' }, guilds: { cache: new Map([['g2', guild]]) },
+    rest: { put: async (url, opts) => { calls.push(opts.body.status);
+      if (!(perms & (1n << 48n))) { const e = new Error('Missing Permissions'); e.code = 50013; throw e; } } } };
+  await vt._tick(client, 2_000_000);
+  assert.ok(perms & (1n << 48n));
+  assert.match(calls.at(-1), /^⏱️ 00:00:00 • /);
+});
