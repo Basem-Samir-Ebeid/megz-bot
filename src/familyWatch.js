@@ -1,5 +1,5 @@
 // 👨‍👩‍👧 مراقبة عيلة البوتات من البوت الأساسي:
-// - كل ربع ساعة: تقرير حالة العيلة كلها (أونلاين/أوفلاين + آخر نبضة) لصاحب السيرفر DM + ويب هوك الأخطاء.
+// - كل ساعة: تقرير حالة العيلة كلها (أونلاين/أوفلاين + آخر نبضة) لصاحب السيرفر DM + ويب هوك الأخطاء.
 // - تنبيه أسرع: بوت عيلة أوفلاين أكتر من 15 دقيقة => تنبيه مرة واحدة، ورجوعه أونلاين => إشعار مرة.
 // - أخطاء بوتات العيلة (error_log بمصدر bot:<id>) بتتforward للمالك باسم البوت، deduped من غير سبام.
 const db = require('./db');
@@ -7,7 +7,7 @@ const botRole = require('./botRole');
 
 const FAMILY_IDS = botRole.IDS.filter((i) => i !== 'main');
 const OFFLINE_MS = 15 * 60 * 1000;
-const REPORT_MS = 15 * 60 * 1000;
+const REPORT_MS = 60 * 60 * 1000; // تقرير كل ساعة (طلب المالك 2026-12-24)
 const CHECK_MS = 5 * 60 * 1000;
 
 const alerted = new Map(); // bot_id -> true لو اتبعت تنبيه أوفلاين ولسه ما رجعش
@@ -68,7 +68,7 @@ async function check(client) {
       const { reportCard, reportText } = require('./familyCard');
       const { bots, png } = await reportCard(client);
       await notify(client, reportText(bots), png);
-    } catch { await notify(client, `👨‍👩‍👧 **تقرير عيلة MeGz** (كل ربع ساعة)\n${st.map((b) => b.line).join('\n')}`); }
+    } catch { await notify(client, `👨‍👩‍👧 **تقرير عيلة MeGz** (كل ساعة)\n${st.map((b) => b.line).join('\n')}`); }
   }
   await forwardErrors(client);
 }

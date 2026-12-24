@@ -1,5 +1,5 @@
 // 👨‍👩‍👧 كارت تقرير عيلة MeGz — صورة موف غامقة (cardKit) فيها كل بوت بصورته وحالته.
-// بيستخدم في: التقرير الدوري كل ربع ساعة + /info family + تقرير شات AI.
+// بيستخدم في: التقرير الدوري كل ساعة + /info family + تقرير شات AI.
 const db = require('./db');
 const botRole = require('./botRole');
 const kit = require('./cardKit');
@@ -30,7 +30,7 @@ async function gather(client, now = Date.now()) {
 
 async function render(bots) {
   const W = 1100, H = 1010;
-  const { c, ctx } = kit.shell(W, H, { kicker: 'MEGZ FAMILY', footer: 'تقرير عيلة البوتات — كل ربع ساعة' });
+  const { c, ctx } = kit.shell(W, H, { kicker: 'MEGZ FAMILY', footer: 'تقرير عيلة البوتات — كل ساعة' });
   kit.titleRow(ctx, W, 'Family Report', 'تقرير العيلة');
   const onlineCount = bots.filter((b) => b.online).length;
   kit.text(ctx, `${onlineCount}/${bots.length} أونلاين`, W / 2, 178, { weight: 700, size: 28, color: onlineCount === bots.length ? '#4ade80' : '#f87171', align: 'center', maxW: 400 });
