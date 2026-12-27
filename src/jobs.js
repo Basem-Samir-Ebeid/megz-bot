@@ -34,16 +34,21 @@ async function statsJob(client) {
     const s = await cfg.get(g.id, 'stats');
     if (!s.members_channel && !s.bots_channel && !s.voice_channel) continue;
     if (!(await access.ok(g.id, 'stats'))) continue;
-    const rename = async (id, name) => {
+    const counters = require('./counters');
+    const rename = async (id, type, count) => {
       const ch = id && g.channels.cache.get(id);
-      if (ch && ch.name !== name) await ch.setName(name).catch(() => {});
+      if (!ch) return;
+      const name = counters.renderTemplate({ type }, { count }, ch.name);
+      if (ch.name !== name) await ch.setName(name).catch(() => {});
     };
-    await rename(s.members_channel, `👥 الأعضاء: ${g.memberCount}`);
+    await rename(s.members_channel, 'members', g.memberCount);
     if (s.bots_channel) {
       await g.members.fetch().catch(() => {});
-      await rename(s.bots_channel, `🤖 البوتات: ${g.members.cache.filter((m) => m.user.bot).size}`);
+      const n = g.members.cache.filter((m) => m.user.bot).size;
+      await rename(s.bots_channel, 'bots', n);
     }
-    await rename(s.voice_channel, `🔊 في الصوت: ${g.voiceStates.cache.filter((v) => v.channelId && !v.member?.user.bot).size}`);
+    const v = g.voiceStates.cache.filter((x) => x.channelId && !x.member?.user.bot).size;
+    await rename(s.voice_channel, 'voice', v);
   }
 }
 
