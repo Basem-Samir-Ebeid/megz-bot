@@ -25,6 +25,7 @@ const warned = new Set();
 async function setStatus(client, channelId, status, guild = null) {
   try {
     await client.rest.put(`/channels/${channelId}/voice-status`, { body: { status } });
+    warned.delete(channelId); // نجاح بعد فشل: لو وقع تاني بعدين يتسجل من جديد
     return true;
   } catch (e) {
     // السبب الشائع: رول البوت ما فيهاش صلاحية Set Voice Channel Status (البوتات اتدعت قبل الميزة).

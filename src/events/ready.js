@@ -78,13 +78,16 @@ module.exports = {
   _validateCommandBody: validateCommandBody,
   _stripDefaults: stripDefaults,
   async execute(client) {
-    await db.init();
+    // المؤقّت ما يعتمدش على قاعدة البيانات (إعداداته ليها مهلة وافتراضي شغال)،
+    // فلازم يبدأ قبل db.init: لو القاعدة واقعة لحظة البدء (EMAXCONNSESSION مثلًا)
+    // كان execute بيقع هنا والمؤقّت ما يبدأش خالص لحد الريستارت الجاي.
+    try { require('../voiceTimer').startVoiceTimer(client); } catch (e) { console.error('[voice-timer]', e.message); }
+    try { await db.init(); } catch (e) { console.error('[db] init failed, continuing:', e.message); }
     console.log(`✅ M̷e̷G̷z̷ شغال كـ ${client.user.tag} | ${client.guilds.cache.size} سيرفر`);
 
     const isMain = botRole.me.id === 'main';
     if (isMain) require('../invites').init(client);
     startHeartbeat(client);
-    try { require('../voiceTimer').startVoiceTimer(client); } catch (e) { console.error('[voice-timer]', e.message); }
     if (isMain) { try { require('../familyWatch').startFamilyWatch(client); } catch (e) { console.error('[family-watch]', e.message); } }
     if (isMain) startPaymentNotify(client);
     startJobs(client);
