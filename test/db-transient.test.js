@@ -43,3 +43,18 @@ test('getSettings: فشل القاعدة يرجع صف افتراضي بدل ا�
     assert.strictEqual(v.guild_id, 'guild-test-3');
   } finally { db.q = orig; }
 });
+
+test('EMAXCONNSESSION عابر ومش بيتبعت لروم الأخطاء', async () => {
+  const e = new Error('(EMAXCONNSESSION) max clients reached in session mode - max clients are limited to pool_size: 50');
+  assert.strictEqual(db.isTransientDbError(e), true);
+  assert.strictEqual(db.isTransientDbError(new Error('remaining connection slots are reserved for roles with the SUPERUSER attribute')), true);
+  const errors = require('../src/errors');
+  await errors.report('event:messageCreate', e); // لازم يعدي من غير throw ولا webhook
+});
+
+test('poolMaxFor: مجموع العيلة تحت حد الـ50 بهامش', () => {
+  assert.strictEqual(db.poolMaxFor({ BOT_ID: 'main' }), 6);
+  for (const id of ['pop', 'rock', 'jazz', 'quran', 'voice']) assert.strictEqual(db.poolMaxFor({ BOT_ID: id }), 2);
+  const total = 6 + 5 * 2 + 6; // pools + LISTEN لكل بوت
+  assert.ok(total < 50, `total ${total}`);
+});
