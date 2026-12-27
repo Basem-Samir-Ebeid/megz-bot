@@ -41,3 +41,14 @@ test('missing permission: self-heal adds bit48 to bot role and retries', async (
   assert.ok(perms & (1n << 48n));
   assert.match(calls.at(-1), /^⏱️ 00:00:00 • /);
 });
+test('permission granted later: next tick retries and succeeds without restart', async () => {
+  let allowed = false; const calls = [];
+  const guild = { id: 'g3', members: { me: { voice: { channelId: 'c7' }, roles: { cache: new Map() } } } };
+  const client = { user: { id: 'b2' }, guilds: { cache: new Map([['g3', guild]]) },
+    rest: { put: async (url, opts) => { if (!allowed) { const e = new Error('Missing Permissions'); e.code = 50013; throw e; } calls.push(opts.body.status); } } };
+  await vt._tick(client, 3_000_000);
+  assert.equal(calls.length, 0);
+  allowed = true; // owner grants Administrator after the failure
+  await vt._tick(client, 3_060_000);
+  assert.match(calls.at(-1), /^⏱️ 00:01:00 • /);
+});
