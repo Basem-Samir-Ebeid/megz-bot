@@ -10,15 +10,9 @@ let pool = null;
 function logToDb(where, msg) {
   try {
     if (!process.env.DATABASE_URL) return Promise.resolve();
-    if (!pool) {
-      const { Pool } = require('pg');
-      pool = new Pool({
-        connectionString: process.env.DATABASE_URL,
-        ssl: { rejectUnauthorized: false },
-        max: 1, connectionTimeoutMillis: 5000, query_timeout: 5000, keepAlive: true, keepAliveInitialDelayMillis: 10000,
-      });
-      pool.on('error', () => {});
-    }
+    // نفس Pool البوت بدل Pool منفصل: اتصال إضافي لكل بوت من الستة كان بياكل
+    // من حد الـ50 بتاع Supabase session pooler من غير لازمة.
+    if (!pool) pool = require('./db').pool;
     return pool.query(`CREATE TABLE IF NOT EXISTS error_log (
         id BIGSERIAL PRIMARY KEY, source TEXT NOT NULL, where_at TEXT, message TEXT,
         created_at TIMESTAMPTZ DEFAULT NOW())`)
@@ -29,6 +23,10 @@ function logToDb(where, msg) {
 }
 
 function report(where, error) {
+  // أخطاء اتصال القاعدة العابرة (EMAXCONNSESSION وقطعات pooler) مش أخطاء بوت:
+  // تتسجل في اللوج المحلي بس، من غير سبام في روم الأخطاء ولا كتابة في القاعدة
+  // اللي هي أصلًا مضغوطة.
+  try { if (require('./db').isTransientDbError(error)) { console.warn(`[errors] db transient (${where}):`, error?.message || error); return Promise.resolve(); } } catch { /* */ }
   const msg = String(error?.stack || error?.message || error).slice(0, 1500);
   const key = `${where}:${msg.slice(0, 200)}`;
   const now = Date.now();
