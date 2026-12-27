@@ -2,6 +2,10 @@
 // في جدول error_log المشترك عشان تظهر في لوحة الأدمن (التنبيهات وتشغيل البوت).
 // اضبط ERROR_WEBHOOK_URL في Environment Variables للويب هوك؛ التسجيل في القاعدة
 // شغال بـ DATABASE_URL اللي البوت بيستخدمه أصلًا.
+const healthState = require('./healthState');
+// التقاط console.error من بدري (errors بيتحمّل قبل أي حدث) عشان آخر خطأ
+// لكل بوت عيلة يوصل bot_family_status عن طريق heartbeat/health.
+healthState.installConsoleCapture();
 const recent = new Map();
 let botTag = 'main';
 try { botTag = require('./botRole').me.id; } catch { /* */ }
@@ -27,6 +31,8 @@ function report(where, error) {
   // تتسجل في اللوج المحلي بس، من غير سبام في روم الأخطاء ولا كتابة في القاعدة
   // اللي هي أصلًا مضغوطة.
   try { if (require('./db').isTransientDbError(error)) { console.warn(`[errors] db transient (${where}):`, error?.message || error); return Promise.resolve(); } } catch { /* */ }
+  // آخر خطأ هذا البوت لصفحة الصحة (فيه مسارات بتبلّغ هنا من غير console.error)
+  healthState.noteReportedError(where, error);
   const msg = String(error?.stack || error?.message || error).slice(0, 1500);
   const key = `${where}:${msg.slice(0, 200)}`;
   const now = Date.now();

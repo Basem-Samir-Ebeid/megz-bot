@@ -41,9 +41,10 @@ const COMMAND_NAMES = {
 // ملفات الأحداث لكل دور.
 const EVENT_FILES = {
   main: { only: null, except: ['voiceguard.js'] }, // الحارس اتنقل لبوت MeGz Voice
-  music: { only: ['interactionCreate.js', 'ready.js', 'zbridge.js', 'zlocalize.js'], except: [] },
-  quran: { only: ['interactionCreate.js', 'ready.js', 'zbridge.js', 'zlocalize.js'], except: [] },
-  voice: { only: ['voiceguard.js', 'interactionCreate.js', 'ready.js', 'zbridge.js', 'zlocalize.js'], except: [] },
+  // health.js لكل العيلة: كل بوت بيكتب صحته (أوامره/آخر خطأ) في صفّه بـ bot_family_status
+  music: { only: ['interactionCreate.js', 'ready.js', 'health.js', 'zbridge.js', 'zlocalize.js'], except: [] },
+  quran: { only: ['interactionCreate.js', 'ready.js', 'health.js', 'zbridge.js', 'zlocalize.js'], except: [] },
+  voice: { only: ['voiceguard.js', 'interactionCreate.js', 'ready.js', 'health.js', 'zbridge.js', 'zlocalize.js'], except: [] },
 };
 // ملفات src/features (هاندلرز الجسر): الأساسي بس؛ العيلة بتسجل هاندلرزها بنفسها
 // (الموسيقى عبر musicControl). إعدادات القرآن/الحارس بتتقرأ من service_config مباشرة.
