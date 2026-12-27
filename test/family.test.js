@@ -10,10 +10,13 @@ test('identity: defaults main, derives role from id', () => {
   assert.equal(role.identity({ BOT_ROLE: 'quran' }).id, 'quran');
   assert.equal(role.identity({ BOT_ID: 'bogus' }).id, 'main');
 });
-test('main excludes quran command + voiceguard event', () => {
-  assert.equal(role.commandFileAllowed('main', 'quran.js'), false);
-  assert.equal(role.eventFileAllowed('main', 'voiceguard.js'), false);
+test('main excludes quran/islamic commands + voiceguard/islamic events', () => {
+  for (const f of ['quran.js', 'islamiclib.js', 'khatma.js', 'prayertimes.js']) assert.equal(role.commandFileAllowed('main', f), false, f);
+  for (const f of ['voiceguard.js', 'islamiclib.js', 'khatma.js', 'occasions.js', 'prayerplus.js']) assert.equal(role.eventFileAllowed('main', f), false, f);
   assert.equal(role.commandFileAllowed('main', 'music.js'), true);
+  assert.equal(role.featureFileAllowed('main', 'mushaf.js'), false);
+  assert.equal(role.featureFileAllowed('quran', 'mushaf.js'), true);
+  assert.equal(role.featureFileAllowed('quran', 'giveawayDash.js'), false);
 });
 test('family roles are narrow', () => {
   assert.equal(role.commandFileAllowed('music', 'moderation.js'), false);
@@ -42,9 +45,9 @@ test('loader per role registers expected command sets', () => {
     assert.deepEqual(res.skipped, [], `${r} skipped: ${res.skipped}`);
     counts[r] = names;
   }
-  assert.equal(counts.main.length, 95);
-  assert.ok(!counts.main.includes('quran'));
+  assert.equal(counts.main.length, 92);
+  for (const n of ['quran', 'islamiclib', 'khatma', 'prayertimes']) assert.ok(!counts.main.includes(n), n);
   assert.deepEqual(counts.music.sort(), ['help', 'music', 'ping', 'play', 'playlist', 'soundboard']);
-  assert.deepEqual(counts.quran.sort(), ['help', 'ping', 'quran']);
+  assert.deepEqual(counts.quran.sort(), ['help', 'islamiclib', 'khatma', 'ping', 'prayertimes', 'quran']);
   assert.deepEqual(counts.voice.sort(), ['help', 'ping']);
 });

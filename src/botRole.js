@@ -26,29 +26,35 @@ const me = identity();
 
 // ملفات الأوامر لكل دور (null = الكل ما عدا المستبعد).
 const COMMAND_FILES = {
-  main: { only: null, except: ['quran.js'] }, // القرآن اتنقل لبوت MeGz Quran
+  // كل الخدمات الإسلامية على MeGz Quran (قرار المالك 2026-12-27)
+  main: { only: null, except: ['quran.js', 'islamiclib.js', 'khatma.js', 'prayertimes.js'] },
   music: { only: ['music.js', 'playlist.js', 'soundboard.js', 'utility.js'], except: [] },
-  quran: { only: ['quran.js', 'utility.js'], except: [] },
+  quran: { only: ['quran.js', 'islamiclib.js', 'khatma.js', 'prayertimes.js', 'utility.js'], except: [] },
   voice: { only: ['utility.js'], except: [] },
 };
 // جوه utility.js العيلة بتاخد help/ping بس.
 const COMMAND_NAMES = {
   main: null,
   music: ['play', 'music', 'playlist', 'soundboard', 'help', 'ping'],
-  quran: ['quran', 'help', 'ping'],
+  quran: ['quran', 'islamiclib', 'khatma', 'prayertimes', 'help', 'ping'],
   voice: ['help', 'ping'],
 };
 // ملفات الأحداث لكل دور.
 const EVENT_FILES = {
-  main: { only: null, except: ['voiceguard.js'] }, // الحارس اتنقل لبوت MeGz Voice
+  main: { only: null, except: ['voiceguard.js', 'islamiclib.js', 'khatma.js', 'occasions.js', 'prayerplus.js'] }, // الحارس لـVoice والإسلامي لـQuran
   // health.js لكل العيلة: كل بوت بيكتب صحته (أوامره/آخر خطأ) في صفّه بـ bot_family_status
   music: { only: ['interactionCreate.js', 'ready.js', 'health.js', 'zbridge.js', 'zlocalize.js'], except: [] },
-  quran: { only: ['interactionCreate.js', 'ready.js', 'health.js', 'zbridge.js', 'zlocalize.js'], except: [] },
+  quran: { only: ['interactionCreate.js', 'ready.js', 'health.js', 'zbridge.js', 'zlocalize.js', 'islamiclib.js', 'khatma.js', 'occasions.js', 'prayerplus.js'], except: [] },
   voice: { only: ['voiceguard.js', 'interactionCreate.js', 'ready.js', 'health.js', 'zbridge.js', 'zlocalize.js'], except: [] },
 };
-// ملفات src/features (هاندلرز الجسر): الأساسي بس؛ العيلة بتسجل هاندلرزها بنفسها
-// (الموسيقى عبر musicControl). إعدادات القرآن/الحارس بتتقرأ من service_config مباشرة.
-const FEATURE_FILES = { main: null, music: [], quran: [], voice: [] };
+// ملفات src/features (هاندلرز الجسر): الأساسي الكل ما عدا المصحف (على Quran)،
+// وبوت القرآن المصحف بس. الموسيقى عبر musicControl.
+const FEATURE_FILES = {
+  main: { only: null, except: ['mushaf.js'] },
+  music: { only: [], except: [] },
+  quran: { only: ['mushaf.js'], except: [] },
+  voice: { only: [], except: [] },
+};
 
 function fileAllowed(spec, file) {
   if (!spec) return true;
@@ -61,10 +67,7 @@ function commandNameAllowed(role, name) {
   const names = COMMAND_NAMES[role];
   return !names || names.includes(name);
 }
-function featureFileAllowed(role, file) {
-  const spec = FEATURE_FILES[role];
-  return spec === null || spec.includes(file);
-}
+function featureFileAllowed(role, file) { return fileAllowed(FEATURE_FILES[role], file); }
 
 // توجيه أوامر الداشبورد (bot_commands): payload.target_bot بيحدد المستلم،
 // وغيابه = main (توافق رجعي مع كل الأوامر القديمة).

@@ -8,7 +8,7 @@ healthState.installConsoleCapture();
 const started = new Date();
 
 // قيم صحة هذا البوت اللي النبضة بتكتبها: عدد أوامره المحمّلة لدوره
-// (main=95، music=6، quran=3، voice=2) وآخر خطأ له هو. الأوامر المسجّلة
+// (main=92، music=6، quran=6، voice=2) وآخر خطأ له هو. الأوامر المسجّلة
 // عند ديسكورد (cmd_global/cmd_guild/cmd_scope/cmd_checked_at) مسؤولية
 // events/health.js — النبضة ما بتلمسهاش عشان ما تمسحش نتيجته بـ NULL.
 function familyHealthValues(client, health = healthState.get()) {

@@ -8,7 +8,7 @@ const LABELS = {
   tempvoice: 'الرومات المؤقتة', levels: 'المستويات', reactionroles: 'ريأكشن رولز', colors: 'الألوان',
   giveaways: 'السحوبات', applications: 'التقديمات', fun: 'التسلية', economy: 'الاقتصاد', music: 'الموسيقى',
   stats: 'الإحصائيات', general: 'العامة', reports: 'نظام البلاغات', automod: 'الرقابة التلقائية', boosts: 'البوستات',
-  voiceonline: 'فويس أونلاين', imagine: 'توليد الصور', activity: 'تتبّع النشاط', islamiclib: 'المكتبة الإسلامية', roleshop: 'متجر الرتب', aichat: 'شات الذكاء الاصطناعي', rss: 'خلاصات RSS', platformalerts: 'تنبيهات المنصات', cards: 'تجميع الكروت', events: 'الأحداث', highlights: 'الهايلايتس', reminders: 'التذكيرات', reputation: 'السمعة', quests: 'المهام', adhkar: 'الأذكار التلقائية', duas: 'الأدعية الدورية', quran: 'ريلز الآيات القرآنية', quranradio: 'إذاعة القرآن الكريم', learnverse: 'علمني آية وتفسير', prayer: 'مواقيت الصلاة والأذان', autoactions: 'الإجراءات الآلية', components: 'رسائل المكونات', appearance: 'مظهر البوت', voiceguard: 'حارس الصوت',
+  occasions: 'المناسبات الإسلامية', mushaf: 'المصحف', voiceonline: 'فويس أونلاين', imagine: 'توليد الصور', activity: 'تتبّع النشاط', islamiclib: 'المكتبة الإسلامية', roleshop: 'متجر الرتب', aichat: 'شات الذكاء الاصطناعي', rss: 'خلاصات RSS', platformalerts: 'تنبيهات المنصات', cards: 'تجميع الكروت', events: 'الأحداث', highlights: 'الهايلايتس', reminders: 'التذكيرات', reputation: 'السمعة', quests: 'المهام', adhkar: 'الأذكار التلقائية', duas: 'الأدعية الدورية', quran: 'ريلز الآيات القرآنية', quranradio: 'إذاعة القرآن الكريم', learnverse: 'علمني آية وتفسير', prayer: 'مواقيت الصلاة والأذان', autoactions: 'الإجراءات الآلية', components: 'رسائل المكونات', appearance: 'مظهر البوت', voiceguard: 'حارس الصوت',
 };
 // فئة الأمر → مفتاح الخدمة
 const CATEGORY_FEATURE = {
@@ -95,8 +95,11 @@ async function ok(gid, service, userId) {
 // Pop مجاني دايمًا؛ Rock/Jazz بالاشتراك بس؛ Quran/Voice حسب بوابة خدمتهم
 // (premium_services/all_premium). الأساسي زي ما هو من غير تغيير.
 const FAMILY_SERVICE = { pop: 'music', rock: 'music', jazz: 'music', quran: 'quranradio', voice: 'voiceguard' };
-function familyGateDecision(botId, { premium = false, subFeatures = null, override = null, globallyDisabled = false } = {}) {
-  const service = FAMILY_SERVICE[botId];
+// بوابة لكل خدمة على بوت القرآن: قفل quranradio بالاشتراك ميقفلش باقي الإسلامي
+// لو خدمته هو مفتوحة. khatma ملهاش خدمة داشبورد فهي حرة زي ما كانت على الأساسي.
+const COMMAND_SERVICE = { quran: 'quranradio', islamiclib: 'islamiclib', prayertimes: 'prayer', khatma: null };
+function familyGateDecision(botId, { premium = false, subFeatures = null, override = null, globallyDisabled = false, service: serviceOverride } = {}) {
+  const service = serviceOverride !== undefined ? serviceOverride : FAMILY_SERVICE[botId];
   if (!service) return { ok: true, service: null };
   if (globallyDisabled) return { ok: false, service, reason: 'disabled' };
   if (botId === 'pop') return { ok: true, service, free: true };
@@ -107,15 +110,15 @@ function familyGateDecision(botId, { premium = false, subFeatures = null, overri
   if (!premium) return { ok: true, service };
   return { ok: subscribed, service, reason: subscribed ? null : 'subscription' };
 }
-async function familyGate(botId, gid, userId) {
-  const service = FAMILY_SERVICE[botId];
+async function familyGate(botId, gid, userId, commandName) {
+  const service = commandName && commandName in COMMAND_SERVICE ? COMMAND_SERVICE[commandName] : FAMILY_SERVICE[botId];
   if (!service) return { ok: true, service: null };
   const [p, sub, ov, gd] = await Promise.all([
     platform().catch(() => ({})), subscription(gid).catch(() => null),
     userOverride(userId, service).catch(() => null), isGloballyDisabled(service).catch(() => false),
   ]);
   const premium = !!(p.all_premium || (p.premium_services || []).includes(service));
-  return familyGateDecision(botId, { premium, subFeatures: sub ? (sub.features || []) : null, override: ov, globallyDisabled: gd });
+  return familyGateDecision(botId, { premium, subFeatures: sub ? (sub.features || []) : null, override: ov, globallyDisabled: gd, service });
 }
 
 // ===== فحص الرتب الخطرة وقت المنح (دفاع مزدوج ورا فحص الداشبورد) =====
@@ -158,4 +161,4 @@ const tierName = (t) => ['المجانية', 'Go', 'Prime', 'MêGz'][t] || 'ال
 
 const dashboardUrl = (gid) => (process.env.DASHBOARD_URL ? `${process.env.DASHBOARD_URL.replace(/\/+$/, '')}/dashboard/${gid}/subscription` : '');
 
-module.exports = { FAMILY_SERVICE, familyGateDecision, familyGate, planTier, tierName, userOverride, LABELS, CATEGORY_FEATURE, platform, subscription, state, hasAccess, isOn, ok, dashboardUrl, isGloballyDisabled, isRiskyRole, isRiskyRoleId, assertSafeRole, guardRoleGrant };
+module.exports = { FAMILY_SERVICE, COMMAND_SERVICE, familyGateDecision, familyGate, planTier, tierName, userOverride, LABELS, CATEGORY_FEATURE, platform, subscription, state, hasAccess, isOn, ok, dashboardUrl, isGloballyDisabled, isRiskyRole, isRiskyRoleId, assertSafeRole, guardRoleGrant };

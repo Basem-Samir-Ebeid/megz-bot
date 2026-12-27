@@ -141,10 +141,37 @@ async function dayTimings(s, dateKey) {
   return v;
 }
 
-// الأذان الافتراضي: بحث في نظام الموسيقى
-async function playSearch(vc, s) {
-  const { useMainPlayer } = require('discord-player');
-  await useMainPlayer().play(vc, s.adhan_query || 'أذان مكة المكرمة', { nodeOptions: { leaveOnEnd: true, leaveOnEndCooldown: 5000, selfDeaf: true, volume: 70 } });
+// الأذان على بوت القرآن (مفيش discord-player هناك): بث مباشر بـ discord-voip.
+// الأولوية: أذان مخصوص مرفوع > رابط صوتي مباشر في adhan_query > أذان افتراضي.
+// الإذاعة بتقف مؤقتًا وترجع بعد الأذان لو في نفس الروم؛ لو روم الأذان مختلفة
+// والإذاعة شغالة، التنبيه النصي بس (البوت مينفعش يكون في رومين) والإذاعة متتكسرش.
+const DEFAULT_ADHAN_URL = 'https://www.islamcan.com/audio/adhan/azan2.mp3';
+const isDirectAudioUrl = (u) => /^https?:\/\//i.test(String(u || '').trim());
+
+async function playStream(g, vc, url, maxSeconds = 360) {
+  const v = require('discord-voip');
+  const res = await fetch(url, { signal: AbortSignal.timeout(20000) });
+  if (!res.ok || !res.body) throw new Error(`adhan stream HTTP ${res.status}`);
+  let conn = v.getVoiceConnection(g.id);
+  let own = false;
+  if (!conn) {
+    conn = v.joinVoiceChannel({ channelId: vc.id, guildId: g.id, adapterCreator: g.voiceAdapterCreator, selfDeaf: true });
+    own = true;
+  }
+  const maxMs = maxSeconds * 1000 + 15000;
+  try {
+    await v.entersState(conn, v.VoiceConnectionStatus.Ready, 10000);
+    const player = v.createAudioPlayer();
+    conn.subscribe(player);
+    player.play(v.createAudioResource(Readable.fromWeb(res.body), { inlineVolume: true }));
+    await Promise.race([
+      v.entersState(player, v.AudioPlayerStatus.Playing, 8000).then(() => v.entersState(player, v.AudioPlayerStatus.Idle, maxMs)),
+      new Promise((r) => setTimeout(r, maxMs + 10000)),
+    ]);
+    player.stop(true);
+  } finally {
+    if (own) { try { conn.destroy(); } catch { /* ignore */ } }
+  }
 }
 
 // أذان مخصوص مرفوع من الداشبورد (جدول adhan_audio): تشغيل مباشر من قاعدة البيانات من غير بحث. لو البوت مشغول بنرجع للافتراضي
@@ -152,15 +179,7 @@ async function playCustom(g, vc, data, seconds) {
   const v = require('discord-voip');
   let conn = v.getVoiceConnection(g.id);
   let own = false;
-  if (conn) {
-    const sub = conn.state && conn.state.subscription;
-    const busy = sub && sub.player && sub.player.state.status === v.AudioPlayerStatus.Playing;
-    const sameChan = String(conn.joinConfig && conn.joinConfig.channelId) === String(vc.id);
-    if (busy || !sameChan) {
-      console.log('[adhan:custom] voice busy or in another channel, using default search instead');
-      return playSearch(vc, {});
-    }
-  } else {
+  if (!conn) {
     conn = v.joinVoiceChannel({ channelId: vc.id, guildId: g.id, adapterCreator: g.voiceAdapterCreator, selfDeaf: true });
     own = true;
   }
@@ -211,17 +230,28 @@ async function prayerJob(client) {
           const vc = s.adhan_voice && g.channels.cache.get(s.adhan_voice);
           if (s.adhan_voice && !vc) console.log('[adhan] saved voice channel not found');
           if (vc) {
+            const radio = require('./quranRadio');
+            const hold = radio.pauseForAdhan(g);
             try {
-              let custom = false;
-              if (s.adhan_audio) {
-                try {
-                  const { rows: [a] } = await db.q('SELECT data, seconds FROM adhan_audio WHERE id=$1 AND guild_id=$2 AND done IS NOT FALSE', [Number(s.adhan_audio) || 0, g.id]);
-                  if (a && a.data && a.data.length) { await playCustom(g, vc, a.data, a.seconds); custom = true; }
-                  else console.log('[adhan:custom] saved audio not found in db, using default search');
-                } catch (e) { console.error('[adhan:custom]', e.message); }
-              } else console.log('[adhan] no uploaded adhan selected, using default search');
-              if (!custom) await playSearch(vc, s);
+              if (hold.held && hold.channelId && String(hold.channelId) !== String(vc.id)) {
+                console.log('[adhan] radio playing in another channel — text alert only, radio untouched');
+              } else {
+                let custom = false;
+                if (s.adhan_audio) {
+                  try {
+                    const { rows: [a] } = await db.q('SELECT data, seconds FROM adhan_audio WHERE id=$1 AND guild_id=$2 AND done IS NOT FALSE', [Number(s.adhan_audio) || 0, g.id]);
+                    if (a && a.data && a.data.length) { await playCustom(g, vc, a.data, a.seconds); custom = true; }
+                    else console.log('[adhan:custom] saved audio not found in db, using default stream');
+                  } catch (e) { console.error('[adhan:custom]', e.message); }
+                }
+                if (!custom) {
+                  const url = isDirectAudioUrl(s.adhan_query) ? String(s.adhan_query).trim() : DEFAULT_ADHAN_URL;
+                  if (s.adhan_query && !isDirectAudioUrl(s.adhan_query)) console.log('[adhan] search-text query not supported on Quran bot, using default adhan stream');
+                  await playStream(g, vc, url);
+                }
+              }
             } catch (e) { console.error('[adhan]', e.message); }
+            finally { radio.resumeAfterAdhan(g); }
           }
         }
       } catch (e) { console.error('[prayer]', e.message); }
@@ -232,4 +262,4 @@ async function prayerJob(client) {
 
 // dayTimings + NAMES مُصدَّرين لـ src/prayerPlus.js (تنبيهات قبل الأذان + كارت المواقيت)
 // عشان يفضلوا على نفس مصدر المواقيت بالظبط — ممنوع أي مصدر مواقيت تاني.
-module.exports = { periodic, prayerJob, dayTimings, NAMES };
+module.exports = { periodic, prayerJob, dayTimings, NAMES, _t: { isDirectAudioUrl, DEFAULT_ADHAN_URL } };
