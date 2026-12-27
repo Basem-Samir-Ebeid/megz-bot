@@ -28,3 +28,16 @@ test('main untouched, global disable blocks family', () => {
   assert.equal(familyGateDecision('main', { premium: true }).ok, true);
   assert.equal(familyGateDecision('pop', { globallyDisabled: true }).ok, false);
 });
+
+test('Quran gate is per-service: quranradio lock does not block other Islamic', () => {
+  const { COMMAND_SERVICE } = require('../src/access');
+  assert.equal(COMMAND_SERVICE.quran, 'quranradio');
+  assert.equal(COMMAND_SERVICE.islamiclib, 'islamiclib');
+  assert.equal(COMMAND_SERVICE.prayertimes, 'prayer');
+  assert.equal(COMMAND_SERVICE.khatma, null);
+  // islamiclib free (not premium) even though quranradio would be locked
+  assert.equal(familyGateDecision('quran', { premium: false, service: 'islamiclib' }).ok, true);
+  assert.equal(familyGateDecision('quran', { premium: true, service: 'islamiclib', subFeatures: ['islamiclib'] }).ok, true);
+  assert.equal(familyGateDecision('quran', { premium: true, service: 'islamiclib', subFeatures: ['quranradio'] }).ok, false);
+  assert.equal(familyGateDecision('quran', { service: null }).ok, true);
+});

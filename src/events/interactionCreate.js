@@ -46,7 +46,7 @@ module.exports = {
 
         // بوابة العيلة: Pop مجاني، Rock/Jazz بالاشتراك، Quran/Voice حسب خدمتهم
         if (i.guild && !allowedAlways && botRole.me.id !== 'main') {
-          const g = await access.familyGate(botRole.me.id, i.guild.id, i.user.id).catch(() => ({ ok: true }));
+          const g = await access.familyGate(botRole.me.id, i.guild.id, i.user.id, effName).catch(() => ({ ok: true }));
           if (!g.ok) {
             const url = access.dashboardUrl(i.guild.id);
             const label = access.LABELS[g.service] || g.service;
