@@ -27,6 +27,8 @@ const RANK_PRESETS = {
   megz_orbital: ['#0d0520', '#33135e', '#c4b5fd'],
   megz_glow: ['#160830', '#3b1470', '#f5c542'],
   megz_deep: ['#07030f', '#1a0b33', '#a78bfa'],
+  // أسود ليلي — نفس ألوان قالب الكروت 1916/1917
+  midnight_blob: ['#000000', '#0e1c30', '#8ea6c8'],
 };
 
 async function rankCard({ username, avatarUrl, level, xp, need, rank, vlevel, bg, color, prestige, preset, coins, weeklyPoints, badges, badgePoints }) {

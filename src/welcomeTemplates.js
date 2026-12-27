@@ -5,7 +5,7 @@
   else root.WelcomeTemplates = factory();
 })(typeof self !== 'undefined' ? self : this, function () {
   const W = 1024, H = 420;
-  const CLASSIC = 1200, PB0 = 1500, IN0 = 1700, MG0 = 1900, COUNT = 1916; // 0..1199 كلاسيك، 1200..1499 زجاجي (طبقات)، 1500..1699 بانر منحني، 1700..1899 كارت معلومات العضو، 1900..1907 عائلة موف MeGz (ترحيب)، 1908..1915 موف MeGz (معلومات عضو) — كلها مجانية
+  const CLASSIC = 1200, PB0 = 1500, IN0 = 1700, MG0 = 1900, NB0 = 1916, COUNT = 1918; // 0..1199 كلاسيك، 1200..1499 زجاجي (طبقات)، 1500..1699 بانر منحني، 1700..1899 كارت معلومات العضو، 1900..1907 عائلة موف MeGz (ترحيب)، 1908..1915 موف MeGz (معلومات عضو)، 1916 أسود ليلي (ترحيب)، 1917 أسود ليلي (معلومات عضو) — عائلتا MeGz والأسود الليلي مجانيتان
   // [اسم, خلفية 1, خلفية 2, لون مميز, لون النص]
   const PAL = [
     ['ليل بنفسجي', '#12082e', '#2a1470', '#9b7bff', '#ffffff'], ['محيط', '#031d3a', '#0b4a7a', '#2ec5ff', '#ffffff'],
@@ -83,6 +83,9 @@
     id = ((Number(id) || 0) % COUNT + COUNT) % COUNT;
     const tier = tierOf(id);
     const r = rng(id * 7919 + 13);
+    if (id >= NB0) {
+      return { id, tier, price: 0, nb: true, info: id > NB0, k: id - NB0, palName: 'أسود ليلي', bg: 'midnight-blob', layout: id > NB0 ? 'midnight-blob-info' : 'midnight-blob', frame: 'circle', deco: 'smoke', seed: Math.floor(r() * 1e9), light: false };
+    }
     if (id >= MG0) {
       const k = id - MG0, v = k % MG.length;
       return { id, tier, price: 0, mg: true, info: k >= MG.length, k, v, palName: MG[v][0], bg: 'megz', layout: k >= MG.length ? 'megz-info' : 'megz', frame: 'gold', deco: 'stars', seed: Math.floor(r() * 1e9), light: false };
@@ -452,16 +455,97 @@
     });
   }
 
+
+  // قالب «أسود ليلي» (Midnight Blob): خلفية سوداء ودخان خفيف، أفاتار دائري كبير شمال،
+  // وشكل عضوي كحلي غامق يمين شايل اسم العضو، ونقط بيضاء/سوداء صغيرة فوق وتحت يمين.
+  function drawNB(ctx, s, o, font, hasBg) {
+    const ac = okHex(o.accent, '#8ea6c8'), tc = okHex(o.textColor, '#dbe4f2');
+    ctx.fillStyle = '#000000'; ctx.fillRect(0, 0, W, H);
+    if (hasBg) {
+      const im = o.bgImage, k = Math.max(W / im.width, H / im.height);
+      ctx.globalAlpha = 0.35; ctx.drawImage(im, (W - im.width * k) / 2, (H - im.height * k) / 2, im.width * k, im.height * k); ctx.globalAlpha = 1;
+      ctx.fillStyle = 'rgba(0,0,0,.55)'; ctx.fillRect(0, 0, W, H);
+    }
+    // دخان خفيف
+    const r = rng(s.seed);
+    for (let i = 0; i < 26; i++) {
+      const x = r() * W, y = H * 0.45 + r() * H * 0.55, rad = 60 + r() * 150;
+      const g = ctx.createRadialGradient(x, y, 0, x, y, rad);
+      g.addColorStop(0, `rgba(120,140,170,${(0.03 + r() * 0.05).toFixed(3)})`); g.addColorStop(1, 'rgba(120,140,170,0)');
+      ctx.fillStyle = g; ctx.beginPath(); ctx.arc(x, y, rad, 0, 6.2832); ctx.fill();
+    }
+    // الشكل العضوي الكحلي يمين
+    const blob = () => {
+      ctx.beginPath();
+      ctx.moveTo(430, 96);
+      ctx.bezierCurveTo(520, 30, 700, 44, 790, 70);
+      ctx.bezierCurveTo(880, 40, 960, 90, 946, 170);
+      ctx.bezierCurveTo(990, 250, 940, 330, 850, 344);
+      ctx.bezierCurveTo(740, 392, 560, 380, 478, 330);
+      ctx.bezierCurveTo(400, 282, 372, 170, 430, 96);
+      ctx.closePath();
+    };
+    blob();
+    const bg2 = ctx.createLinearGradient(380, 0, W, H);
+    bg2.addColorStop(0, '#16283f'); bg2.addColorStop(0.55, '#0e1c30'); bg2.addColorStop(1, '#0a1626');
+    ctx.fillStyle = bg2; ctx.fill();
+    ctx.strokeStyle = 'rgba(142,166,200,.25)'; ctx.lineWidth = 1.5; ctx.stroke();
+    // نقط بيضاء/سوداء صغيرة
+    const dot = (x, y, rad, rot) => {
+      ctx.save(); ctx.translate(x, y); ctx.rotate(rot);
+      ctx.beginPath(); ctx.arc(0, 0, rad, 0, 6.2832); ctx.fillStyle = '#f4f6fa'; ctx.fill();
+      ctx.beginPath(); ctx.arc(0, 0, rad, Math.PI * 0.15, Math.PI * 1.05); ctx.lineTo(0, 0); ctx.closePath(); ctx.fillStyle = '#05070c'; ctx.fill();
+      ctx.restore();
+    };
+    dot(646, 62, 17, 0.5); dot(842, 368, 15, -0.7); dot(120, 372, 11, 1.2);
+    const kind = KINDS[o.kind] || KINDS.welcome;
+    const fill = (t) => fillVars(t, o);
+    const title = prep(fill(o.title), fill(kind.title), 34), sub = prep(fill(o.subtitle), fill(kind.sub), 64), name = cleanText(o.username) || 'Member';
+    // الأفاتار الدائري الكبير شمال، متداخل مع الشكل الكحلي
+    if (o.showAvatar !== false) {
+      const ax = 268, ay = H / 2, R = 158;
+      ctx.save(); ctx.shadowColor = 'rgba(0,0,0,.8)'; ctx.shadowBlur = 30;
+      ctx.beginPath(); ctx.arc(ax, ay, R, 0, 6.2832); ctx.fillStyle = '#0a0f18'; ctx.fill(); ctx.restore();
+      ctx.save(); ctx.beginPath(); ctx.arc(ax, ay, R, 0, 6.2832); ctx.clip();
+      if (o.avatar) { try { ctx.drawImage(o.avatar, ax - R, ay - R, R * 2, R * 2); } catch (e) { ctx.fillStyle = '#16283f'; ctx.fillRect(ax - R, ay - R, R * 2, R * 2); } }
+      else { ctx.fillStyle = '#16283f'; ctx.fillRect(ax - R, ay - R, R * 2, R * 2); ctx.fillStyle = '#dbe4f2'; ctx.textAlign = 'center'; ctx.font = `700 150px ${font}`; ctx.fillText(name.charAt(0).toUpperCase(), ax, ay + 54); }
+      ctx.restore();
+      ctx.lineWidth = 3; ctx.strokeStyle = 'rgba(219,228,242,.35)'; ctx.beginPath(); ctx.arc(ax, ay, R, 0, 6.2832); ctx.stroke();
+    }
+    ctx.textBaseline = 'alphabetic'; ctx.shadowColor = 'rgba(0,0,0,.6)'; ctx.shadowBlur = 6;
+    ctx.textAlign = 'left';
+    if (!s.info) {
+      ctx.fillStyle = ac; ctx.fillText(fitLine(ctx, title, 30, 700, 420, font, 18), 512, 168);
+      ctx.fillStyle = tc; ctx.fillText(fitLine(ctx, name, 54, 400, 420, font, 26), 510, 232);
+      ctx.fillStyle = 'rgba(219,228,242,.75)'; ctx.fillText(fitLine(ctx, sub, 25, 400, 420, font, 16), 512, 282);
+      return;
+    }
+    ctx.fillStyle = ac; ctx.fillText(fitLine(ctx, title, 24, 700, 420, font, 15), 512, 128);
+    ctx.fillStyle = tc; ctx.fillText(fitLine(ctx, name, 46, 400, 420, font, 24), 510, 182);
+    const IN = o.info || {}, sv = (v) => (v == null || v === '' ? '-' : String(v));
+    const tiles = [['ID', sv(IN.id)], ['أنشأ الحساب', sv(IN.created)], ['دخل السيرفر', sv(IN.joined)], ['المستوى', sv(IN.level)], ['العملات', sv(IN.coins)], ['عدد الرتب', sv(IN.roles)]];
+    tiles.forEach((t, n) => {
+      const x = 512 + (n % 3) * 142, y = 206 + Math.floor(n / 3) * 76;
+      ctx.fillStyle = 'rgba(4,10,20,.72)'; rr(ctx, x, y, 132, 64, 12); ctx.fill();
+      ctx.strokeStyle = 'rgba(142,166,200,.35)'; ctx.lineWidth = 1; rr(ctx, x, y, 132, 64, 12); ctx.stroke();
+      ctx.textAlign = 'right'; ctx.fillStyle = 'rgba(219,228,242,.7)'; ctx.font = `400 15px ${font}`; ctx.fillText(t[0], x + 120, y + 24);
+      ctx.textAlign = 'left'; ctx.fillStyle = tc; ctx.fillText(fitLine(ctx, t[1], 21, 700, 112, font, 12), x + 12, y + 50);
+    });
+  }
+
   function draw(ctx, o) {
     const tn = Number(o.template) || 0;
     if (o.kind === 'info') {
-      if (tn >= MG0 && tn < MG0 + MG.length) o = Object.assign({}, o, { template: tn + MG.length });
+      if (tn === NB0) o = Object.assign({}, o, { template: NB0 + 1 });
+      else if (tn >= MG0 && tn < MG0 + MG.length) o = Object.assign({}, o, { template: tn + MG.length });
       else if (!(tn >= IN0)) o = Object.assign({}, o, { template: IN0 + (Math.abs(tn) % 200) });
-    } else if (tn >= MG0 + MG.length) o = Object.assign({}, o, { template: tn - MG.length });
+    } else if (tn === NB0 + 1) o = Object.assign({}, o, { template: NB0 });
+    else if (tn >= MG0 + MG.length && tn < NB0) o = Object.assign({}, o, { template: tn - MG.length });
     else if (tn >= IN0 && tn < MG0) o = Object.assign({}, o, { template: tn % IN0 });
     const s = spec(o.template || 0);
     const font = o.font || 'MegzCairo, sans-serif';
     const hasBg = !!o.bgImage;
+    if (s.nb) { ctx.save(); drawNB(ctx, s, o, font, hasBg); ctx.restore(); return; }
     if (s.mg) { ctx.save(); drawMG(ctx, s, o, font, hasBg); ctx.restore(); return; }
     if (s.info) { ctx.save(); drawInfo(ctx, s, o, font, hasBg); ctx.restore(); return; }
     if (s.pb) { ctx.save(); drawPB(ctx, s, o, okHex(o.accent, PBP[s.pp][3]), /^#[0-9a-f]{6}$/i.test(o.textColor || '') ? o.textColor : '', font, hasBg); ctx.restore(); return; }
@@ -502,5 +586,5 @@
   }
 
   function info(id) { const s = spec(id); return { id: s.id, tier: s.tier, price: s.price, palette: s.palName, bg: s.bg, layout: s.layout, frame: s.frame, deco: s.deco, glass: !!s.glass }; }
-  return { W, H, COUNT, CLASSIC, PB0, IN0, MG0, MG, PAL, KINDS, spec, info, draw, tierOf, PRICE };
+  return { W, H, COUNT, CLASSIC, PB0, IN0, MG0, NB0, MG, PAL, KINDS, spec, info, draw, tierOf, PRICE };
 });

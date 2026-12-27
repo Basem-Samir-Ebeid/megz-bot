@@ -60,7 +60,12 @@ test('dashboard toggles: achievements defaults include new keys', () => {
 test('عائلة موف MeGz في قوالب الكروت: 8 أشكال مجانية + نسخ معلومات العضو', () => {
   const WT = require('../src/welcomeTemplates');
   assert.equal(WT.MG.length, 8);
-  assert.equal(WT.COUNT, WT.MG0 + 16);
+  assert.equal(WT.COUNT, WT.NB0 + 2);
+  assert.equal(WT.tierOf(WT.NB0), 'free');
+  assert.equal(WT.tierOf(WT.NB0 + 1), 'free');
+  assert.equal(WT.info(WT.NB0).palette, 'أسود ليلي');
+  assert.equal(WT.spec(WT.NB0).info, false);
+  assert.equal(WT.spec(WT.NB0 + 1).info, true);
   for (let v = 0; v < 8; v++) {
     assert.equal(WT.tierOf(WT.MG0 + v), 'free');
     assert.equal(WT.tierOf(WT.MG0 + 8 + v), 'free');
