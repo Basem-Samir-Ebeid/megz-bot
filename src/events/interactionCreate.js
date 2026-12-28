@@ -5,6 +5,7 @@ const sv = require('../services');
 const access = require('../access');
 const botRole = require('../botRole');
 const { report } = require('../errors');
+const guard = require('../interactionGuard');
 
 const cooldowns = new Map();
 
@@ -15,6 +16,16 @@ const LEGACY_PATHS = { play: ['music play', 'music.play'], store: ['eco store', 
 module.exports = {
   name: Events.InteractionCreate,
   async execute(i) {
+    // تأكيد فوري للأوامر البطيئة قبل أي قراءة قاعدة/جلب عضو،
+    // وإلا مهلة Discord (3 ثواني) بتخلص ويطلع Unknown interaction.
+    guard.makeDeferIdempotent(i);
+    if (i.isChatInputCommand?.()) {
+      const flags = guard.deferFlagsFor(i);
+      if (flags !== null) await i.deferReply(flags ? { flags } : undefined).catch(() => {});
+    }
+    const gateReply = (payload) => (i.deferred || i.replied)
+      ? i.editReply({ embeds: payload.embeds, content: payload.content }).catch(() => {})
+      : i.reply(payload);
     try {
       // i.member ممكن ييجي كائن خام من Discord (العضو مش في الكاش) من غير
       // .voice/.roles.cache/.permissions.has — بنجيب العضو الحقيقي مرة واحدة
@@ -40,7 +51,7 @@ module.exports = {
           if (mp?.maintenance_on) {
             const bypass = String(mp.notify_user_id || '') === i.user.id
               || (await access.userOverride(i.user.id, '*').catch(() => null)) === 'allow';
-            if (!bypass) return i.reply({ embeds: [err(`🛠️ ${String(mp.maintenance_msg || '').trim() || 'البوت في صيانة حاليًا، هنرجع قريب.'}`)], flags: EPH });
+            if (!bypass) return gateReply({ embeds: [err(`🛠️ ${String(mp.maintenance_msg || '').trim() || 'البوت في صيانة حاليًا، هنرجع قريب.'}`)], flags: EPH });
           }
         }
 
@@ -50,7 +61,7 @@ module.exports = {
           if (!g.ok) {
             const url = access.dashboardUrl(i.guild.id);
             const label = access.LABELS[g.service] || g.service;
-            return i.reply({ embeds: [err(g.reason === 'disabled'
+            return gateReply({ embeds: [err(g.reason === 'disabled'
               ? '⛔ الخدمة دي معطّلة مؤقتاً من إدارة المنصة، هرجع قريب.'
               : `👑 **${botRole.me.name}** (${label}) متاح للمشتركين فقط في السيرفر ده. اشترك في الخدمة من الداشبورد وهيشتغل على طول.${url ? `\nللاشتراك: ${url}` : ''}`)], flags: EPH });
           }
@@ -61,21 +72,21 @@ module.exports = {
           const label = access.LABELS[feature];
           // Kill switch المنصة: الخدمة معطّلة عالميًا من إدارة المنصة (من غير أي استثناء)
           if (await access.isGloballyDisabled(feature)) {
-            return i.reply({ embeds: [err('⛔ الخدمة دي معطّلة مؤقتاً من إدارة المنصة، هرجع قريب.')], flags: EPH });
+            return gateReply({ embeds: [err('⛔ الخدمة دي معطّلة مؤقتاً من إدارة المنصة، هرجع قريب.')], flags: EPH });
           }
           const sub = i.isChatInputCommand() ? i.options.getSubcommand(false) : null;
           const advanced = access.isAdvancedCommand(effName, sub);
           if (!(await access.hasAccess(i.guild.id, feature, i.user.id, { advanced }))) {
             const url = access.dashboardUrl(i.guild.id);
             const basicNote = access.isBasicFree(feature) ? ' الأساسي من الخدمة دي مجاني (لوحة تذاكر واحدة / حماية أساسية)، والمتقدم بس للمشتركين.' : '';
-            return i.reply({ embeds: [err(`👑 ${advanced ? 'الجزء المتقدم من خدمة' : 'خدمة'} **${label}** متاح للمشتركين فقط.${basicNote}${url ? `\nللاشتراك: ${url}` : ''}`)], flags: EPH });
+            return gateReply({ embeds: [err(`👑 ${advanced ? 'الجزء المتقدم من خدمة' : 'خدمة'} **${label}** متاح للمشتركين فقط.${basicNote}${url ? `\nللاشتراك: ${url}` : ''}`)], flags: EPH });
           }
           const st = (await access.state(i.guild.id))[feature];
-          if (st?.enabled === false) return i.reply({ embeds: [err(`خدمة **${label}** متوقفة حاليًا من لوحة التحكم.`)], flags: EPH });
+          if (st?.enabled === false) return gateReply({ embeds: [err(`خدمة **${label}** متوقفة حاليًا من لوحة التحكم.`)], flags: EPH });
           const disabled = st?.disabled_commands || [];
           if (disabled.includes(cmd.data.name) || disabled.includes(effName)
             || (effPath && (disabled.includes(`${cmd.data.name} ${effPath}`) || disabled.includes(`${cmd.data.name}.${effPath.replace(/ /g, '.')}`)))
-            || (LEGACY_PATHS[cmd.data.name] || []).some((p) => disabled.includes(p))) return i.reply({ embeds: [err('الأمر ده معطّل من لوحة التحكم.')], flags: EPH });
+            || (LEGACY_PATHS[cmd.data.name] || []).some((p) => disabled.includes(p))) return gateReply({ embeds: [err('الأمر ده معطّل من لوحة التحكم.')], flags: EPH });
         }
         // الخدمة لازم تكون مفعّلة في الروم ده
         const service = sv.CATEGORY_SERVICE[eff.category];
@@ -83,7 +94,7 @@ module.exports = {
           const cid = sv.chanId(i.channel, i.channelId);
           if (!(await sv.isEnabled(i.guild.id, cid, service))) {
             const where = (await sv.enabledChannels(i.guild, service)).slice(0, 5).map((c) => `<#${c.id}>`).join(' ');
-            return i.reply({
+            return gateReply({
               embeds: [err(`خدمة ${sv.LABEL[service]} مش متاحة في الروم ده.${where ? `\nاستخدمها في: ${where}` : ''}`)],
               flags: EPH,
             });
@@ -92,7 +103,7 @@ module.exports = {
         const key = `${effName}:${i.user.id}`;
         const now = Date.now();
         if ((cooldowns.get(key) || 0) > now)
-          return i.reply({ embeds: [err('استنى شوية قبل ما تستخدم الأمر تاني.')], flags: EPH });
+          return gateReply({ embeds: [err('استنى شوية قبل ما تستخدم الأمر تاني.')], flags: EPH });
         cooldowns.set(key, now + (eff.cooldown ?? cmd.cooldown ?? 2) * 1000);
         setTimeout(() => cooldowns.delete(key), 10000).unref();
         await cmd.execute(i);
@@ -104,6 +115,7 @@ module.exports = {
         if (handler) await handler(i);
       }
     } catch (e) {
+      if (guard.isTransientInteractionError(e)) { console.warn('[interaction] transient:', e.code || '', e.message); return; }
       console.error('[interaction]', e);
       report('interactionCreate', e);
       const payload = { embeds: [err('حصل خطأ غير متوقع.')], flags: EPH };
