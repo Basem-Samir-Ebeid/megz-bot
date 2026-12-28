@@ -73,8 +73,19 @@ async function isGloballyDisabled(service) {
   return Array.isArray(p.disabled_services) && p.disabled_services.includes(service);
 }
 
-async function hasAccess(gid, service, userId) {
+// منافسة (قرار المالك): الأساسي مجاني دايمًا — لوحة تذاكر واحدة + حماية
+// أساسية (مضاد تدمير/بوتات/عمر حساب) — حتى لو الخدمة متعلمة premium في
+// الداشبورد. المتقدم بس (لوحات إضافية/نقل/إحصائيات تذاكر، حجر/ذعر/قفل
+// شامل/بوابة دخول/مضاد هجوم) يفضل بالاشتراك عبر { advanced: true } أو
+// planTier. Kill switch المنصة وdeny الخاص بالمالك يفضلوا شغالين على الكل.
+const BASIC_FREE_SERVICES = ['tickets', 'protection'];
+const isBasicFree = (service) => BASIC_FREE_SERVICES.includes(service);
+
+async function hasAccess(gid, service, userId, opts = {}) {
   if (await isGloballyDisabled(service)) return false;
+  if (isBasicFree(service) && !opts.advanced) {
+    return (await userOverride(userId, service)) !== 'deny';
+  }
   const p = await platform();
   if (!(p.all_premium || (p.premium_services || []).includes(service))) return true;
   const ov = await userOverride(userId, service);
@@ -86,8 +97,23 @@ async function hasAccess(gid, service, userId) {
 const isOn = async (gid, service) => (await state(gid))[service]?.enabled !== false;
 
 // الخدمة متاحة (مش مقفولة بالاشتراك) ومش متوقفة من الداشبورد
-async function ok(gid, service, userId) {
-  return (await hasAccess(gid, service, userId)) && (await isOn(gid, service));
+async function ok(gid, service, userId, opts = {}) {
+  return (await hasAccess(gid, service, userId, opts)) && (await isOn(gid, service));
+}
+
+// أوامر/فروع متقدمة جوه خدمات أساسها مجاني — دي بس اللي بتتطلب اشتراك.
+// فك الحجر/إيقاف الذعر/فك القفل/استرجاع الرتب/حماية البوتات أساسية (فكّ
+// وإصلاح ما ينفعش يتقفل بالاشتراك)، وفتح/قفل/استلام التذكرة أساسي.
+const ADVANCED_COMMANDS = {
+  ticketstats: true,
+  ticket: ['transfer'],
+  protection: ['quarantine', 'panic', 'lockdown', 'offenses'],
+};
+function isAdvancedCommand(name, subcommand) {
+  const rule = ADVANCED_COMMANDS[name];
+  if (!rule) return false;
+  if (rule === true) return true;
+  return !!subcommand && rule.includes(subcommand);
 }
 
 
@@ -161,4 +187,4 @@ const tierName = (t) => ['المجانية', 'Go', 'Prime', 'MêGz'][t] || 'ال
 
 const dashboardUrl = (gid) => (process.env.DASHBOARD_URL ? `${process.env.DASHBOARD_URL.replace(/\/+$/, '')}/dashboard/${gid}/subscription` : '');
 
-module.exports = { FAMILY_SERVICE, COMMAND_SERVICE, familyGateDecision, familyGate, planTier, tierName, userOverride, LABELS, CATEGORY_FEATURE, platform, subscription, state, hasAccess, isOn, ok, dashboardUrl, isGloballyDisabled, isRiskyRole, isRiskyRoleId, assertSafeRole, guardRoleGrant };
+module.exports = { BASIC_FREE_SERVICES, isBasicFree, ADVANCED_COMMANDS, isAdvancedCommand, FAMILY_SERVICE, COMMAND_SERVICE, familyGateDecision, familyGate, planTier, tierName, userOverride, LABELS, CATEGORY_FEATURE, platform, subscription, state, hasAccess, isOn, ok, dashboardUrl, isGloballyDisabled, isRiskyRole, isRiskyRoleId, assertSafeRole, guardRoleGrant };

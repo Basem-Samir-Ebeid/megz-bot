@@ -1,6 +1,7 @@
 const db = require('./db');
 const botRole = require('./botRole');
 const healthState = require('./healthState');
+const { BOT_VERSION } = require('./version');
 
 // التقاط آخر خطأ من أول لحظة (كل بوت عيلة لوحده) — health.js كان للأساسي بس.
 healthState.installConsoleCapture();
@@ -21,11 +22,11 @@ function familyHealthValues(client, health = healthState.get()) {
 }
 
 const FAMILY_BEAT_SQL =
-  `INSERT INTO bot_family_status(bot_id,role,name,tag,guild_count,ping,started_at,last_heartbeat,uptime_s,mem_mb,avatar_url,cmd_expected,cmd_error,last_error,last_error_at)
-   VALUES($1,$2,$3,$4,$5,$6,$7,NOW(),$8,$9,$10,$11,$12,$13,$14)
+  `INSERT INTO bot_family_status(bot_id,role,name,tag,guild_count,ping,started_at,last_heartbeat,uptime_s,mem_mb,avatar_url,cmd_expected,cmd_error,last_error,last_error_at,version)
+   VALUES($1,$2,$3,$4,$5,$6,$7,NOW(),$8,$9,$10,$11,$12,$13,$14,$15)
    ON CONFLICT (bot_id) DO UPDATE SET role=$2, name=$3, tag=$4, guild_count=$5, ping=$6,
      started_at=$7, last_heartbeat=NOW(), uptime_s=$8, mem_mb=$9, avatar_url=$10,
-     cmd_expected=$11, cmd_error=$12, last_error=$13, last_error_at=$14`;
+     cmd_expected=$11, cmd_error=$12, last_error=$13, last_error_at=$14, version=$15`;
 
 let beatCount = 0;
 async function beat(client, deps = {}) {
@@ -42,9 +43,10 @@ async function beat(client, deps = {}) {
   // last_error بتاعة التشغيل الحالي بس: أول نبضة بعد restart بتصفّر خطأ
   // التشغيل اللي قبله (نفس سلوك bot_status مع الأساسي).
   await q(FAMILY_BEAT_SQL,
-    [me.id, me.role, me.name, client.user.tag, gs.length, ping, started, uptime, mem,
+    [me.id, me.role, botRole.displayName(me.id, me.name), client.user.tag, gs.length, ping, started, uptime, mem,
       client.user.displayAvatarURL({ extension: 'png', size: 256 }),
-      health.cmdExpected, health.cmdError, health.lastError, health.lastErrorAt]).catch(() => {});
+      health.cmdExpected, health.cmdError, health.lastError, health.lastErrorAt,
+      deps.version || BOT_VERSION]).catch(() => {});
   if (me.id !== 'main') return; // bot_status/bot_guilds للأساسي بس
   await q(
     `INSERT INTO bot_status(id,last_heartbeat,guild_count,ping,started_at,tag,uptime_s,mem_mb) VALUES(1,NOW(),$1,$2,$3,$4,$5,$6)
@@ -76,9 +78,11 @@ function startHeartbeat(client) {
       bot_id TEXT PRIMARY KEY, role TEXT, name TEXT, tag TEXT, guild_count INTEGER,
       ping INTEGER, started_at TIMESTAMPTZ, last_heartbeat TIMESTAMPTZ,
       uptime_s INTEGER, mem_mb INTEGER, avatar_url TEXT,
-      cmd_expected INTEGER, cmd_global INTEGER, cmd_guild INTEGER, cmd_scope TEXT,
+      cmd_expected INTEGER, cmd_global INTEGER, cmd_guild INTEGER, cmd_scope TEXT, version TEXT,
       cmd_error TEXT, cmd_checked_at TIMESTAMPTZ, last_error TEXT, last_error_at TIMESTAMPTZ)`).catch(() => {});
     await db.q('ALTER TABLE bot_family_status ADD COLUMN IF NOT EXISTS avatar_url TEXT').catch(() => {});
+    // إصدار الكود لكل بوت عيلة (تنبيه عدم تطابق النسخ) — idempotent ومتسامح
+    await db.q('ALTER TABLE bot_family_status ADD COLUMN IF NOT EXISTS version TEXT').catch(() => {});
     // قواعد موجودة أصلًا: أعمدة الصحة بتتضاف idempotent قبل أول نبضة تكتبها
     for (const ddl of healthState.healthColumnDdl('bot_family_status')) {
       await db.q(ddl).catch(() => {});

@@ -7,6 +7,7 @@ const { Events, PermissionFlagsBits: P } = require('discord.js');
 const db = require('../db');
 const cfg = require('../config');
 const access = require('../access');
+const serviceStatus = require('../serviceStatus');
 const { embed } = require('../utils');
 const errors = require('../errors');
 const failurePolicy = require('../alertFailurePolicy');
@@ -116,8 +117,8 @@ async function sweepGuild(guild) {
       if (r.alert === 'real') {
         errors.report('youtubealerts feed ' + yt, feedErr);
         const hint = /404/.test(why) ? 'القناة مش موجودة أو اتحذفت — راجع إعداد القناة.'
-          : /403|429/.test(why) ? 'يوتيوب رافض الطلب من شبكة جهاز البوت (حظر مؤقت على الـ IP غالبًا).'
-          : 'ممكن وصول الشبكة ليوتيوب واقف من جهاز البوت (فايروول/أنتي فايرس).';
+          : /403|429/.test(why) ? serviceStatus.YOUTUBE_BLOCKED_HINT
+          : serviceStatus.YOUTUBE_NETWORK_HINT;
         await notifyOwner(guild, `تنبيهات يوتيوب: مقدرتش أوصل لخلاصة قناة «${sub.name || sub.channel}» بقالي فترة. السبب: ${why}. ${hint} التنبيهات واقفة لحد ما ترجع.`);
       }
       continue;

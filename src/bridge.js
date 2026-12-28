@@ -72,13 +72,20 @@ function runCommand(client, cmd) {
   return run;
 }
 
-async function tick(client) {
-  // عيلة MeGz: كل بوت بياخد أوامره بس (payload.target_bot، وغيابه = main).
-  const { rows } = await db.q(
-    `UPDATE bot_commands SET status='running' WHERE id IN (
+// استلام ذرّي: UPDATE ... FOR UPDATE SKIP LOCKED بيضمن إن مهمة واحدة
+// ما تتنفذش مرتين حتى لو كذا نسخة/بوت فحصوا الطابور في نفس اللحظة —
+// اللي يخسر السباق بيتخطى الصف المقفول بدل ما يستنى أو يكرر التنفيذ.
+const CLAIM_SQL = `UPDATE bot_commands SET status='running' WHERE id IN (
        SELECT id FROM bot_commands WHERE status='pending'
          AND COALESCE(NULLIF(payload->>'target_bot',''), NULLIF(payload->>'target_role',''), 'main') = $1
-       ORDER BY id LIMIT 5 FOR UPDATE SKIP LOCKED) RETURNING *`, [botRole.me.id]);
+       ORDER BY id LIMIT 5 FOR UPDATE SKIP LOCKED) RETURNING *`;
+async function claimCommands(q, botId) {
+  const { rows } = await q(CLAIM_SQL, [botId]);
+  return rows;
+}
+async function tick(client) {
+  // عيلة MeGz: كل بوت بياخد أوامره بس (payload.target_bot، وغيابه = main).
+  const rows = await claimCommands(db.q, botRole.me.id);
   for (const cmd of rows) runCommand(client, cmd); // من غير انتظار: الفحص ما يتعطّلش
 }
 
@@ -175,4 +182,4 @@ async function startBridge(client) {
   connectListener();
 }
 
-module.exports = { startBridge, register };
+module.exports = { startBridge, register, CLAIM_SQL, claimCommands };

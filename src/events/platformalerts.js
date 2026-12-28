@@ -11,6 +11,7 @@ const access = require('../access');
 const { embed } = require('../utils');
 const errors = require('../errors');
 const failurePolicy = require('../alertFailurePolicy');
+const serviceStatus = require('../serviceStatus');
 const R = require('../rssParse');
 const A = require('../alertsParse');
 
@@ -93,6 +94,8 @@ async function fetchFirst(urls, opts) {
 // Reddit من نوع script + OAuth client_credentials (app-only) من env اختياري —
 // من غيره بنرجع لخلاصة RSS بـ User-Agent خاص بالبوت زي ما ريديت بيطلب.
 let redditToken = null; // { value, expiresAt }
+let redditOAuthBlocked = false; // آخر محاولة OAuth فشلت (بيظهر في تلميح المالك)
+let redditOAuthWarnAt = 0;
 async function redditOAuth(path) {
   const id = process.env.REDDIT_CLIENT_ID, secret = process.env.REDDIT_CLIENT_SECRET;
   if (!id || !secret) return null;
@@ -119,7 +122,7 @@ const fails = new failurePolicy.FailureTracker(); // guild|platform|source -> س
 const failKey = (guild, platform, sourceKey) => `${guild.id}|${platform}|${sourceKey}`;
 const HINTS = {
   kick: 'كيك ممكن يكون حاجب طلبات شبكة جهاز البوت (Cloudflare) — التنبيهات هترجع لوحدها لو الحجب اتشال.',
-  reddit: 'ريديت بيحجب الطلبات من غير تسجيل دخول من شبكات كتير، ودي حالة معروفة مش غلطة إعداد. البوت بيقلل المحاولات تلقائيًا ويرجع يجرب، والتنبيهات هترجع لوحدها لو الحجب اتشال.',
+  reddit: serviceStatus.REDDIT_HINT,
   steam: 'راجع رقم اللعبة (App ID) — لو صح، يبقى وصول الشبكة لستيم واقف من جهاز البوت.',
   podcast: 'راجع رابط خلاصة البودكاست — ممكن يكون اتغير أو الموقع واقع.',
 };
@@ -131,14 +134,14 @@ async function noteFail(guild, platform, sourceKey, label, err) {
     // حالة معروفة/مؤقتة: لوج محلي وتراجع زمني بس، من غير روم أخطاء.
     console.warn('[platformalerts] transient fetch fail', guild.id, platform, sourceKey, why, 'x' + r.count, 'next try in', Math.round(r.delayMs / 60000) + 'm');
     if (r.alert === 'long') {
-      await notifyOwner(guild, platform, `تنبيهات ${A.PLATFORMS[platform].label}: مصدر «${label}» لسه مش بيوصل من ${Math.round(r.durationMs / 3600000)} ساعة (${r.count} محاولة). السبب: ${why}. ${HINTS[platform]} ده تنبيه مجمع واحد، ومش هيتكرر قبل أسبوع لو استمر.`);
+      await notifyOwner(guild, platform, `تنبيهات ${A.PLATFORMS[platform].label}: مصدر «${label}» لسه مش بيوصل من ${Math.round(r.durationMs / 3600000)} ساعة (${r.count} محاولة). السبب: ${why}. ${platform === 'reddit' && redditOAuthBlocked ? serviceStatus.REDDIT_OAUTH_HINT : HINTS[platform]} ده تنبيه مجمع واحد، ومش هيتكرر قبل أسبوع لو استمر.`);
     }
     return;
   }
   console.error('[platformalerts] fetch fail', guild.id, platform, sourceKey, why, 'x' + r.count);
   if (r.alert === 'real') {
     errors.report(`platformalerts ${platform} ${sourceKey}`, err);
-    await notifyOwner(guild, platform, `تنبيهات ${A.PLATFORMS[platform].label}: مقدرتش أوصل لمصدر «${label}» بقالي فترة. السبب: ${why}. ${HINTS[platform]} التنبيهات واقفة لحد ما ترجع.`);
+    await notifyOwner(guild, platform, `تنبيهات ${A.PLATFORMS[platform].label}: مقدرتش أوصل لمصدر «${label}» بقالي فترة. السبب: ${why}. ${platform === 'reddit' && redditOAuthBlocked ? serviceStatus.REDDIT_OAUTH_HINT : HINTS[platform]} التنبيهات واقفة لحد ما ترجع.`);
   }
 }
 function noteOk(guild, platform, sourceKey) {
@@ -261,7 +264,14 @@ async function sweepFeed(guild, platform, sub) {
   if (!shouldTrySource(guild, platform, src.key)) return; // تراجع زمني بعد فشلات متتالية
   let parsed;
   try {
-    if (platform === 'reddit' && src.oauthPath) parsed = await redditOAuth(src.oauthPath).catch((e) => { console.error('[platformalerts] reddit oauth', e.message); return null; });
+    if (platform === 'reddit' && src.oauthPath) parsed = await redditOAuth(src.oauthPath)
+      .then((v) => { if (v) redditOAuthBlocked = false; return v; })
+      .catch((e) => {
+        redditOAuthBlocked = true;
+        // لوج محلي مرة كل ساعة كحد أقصى (مش سبام) + رجوع لخلاصة RSS كبديل
+        if (Date.now() - redditOAuthWarnAt > 3600000) { redditOAuthWarnAt = Date.now(); console.warn('[platformalerts] reddit oauth blocked:', e.message, '— fallback RSS'); }
+        return null;
+      });
     if (!parsed) parsed = src.parse(await fetchFirst(src.urls, src.fetchOpts || (platform === 'reddit' ? { headers: { ...HEADERS, 'User-Agent': REDDIT_UA } } : undefined)));
     if (!parsed) throw new Error('خلاصة غير صالحة'); // فاضية بس صالحة: بنهيّئها عادي وأول عنصر بعدين بيتنشر
   } catch (e) { await noteFail(guild, platform, src.key, sub.name || src.fallbackName, e); return; }
