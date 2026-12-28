@@ -7,7 +7,7 @@
 const IDS = ['main', 'pop', 'rock', 'jazz', 'quran', 'voice'];
 const NAMES = {
   main: 'MeGz', pop: 'MeGz Pop', rock: 'MeGz Rock',
-  jazz: 'MeGz Jazz', quran: 'MeGz Quran', voice: 'MeGz Voice',
+  jazz: 'MeGz Jazz', quran: 'MeGz Islamic', voice: 'MeGz Voice',
 };
 function roleOfId(id) {
   if (id === 'quran') return 'quran';
@@ -41,10 +41,10 @@ const COMMAND_NAMES = {
 };
 // ملفات الأحداث لكل دور.
 const EVENT_FILES = {
-  main: { only: null, except: ['voiceguard.js', 'islamiclib.js', 'khatma.js', 'occasions.js', 'prayerplus.js'] }, // الحارس لـVoice والإسلامي لـQuran
+  main: { only: null, except: ['voiceguard.js', 'islamiclib.js', 'khatma.js', 'occasions.js', 'prayerplus.js', 'quiz.js', 'contest.js'] }, // الحارس لـVoice والإسلامي لـQuran
   // health.js لكل العيلة: كل بوت بيكتب صحته (أوامره/آخر خطأ) في صفّه بـ bot_family_status
   music: { only: ['interactionCreate.js', 'ready.js', 'health.js', 'zbridge.js', 'zlocalize.js'], except: [] },
-  quran: { only: ['interactionCreate.js', 'ready.js', 'health.js', 'zbridge.js', 'zlocalize.js', 'islamiclib.js', 'khatma.js', 'occasions.js', 'prayerplus.js'], except: [] },
+  quran: { only: ['interactionCreate.js', 'ready.js', 'health.js', 'zbridge.js', 'zlocalize.js', 'islamiclib.js', 'khatma.js', 'occasions.js', 'prayerplus.js', 'quiz.js', 'contest.js'], except: [] },
   voice: { only: ['voiceguard.js', 'interactionCreate.js', 'ready.js', 'health.js', 'zbridge.js', 'zlocalize.js'], except: [] },
 };
 // ملفات src/features (هاندلرز الجسر): الأساسي الكل ما عدا المصحف (على Quran)،
