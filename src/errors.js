@@ -27,6 +27,7 @@ function logToDb(where, msg) {
 }
 
 function report(where, error) {
+  try { if (require('./interactionGuard').isTransientInteractionError(error)) { console.warn(`[errors] interaction transient (${where}):`, error?.message || error); return Promise.resolve(); } } catch { /* */ }
   // أخطاء اتصال القاعدة العابرة (EMAXCONNSESSION وقطعات pooler) مش أخطاء بوت:
   // تتسجل في اللوج المحلي بس، من غير سبام في روم الأخطاء ولا كتابة في القاعدة
   // اللي هي أصلًا مضغوطة.
@@ -63,4 +64,4 @@ async function reportAndWait(where, error, timeoutMs = 3000) {
   } catch { /* الإبلاغ اختياري — منوقفش الخروج عشانه */ } finally { clearTimeout(timer); }
 }
 
-module.exports = { report, reportAndWait };
+module.exports = { report, reportAndWait, isTransientInteractionError: (e) => require('./interactionGuard').isTransientInteractionError(e) };

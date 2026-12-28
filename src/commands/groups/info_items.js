@@ -63,7 +63,8 @@ module.exports = [
       const isOwner = i.guild && i.guild.ownerId === i.user.id;
       const isAdmin = i.member?.permissions?.has?.('Administrator');
       if (!isOwner && !isAdmin) return i.reply({ content: '❌ الأمر ده لصاحب السيرفر والأدمن بس.', flags: EPH });
-      await i.deferReply({ flags: EPH });
+      await i.deferReply({ flags: EPH }).catch(() => {});
+      if (!i.deferred && !i.replied) return;
       try {
         const { reportCard, reportText } = require('../../familyCard');
         const { bots, png } = await reportCard(i.client);
