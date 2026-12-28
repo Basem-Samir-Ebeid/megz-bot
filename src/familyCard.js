@@ -23,7 +23,7 @@ async function gather(client, now = Date.now()) {
       id, name: botRole.displayName(id, r?.name), icon: ICONS[id], online,
       version: isMain ? BOT_VERSION : (r?.version || null),
       guilds: isMain ? (client?.guilds?.cache?.size ?? '—') : (r?.guild_count ?? '—'),
-      ping: isMain ? Math.round(client?.ws?.ping || 0) : (r?.ping ?? '—'),
+      ping: (() => { const v = isMain ? client?.ws?.ping : r?.ping; return Number.isFinite(Number(v)) && Number(v) > 0 ? Math.round(Number(v)) : '—'; })(),
       hb: isMain ? 'دلوقتي' : fmtAgo(r?.last_heartbeat, now),
       avatarUrl: isMain ? client?.user?.displayAvatarURL?.({ extension: 'png', size: 256 }) : (r?.avatar_url || null),
       error: e ? `${e.where_at || '?'} · ${fmtAgo(e.created_at, now)}: ${String(e.message || '').slice(0, 90)}` : null,

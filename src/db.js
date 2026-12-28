@@ -3,15 +3,23 @@ const { Pool } = require('pg');
 // حد Supabase session pooler = 50 اتصال للكل. ستة بوتات × 10 = 60 قبل اتصالات
 // LISTEN (واحد لكل بوت) فكان بيطلع EMAXCONNSESSION. الأساسي 6 والعيلة 2 لكل
 // بوت = 16 + 6 LISTEN = 22، ويسيب هامش للداشبورد وإعادة التشغيل المتزامنة.
+function botIdFor(env = process.env) {
+  return String(env.BOT_ID || env.BOT_ROLE || 'main').trim().toLowerCase();
+}
 function poolMaxFor(env = process.env) {
-  const id = String(env.BOT_ID || env.BOT_ROLE || 'main').trim().toLowerCase();
-  return id === 'main' ? 6 : 2;
+  return botIdFor(env) === 'main' ? 6 : 2;
+}
+// اسم مميز لكل اتصال بوت في pg_stat_activity: عدّاد الاتصالات بيعد
+// megz-* بس، مش الداشبورد ولا خدمات Supabase الداخلية.
+function applicationNameFor(env = process.env) {
+  return `megz-${botIdFor(env)}`;
 }
 
 const pool = new Pool({
   connectionString: process.env.DATABASE_URL,
   ssl: { rejectUnauthorized: false },
   max: poolMaxFor(),
+  application_name: applicationNameFor(),
   // سقوف زمنية صريحة: اتصال أو استعلام عالق على شبكة مهتزة مينفعش يعلّق اللي
   // بيناديه (أحداث الدخلة مثلًا) لحد مهلة نظام التشغيل
   connectionTimeoutMillis: 10000,
@@ -242,4 +250,4 @@ async function getUser(g, u) {
   return rows[0];
 }
 
-module.exports = { q, init, getSettings, setSetting, getUser, pool, withTransaction, isTransientDbError, poolMaxFor };
+module.exports = { q, init, getSettings, setSetting, getUser, pool, withTransaction, isTransientDbError, poolMaxFor, applicationNameFor };

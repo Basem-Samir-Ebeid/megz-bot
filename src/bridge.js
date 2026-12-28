@@ -159,6 +159,7 @@ async function startBridge(client) {
       connectionString: process.env.DATABASE_URL,
       ssl: { rejectUnauthorized: false },
       keepAlive: true,
+      application_name: `${db.applicationNameFor()}-listen`,
     });
     let dead = false;
     const reconnect = (why) => {
