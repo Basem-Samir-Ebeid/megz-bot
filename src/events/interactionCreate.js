@@ -63,9 +63,12 @@ module.exports = {
           if (await access.isGloballyDisabled(feature)) {
             return i.reply({ embeds: [err('⛔ الخدمة دي معطّلة مؤقتاً من إدارة المنصة، هرجع قريب.')], flags: EPH });
           }
-          if (!(await access.hasAccess(i.guild.id, feature, i.user.id))) {
+          const sub = i.isChatInputCommand() ? i.options.getSubcommand(false) : null;
+          const advanced = access.isAdvancedCommand(effName, sub);
+          if (!(await access.hasAccess(i.guild.id, feature, i.user.id, { advanced }))) {
             const url = access.dashboardUrl(i.guild.id);
-            return i.reply({ embeds: [err(`👑 خدمة **${label}** متاحة للمشتركين فقط.${url ? `\nللاشتراك: ${url}` : ''}`)], flags: EPH });
+            const basicNote = access.isBasicFree(feature) ? ' الأساسي من الخدمة دي مجاني (لوحة تذاكر واحدة / حماية أساسية)، والمتقدم بس للمشتركين.' : '';
+            return i.reply({ embeds: [err(`👑 ${advanced ? 'الجزء المتقدم من خدمة' : 'خدمة'} **${label}** متاح للمشتركين فقط.${basicNote}${url ? `\nللاشتراك: ${url}` : ''}`)], flags: EPH });
           }
           const st = (await access.state(i.guild.id))[feature];
           if (st?.enabled === false) return i.reply({ embeds: [err(`خدمة **${label}** متوقفة حاليًا من لوحة التحكم.`)], flags: EPH });

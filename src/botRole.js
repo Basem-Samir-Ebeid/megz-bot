@@ -15,18 +15,27 @@ function roleOfId(id) {
   if (['pop', 'rock', 'jazz'].includes(id)) return 'music';
   return 'main';
 }
+// الاسم المعروض للمستخدم: دور quran اسمه MeGz Islamic دايمًا (الاسم التقني
+// للدور/الـ id يفضل quran). أي اسم قديم محفوظ (MeGz Quran في .env أو في
+// bot_family_status من نبضة قديمة) بيتصلّح وقت العرض بدل ما يظهر للمستخدم.
+function displayName(id, storedName) {
+  if (id === 'quran') return NAMES.quran;
+  return String(storedName || NAMES[id] || id || 'MeGz');
+}
 function identity(env = process.env) {
   let id = String(env.BOT_ID || '').trim().toLowerCase();
   const roleEnv = String(env.BOT_ROLE || '').trim().toLowerCase();
   if (!IDS.includes(id)) id = IDS.includes(roleEnv) ? roleEnv : (roleEnv === 'music' ? 'pop' : 'main');
   const role = ['main', 'music', 'quran', 'voice'].includes(roleEnv) ? roleEnv : roleOfId(id);
-  return { id, role, name: String(env.BOT_NAME || NAMES[id] || 'MeGz') };
+  const rawName = String(env.BOT_NAME || '').trim();
+  const name = id === 'quran' && (!rawName || /quran/i.test(rawName)) ? NAMES.quran : (rawName || NAMES[id] || 'MeGz');
+  return { id, role, name };
 }
 const me = identity();
 
 // ملفات الأوامر لكل دور (null = الكل ما عدا المستبعد).
 const COMMAND_FILES = {
-  // كل الخدمات الإسلامية على MeGz Quran (قرار المالك 2026-12-27)
+  // كل الخدمات الإسلامية على MeGz Islamic (قرار المالك 2026-12-27)
   main: { only: null, except: ['quran.js', 'islamiclib.js', 'khatma.js', 'prayertimes.js'] },
   music: { only: ['music.js', 'playlist.js', 'soundboard.js', 'utility.js'], except: [] },
   quran: { only: ['quran.js', 'islamiclib.js', 'khatma.js', 'prayertimes.js', 'utility.js'], except: [] },
@@ -41,14 +50,14 @@ const COMMAND_NAMES = {
 };
 // ملفات الأحداث لكل دور.
 const EVENT_FILES = {
-  main: { only: null, except: ['voiceguard.js', 'islamiclib.js', 'khatma.js', 'occasions.js', 'prayerplus.js', 'quiz.js', 'contest.js'] }, // الحارس لـVoice والإسلامي لـQuran
+  main: { only: null, except: ['voiceguard.js', 'islamiclib.js', 'khatma.js', 'occasions.js', 'prayerplus.js', 'quiz.js', 'contest.js'] }, // الحارس لـVoice والإسلامي لـMeGz Islamic
   // health.js لكل العيلة: كل بوت بيكتب صحته (أوامره/آخر خطأ) في صفّه بـ bot_family_status
   music: { only: ['interactionCreate.js', 'ready.js', 'health.js', 'zbridge.js', 'zlocalize.js'], except: [] },
   quran: { only: ['interactionCreate.js', 'ready.js', 'health.js', 'zbridge.js', 'zlocalize.js', 'islamiclib.js', 'khatma.js', 'occasions.js', 'prayerplus.js', 'quiz.js', 'contest.js'], except: [] },
   voice: { only: ['voiceguard.js', 'interactionCreate.js', 'ready.js', 'health.js', 'zbridge.js', 'zlocalize.js'], except: [] },
 };
-// ملفات src/features (هاندلرز الجسر): الأساسي الكل ما عدا المصحف (على Quran)،
-// وبوت القرآن المصحف بس. الموسيقى عبر musicControl.
+// ملفات src/features (هاندلرز الجسر): الأساسي الكل ما عدا المصحف (على MeGz Islamic)،
+// وبوت MeGz Islamic المصحف بس. الموسيقى عبر musicControl.
 const FEATURE_FILES = {
   main: { only: null, except: ['mushaf.js'] },
   music: { only: [], except: [] },
@@ -78,7 +87,7 @@ function targetOf(cmd) {
 function isMine(cmd, id = me.id) { return targetOf(cmd) === id; }
 
 module.exports = {
-  IDS, NAMES, me, identity, roleOfId,
+  IDS, NAMES, me, identity, roleOfId, displayName,
   commandFileAllowed, eventFileAllowed, commandNameAllowed, featureFileAllowed,
   targetOf, isMine,
 };

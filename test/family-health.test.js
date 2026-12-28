@@ -121,7 +121,8 @@ test('health check: family bot writes only its family row with registered count'
   assert.ok(!writes[0].sql.includes('bot_status'));
   assert.deepEqual(writes[0].params.slice(0, 4), [3, 3, null, 'global']);
   assert.equal(writes[0].params[5], 'own quran error');
-  assert.deepEqual(writes[0].params.slice(7), ['quran', 'quran', 'MeGz Quran']);
+  assert.deepEqual(writes[0].params.slice(7, 10), ['quran', 'quran', 'MeGz Islamic']);
+  assert.equal(writes[0].params[10], require('../src/version').BOT_VERSION);
   // migration اتعملت للجدولين قبل الكتابة
   assert.ok(calls.some((c) => c.sql.startsWith('ALTER TABLE bot_family_status ADD COLUMN IF NOT EXISTS cmd_expected')));
   assert.ok(calls.some((c) => c.sql.startsWith('ALTER TABLE bot_status ADD COLUMN IF NOT EXISTS cmd_expected')));
