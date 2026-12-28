@@ -35,7 +35,9 @@ async function beat(client, deps = {}) {
   // تخفيض Neon: نبضة bot_status كل دقيقة، ومزامنة bot_guilds + churn كل 5 نبضات (5 دقايق)
   const syncGuilds = beatCount++ % 5 === 0;
   const gs = [...client.guilds.cache.values()];
-  const ping = Math.max(0, Math.round(client.ws.ping));
+  // ws.ping = -1 قبل أول heartbeat ack من Discord؛ تخزينه 0 بيبان ping 0ms كذبًا.
+  const rawPing = client.ws?.ping;
+  const ping = Number.isFinite(rawPing) && rawPing > 0 ? Math.round(rawPing) : null;
   const uptime = Math.floor(process.uptime());
   const mem = Math.round(process.memoryUsage().rss / 1048576);
   const health = familyHealthValues(client, deps.health);
@@ -95,4 +97,4 @@ function startHeartbeat(client) {
   setInterval(run, 60000);
 }
 
-module.exports = { startHeartbeat, _beat: beat, _familyHealthValues: familyHealthValues, _familyBeatSql: FAMILY_BEAT_SQL };
+module.exports = { startHeartbeat, _pingOrNull: (v) => (Number.isFinite(v) && v > 0 ? Math.round(v) : null), _beat: beat, _familyHealthValues: familyHealthValues, _familyBeatSql: FAMILY_BEAT_SQL };

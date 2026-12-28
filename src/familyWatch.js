@@ -110,7 +110,11 @@ async function check(client) {
 async function checkDbConnections(client, deps = {}) {
   const q = deps.q || db.q;
   const now = deps.now || Date.now();
-  const { rows } = await q("SELECT count(*)::int AS n FROM pg_stat_activity WHERE datname = current_database()").catch(() => ({ rows: [] }));
+  // pg_stat_activity بيعد كل اللي على القاعدة: الداشبورد (transaction pooler)
+  // وخدمات Supabase الداخلية كمان، فالرقم الكلي ممكن يعدي 50 والبوتات سليمة
+  // (59/50 والستة أونلاين). حد الـ session pooler يخص اتصالات البوتات،
+  // فبنعد megz-* بس (application_name في db.js/bridge.js).
+  const { rows } = await q("SELECT count(*) FILTER (WHERE application_name LIKE 'megz-%')::int AS n, count(*)::int AS total FROM pg_stat_activity WHERE datname = current_database()").catch(() => ({ rows: [] }));
   const n = Number(rows[0]?.n);
   if (!shouldAlertDbConnections(n, lastDbConnAlertAt, now)) return false;
   lastDbConnAlertAt = now;

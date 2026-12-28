@@ -144,3 +144,21 @@ test('competition: basic tickets/protection free, advanced gated', () => {
   assert.equal(access.isAdvancedCommand('protection', 'lockdown'), true);
   assert.equal(access.isAdvancedCommand('protection', 'offenses'), true);
 });
+
+test('db conn count only megz bots + ping -1 not stored as 0', async () => {
+  const db = require('../src/db');
+  assert.equal(db.applicationNameFor({ BOT_ID: 'pop' }), 'megz-pop');
+  assert.equal(db.applicationNameFor({}), 'megz-main');
+  const hb = require('../src/heartbeat');
+  assert.equal(hb._pingOrNull(-1), null);
+  assert.equal(hb._pingOrNull(0), null);
+  assert.equal(hb._pingOrNull(163.4), 163);
+  let sql = '';
+  const alerted = await familyWatch._checkDbConnections({}, {
+    now: Date.now() + 7 * 3600000,
+    q: async (t) => { sql = t; return { rows: [{ n: 22, total: 59 }] }; },
+    notify: async () => { throw new Error('must not alert at 22 megz / 59 total'); },
+  });
+  assert.equal(alerted, false);
+  assert.match(sql, /application_name LIKE 'megz-%'/);
+});
