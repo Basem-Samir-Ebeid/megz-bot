@@ -94,6 +94,33 @@ async function startBridge(client) {
     await db.q(`UPDATE bot_commands SET status='error', result='انتهت المهلة', done_at=NOW() WHERE status='pending' AND created_at < NOW() - interval '10 minutes' AND ${mine}`, [botRole.me.id]);
   } catch (e) { console.error('[bridge] schema:', e.message); }
   if (botRole.me.role === 'main' || botRole.me.role === 'music') { try { require('./musicControl').init(client, register); } catch (e) { console.error('[bridge] music-control:', e.message); } }
+  // 👑 مهام القائد: الأساسي يوزّع، المختص ينفّذ هنا (بوابات الاشتراك محفوظة)
+  if (botRole.me.role === 'quran') {
+    const radio = require('./quranRadio'); const access = require('./access');
+    const { RECITERS, surahName } = require('./quranData');
+    const fmt = (r) => `سورة ${surahName(r.surah)} (${r.surah}/114) بصوت ${(RECITERS[r.reciter] || RECITERS.alafasy).name}`;
+    const gate = async (cmd) => {
+      const g = await access.familyGate('quran', cmd.guild_id, cmd.created_by, 'quran').catch(() => ({ ok: true }));
+      if (!g.ok) throw new Error('👑 MeGz Islamic متاح للمشتركين فقط في السيرفر ده — اشترك من الداشبورد وهيشتغل على طول.');
+      if (!(await access.ok(cmd.guild_id, 'quranradio').catch(() => false))) throw new Error('خدمة إذاعة القرآن مش مفعّلة في السيرفر ده — فعّلها من الداشبورد.');
+    };
+    const guildOf = (c, cmd) => { const g = c.guilds.cache.get(cmd.guild_id); if (!g) throw new Error('البوت مش في السيرفر ده'); return g; };
+    register('quran_play', async (c, cmd) => { await gate(cmd); const r = await radio.playCmd(guildOf(c, cmd)); if (r.error) throw new Error(r.error); return r.queued ? `الإذاعة هتبدأ من ${fmt(r)} أول ما الموسيقى تخلص` : `الإذاعة اشتغلت 📻 ${fmt(r)}`; });
+    register('quran_stop', async (c, cmd) => { await gate(cmd); const r = await radio.stopCmd(guildOf(c, cmd)); return `الإذاعة وقفت ⏹️ آخر مكان: ${fmt(r)}`; });
+    register('quran_next', async (c, cmd) => { await gate(cmd); const r = await radio.skipCmd(guildOf(c, cmd), 1); return `⏭️ ${fmt(r)}`; });
+    register('quran_status', async (c, cmd) => { const s = await radio.statusCmd(guildOf(c, cmd)); return `📻 إذاعة القرآن ${s.playing ? 'شغالة دلوقتي ▶️' : 'واقفة ⏹️'} · ${fmt(s)}`; });
+  }
+  if (botRole.me.role === 'voice') {
+    register('voice_status', async (c, cmd) => {
+      const access = require('./access'); const cfgMod = require('./config');
+      const g = c.guilds.cache.get(cmd.guild_id); if (!g) throw new Error('البوت مش في السيرفر ده');
+      const gate = await access.familyGate('voice', cmd.guild_id, cmd.created_by).catch(() => ({ ok: true }));
+      if (!gate.ok) throw new Error('👑 MeGz Voice متاح للمشتركين فقط في السيرفر ده — اشترك من الداشبورد وهيشتغل على طول.');
+      const cfg = await cfgMod.get(cmd.guild_id, 'voiceguard').catch(() => ({}));
+      const inVoice = g.members.me?.voice?.channel;
+      return `🛡️ حارس الصوت ${cfg.enabled ? 'مفعّل' : 'مقفول من الإعدادات'}${inVoice ? ` · موجود في روم ${inVoice.name}` : ' · مش في روم صوتي دلوقتي'}`;
+    });
+  }
   // أي ملف في src/features بيتحمّل تلقائيًا: module.exports = { init(client, register) }
   try {
     const fs = require('fs'), path = require('path');

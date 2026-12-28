@@ -141,6 +141,15 @@ async function execute(message, intent) {
 // بيرجع true لو النية اتنفذت (وما يروحش للـAI)، false لو كلام عادي.
 async function tryHandle(message) {
   if (botRole.me.id !== 'main') return false; // الأساسي بس بينفذ
+  // 👑 طلبات العيلة: الأساسي يوزّع على المختص ويرجع بالنتيجة
+  const orch = require('./orchestrator');
+  const clean = message.content.replace(/<@!?\d+>/g, (m) => (m.includes(message.client.user.id) ? '' : m)).trim();
+  const famReq = message.guild ? orch.parseRequest(clean) : null;
+  if (famReq) {
+    const r = await orch.dispatch({ guildId: message.guild.id, userId: message.author.id, userName: message.author.tag, req: famReq });
+    await message.reply({ content: r.text.slice(0, 1900), allowedMentions: { parse: [], repliedUser: false } }).catch(() => {});
+    return true;
+  }
   const intent = detectIntent(message.content.replace(/<@!?\d+>/g, (m) => (m.includes(message.client.user.id) ? '' : m)));
   if (!intent) return false;
   if ((intent.name === 'confirm' || intent.name === 'cancel') && !pending.has(message.author.id)) return false;

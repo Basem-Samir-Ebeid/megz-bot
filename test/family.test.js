@@ -45,7 +45,7 @@ test('loader per role registers expected command sets', () => {
     assert.deepEqual(res.skipped, [], `${r} skipped: ${res.skipped}`);
     counts[r] = names;
   }
-  assert.equal(counts.main.length, 92);
+  assert.equal(counts.main.length, 93);
   for (const n of ['quran', 'islamiclib', 'khatma', 'prayertimes']) assert.ok(!counts.main.includes(n), n);
   assert.deepEqual(counts.music.sort(), ['help', 'music', 'ping', 'play', 'playlist', 'soundboard']);
   assert.deepEqual(counts.quran.sort(), ['help', 'islamiclib', 'khatma', 'ping', 'prayertimes', 'quran']);
