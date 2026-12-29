@@ -269,10 +269,13 @@ async function startImageCaptcha(i, c, mode) {
   await recordEvent(i.guild.id, i.user.id, 'started', mode);
   const files = [new AttachmentBuilder(cap.captchaImage(code), { name: 'captcha.png' })];
   let text = `🖼️ اكتب الحروف والأرقام اللي شايفها في الصورة (عندك ${ttl} ثانية)، وبعدين دوس «إدخال الكود».`;
-  if (mode === 'audio') {
+  // verify.audio_captcha_enabled: إرفاق نسخة صوتية جنب الصورة (إتاحة) حتى
+  // لو الوضع صورة؛ ووضع audio نفسه بيطلبها دايمًا. من غير مقاطع WAV جاهزة
+  // في assets/verify-audio الصورة هي البديل (موثّق في verifyCaptcha.js).
+  if (mode === 'audio' || c.audio_captcha_enabled) {
     const wav = cap.buildAudioCaptcha(code);
     if (wav) { files.push(new AttachmentBuilder(wav, { name: 'captcha-audio.wav' })); text = `🔊 اسمع المقطع الصوتي واكتب الكود اللي هتسمعه (أو بص على الصورة)، وبعدين دوس «إدخال الكود». عندك ${ttl} ثانية.`; }
-    else text += '\n(الكابتشا الصوتية مش جاهزة في السيرفر ده حاليًا، فاستخدم الصورة.)';
+    else if (mode === 'audio') text += '\n(الكابتشا الصوتية مش جاهزة في السيرفر ده حاليًا، فاستخدم الصورة.)';
   }
   const row = new ActionRowBuilder().addComponents(new ButtonBuilder().setCustomId('vfy:code').setLabel('✍️ إدخال الكود').setStyle(ButtonStyle.Primary));
   return i.reply({ content: text, files, components: [row], ephemeral: true });

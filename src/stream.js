@@ -603,8 +603,14 @@ async function handleDiscordMessage(msg) {
   return true;
 }
 
+// إبطال كاش إعدادات الستريم عند وصول megz_config من الداشبورد
+function invalidateConfig(gid) {
+  if (gid) cfgCache.delete(String(gid));
+  else cfgCache.clear();
+}
+
 module.exports = {
-  start, handleDiscordMessage, ensureTables, getConfig, touchViewer, awardMinute,
+  start, handleDiscordMessage, ensureTables, getConfig, touchViewer, awardMinute, invalidateConfig,
   setLive, openSession, payoutClosedPredictions, handleCommand, kickSend, youtubeSend,
   _test: { tickLive, tickMinute },
 };

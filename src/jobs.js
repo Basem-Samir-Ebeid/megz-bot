@@ -155,6 +155,7 @@ function startJobs(client) {
   safe('phishing', (c) => require('./automod').start(c), 12 * 3600000, 15000);
   safe('events', (c) => require('./eventsCore').tick(c), 60000, 35000);
   safe('counting-champion', (c) => require('./events/chatgames')._t.championSweep(c), 6 * 3600000, 120000);
+  safe('bank-interest', () => require('./features/econitems').bankInterestSweep(), 3600000, 180000);
 }
 
 module.exports = { startJobs, makeBackup, _t: { runJob } };

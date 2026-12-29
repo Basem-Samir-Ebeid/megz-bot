@@ -9,12 +9,65 @@ const LABELS = {
   giveaways: 'السحوبات', applications: 'التقديمات', fun: 'التسلية', economy: 'الاقتصاد', music: 'الموسيقى',
   stats: 'الإحصائيات', general: 'العامة', reports: 'نظام البلاغات', automod: 'الرقابة التلقائية', boosts: 'البوستات',
   occasions: 'المناسبات الإسلامية', mushaf: 'المصحف', voiceonline: 'فويس أونلاين', imagine: 'توليد الصور', activity: 'تتبّع النشاط', islamiclib: 'المكتبة الإسلامية', roleshop: 'متجر الرتب', aichat: 'شات الذكاء الاصطناعي', rss: 'خلاصات RSS', platformalerts: 'تنبيهات المنصات', cards: 'تجميع الكروت', events: 'الأحداث', highlights: 'الهايلايتس', reminders: 'التذكيرات', reputation: 'السمعة', quests: 'المهام', adhkar: 'الأذكار التلقائية', duas: 'الأدعية الدورية', quran: 'ريلز الآيات القرآنية', quranradio: 'إذاعة القرآن الكريم', learnverse: 'علمني آية وتفسير', prayer: 'مواقيت الصلاة والأذان', autoactions: 'الإجراءات الآلية', components: 'رسائل المكونات', appearance: 'مظهر البوت', voiceguard: 'حارس الصوت',
+  // خدمات بوابة الأوامر (تدقيق 2026-12-29): كل فئة أمر مربوطة بخدمتها عشان
+  // disabled_services/premium_services/service_state/disabled_commands توقف الأمر فعلًا
+  afk: 'حالة AFK', birthdays: 'أعياد الميلاد', trivia: 'الأسئلة والمسابقات', chatgames: 'ألعاب الشات',
+  weeklygames: 'بطولة الأسبوع', suggestions: 'الاقتراحات', polls: 'التصويتات', sticky: 'الرسائل الثابتة',
+  invitetracker: 'تتبّع الدعوات', roomlock: 'قفل الرومات', achievements: 'الشارات والإنجازات',
+  staffdm: 'رسائل الإدارة الخاصة', weeklyreport: 'التقرير الأسبوعي', settings: 'إعدادات السيرفر',
+  family: 'عائلة البوتات', quiz: 'المسابقة الدينية', verify: 'التحقق من العضوية', soundboard: 'الساوندبورد',
 };
 // فئة الأمر → مفتاح الخدمة
 const CATEGORY_FEATURE = {
   '🛡️ الإدارة': 'moderation', '🎵 الموسيقى': 'music', '💰 الاقتصاد': 'economy', '⭐ المستويات': 'levels',
   '🎮 ترفيه': 'fun', '🧰 أدوات': 'general', '🎫 التذاكر': 'tickets', '🎁 السحوبات': 'giveaways', '🚨 البلاغات': 'reports', '🕹️ الألعاب': 'fun', '📻 قوائم التشغيل': 'music', '🛡️ الحماية': 'protection', '🎙️ الرومات المؤقتة': 'tempvoice', '📋 التقديمات': 'applications', '🤖 الذكاء الاصطناعي': 'aichat', '🛒 متجر الرتب': 'roleshop', '📅 الأحداث': 'events', '🔔 الهايلايتس': 'highlights', '⏰ التذكيرات': 'reminders', '⭐ السمعة': 'reputation', '🗺️ المهام': 'quests',
+  // تغطية الفئات الـ18 اللي كانت بره البوابة (تدقيق 2026-12-29)
+  '⚙️ الإعدادات': 'settings', '🃏 الكروت': 'cards', '🎂 أعياد الميلاد': 'birthdays',
+  '🎨 توليد الصور': 'imagine', '🎮 ألعاب': 'fun', '🎮 الألعاب': 'chatgames', '🎯 الأسئلة': 'trivia',
+  '🏆 الأسبوع': 'weeklygames', '👨‍👩‍👧 عائلة البوتات': 'family', '💡 الاقتراحات': 'suggestions',
+  '💤 AFK': 'afk', '📊 التصويتات': 'polls', '📊 النشاط': 'activity', '📌 الرسائل الثابتة': 'sticky',
+  '📨 الدعوات': 'invitetracker', '🔒 قفل الرومات': 'roomlock', '🛠️ الإدارة': 'moderation',
+  '🕌 الإسلامي': 'islamiclib', '🕌 إسلامي': 'prayer',
 };
+// أوامر بلا فئة أو فئتها عامة زيادة: ربط صريح بالخدمة الصحيحة (بيسبق الفئة).
+// null = بره البوابة عمدًا (موثّق): khatma ملهاش خدمة داشبورد (قرار سابق).
+const COMMAND_FEATURE = {
+  badges: 'achievements', shop: 'economy', points: 'economy', staffdm: 'staffdm',
+  weeklyreport: 'weeklyreport', info: 'general', family: 'family',
+  quran: 'quranradio', islamiclib: 'islamiclib', prayertimes: 'prayer', khatma: null,
+  contest: 'quiz', trivia: 'trivia', counting: 'chatgames', music: 'music', mod: 'moderation',
+  freegames: 'fun', musicquiz: 'fun', votegrant: 'moderation',
+  'verify-stats': 'verify', 'verify-web': 'verify', counters: 'stats',
+  customcmd: 'customcmds', soundboard: 'soundboard',
+};
+// استثناءات الاشتراك الموثّقة (تدقيق 2026-12-29): دي ما تتقفلش بـpremium،
+// لكن kill switch المنصة وتعطيل الخدمة/الأمر من الداشبورد يفضلوا شغالين عليها.
+// - معلومات أساسية: info status/privacy/terms/support (+docs وforgetme حذف
+//   بيانات المستخدم حق خصوصية ما ينفعش يبقى بفلوس).
+// - family/info family: القائد بيوزّع على بوتات بواباتها شغالة أصلًا، وقفل
+//   الأمر نفسه بالاشتراك بيكسر العيلة من غير مكسب.
+// - settings (channels/setup): إعداد السيرفر الأساسي لازم يفضل متاح للإدارة.
+// ومالك البوت نفسه (isBotOwner) ما يتقفلش بالاشتراك في أي أمر.
+const PREMIUM_EXEMPT_PATHS = new Set([
+  'info status', 'info privacy', 'info terms', 'info support', 'info docs', 'info forgetme', 'info family',
+]);
+const PREMIUM_EXEMPT_COMMANDS = new Set(['family', 'channels', 'setup']);
+// path: مسار الفرع الكامل ('info status')؛ category: فئة الأمر الفعّال؛
+// topName: اسم الأمر المجمّع (/info status → effName=status وtopName=info)
+// الربط الصريح بالاسم الفعّال أولًا، بعده اسم المجموعة، بعده الفئة — عشان
+// فروع eco تفضل بفئاتها (rank مستويات وباقيها اقتصاد) وفروع info/music
+// تاخد خدمة مجموعتها حتى لو فئة الفرع مختلفة/فاضية.
+function featureForCommand(name, category, path, topName) {
+  let feature;
+  if (name in COMMAND_FEATURE) feature = COMMAND_FEATURE[name];
+  else if (topName && topName in COMMAND_FEATURE) feature = COMMAND_FEATURE[topName];
+  else feature = CATEGORY_FEATURE[category] || null;
+  if (!feature) return null;
+  const premiumExempt = PREMIUM_EXEMPT_COMMANDS.has(name)
+    || (!!topName && PREMIUM_EXEMPT_COMMANDS.has(topName))
+    || (!!path && PREMIUM_EXEMPT_PATHS.has(path));
+  return { feature, premiumExempt };
+}
 
 const TTL = 300000; // تخفيض Neon: كاش 5 دقايق
 let pc = { t: 0, v: null };
@@ -187,4 +240,37 @@ const tierName = (t) => ['المجانية', 'Go', 'Prime', 'MêGz'][t] || 'ال
 
 const dashboardUrl = (gid) => (process.env.DASHBOARD_URL ? `${process.env.DASHBOARD_URL.replace(/\/+$/, '')}/dashboard/${gid}/subscription` : '');
 
-module.exports = { BASIC_FREE_SERVICES, isBasicFree, ADVANCED_COMMANDS, isAdvancedCommand, FAMILY_SERVICE, COMMAND_SERVICE, familyGateDecision, familyGate, planTier, tierName, userOverride, LABELS, CATEGORY_FEATURE, platform, subscription, state, hasAccess, isOn, ok, dashboardUrl, isGloballyDisabled, isRiskyRole, isRiskyRoleId, assertSafeRole, guardRoleGrant };
+// إبطال الكاش فوريًا عند وصول pg_notify على قناة megz_config (الداشبورد
+// بيبعتها عند كل حفظ): من غيرها التعديل بيظهر خلال حتى 5 دقايق (TTL).
+// gid معروف = نمسح اشتراك/حالة السيرفر ده + إعدادات المنصة؛ grants بتتمسح
+// كلها (مفتاحها مستخدم مش سيرفر، وإعادة قراءتها رخيصة).
+function invalidate(gid) {
+  pc = { t: 0, v: null };
+  grants.clear();
+  if (gid) { subs.delete(String(gid)); states.delete(String(gid)); }
+  else { subs.clear(); states.clear(); }
+}
+
+// مالك البوت: notify_user_id من لوحة المالك أو مالك تطبيق ديسكورد نفسه
+// (نفس مصدرين zownerentrance). أوامره ما تتقفلش بالاشتراك.
+let appOwners = null;
+async function isBotOwner(client, userId) {
+  if (!userId) return false;
+  try {
+    const p = await platform();
+    if (p.notify_user_id && String(p.notify_user_id) === String(userId)) return true;
+  } catch { /* تجاهل */ }
+  try {
+    if (client && appOwners === null) {
+      const app = client.application?.owner ? client.application : await client.application?.fetch?.();
+      const o = app?.owner;
+      const set = new Set();
+      if (o?.members) for (const m of o.members.values()) set.add(String(m.user ? m.user.id : m.id));
+      else if (o?.id) set.add(String(o.id));
+      if (set.size) appOwners = set;
+    }
+    return !!appOwners?.has(String(userId));
+  } catch { return false; }
+}
+
+module.exports = { BASIC_FREE_SERVICES, isBasicFree, ADVANCED_COMMANDS, isAdvancedCommand, FAMILY_SERVICE, COMMAND_SERVICE, familyGateDecision, familyGate, planTier, tierName, userOverride, LABELS, CATEGORY_FEATURE, COMMAND_FEATURE, PREMIUM_EXEMPT_PATHS, PREMIUM_EXEMPT_COMMANDS, featureForCommand, platform, subscription, state, hasAccess, isOn, ok, dashboardUrl, isGloballyDisabled, isRiskyRole, isRiskyRoleId, assertSafeRole, guardRoleGrant, invalidate, isBotOwner };

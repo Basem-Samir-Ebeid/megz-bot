@@ -6,17 +6,64 @@ const { PermissionFlagsBits, Events } = require('discord.js');
 const db = require('./db');
 const cfg = require('./config');
 const ops = require('./musicOps');
+const botRole = require('./botRole');
 const { embed } = require('./utils');
+
+// عيلة الموسيقى (main/pop/rock/jazz) بتشارك نفس الجداول: المفتاح بقى
+// (guild_id, bot_role) وbot_role = id البوت، فمفيش بوت بيكتب فوق حالة غيره
+// ولا بدء بوت بيمسح جلسات غيره (تدقيق 2026-12-29). الترحيل idempotent:
+// عمود جديد بقيمة 'main' للصفوف القديمة + تبديل المفتاح الأساسي من غير فقد
+// بيانات، وبيتعمل تحت advisory lock عشان إقلاع العيلة المتزامن ما يتصادمش.
+const myRole = () => botRole.me.id;
+const MUSIC_TABLES = {
+  music_state: 'state JSONB',
+  music_sessions: 'session JSONB',
+  music_request_panel: 'channel_id TEXT, message_id TEXT',
+};
+function migrateSql(table, cols) {
+  return [
+    `CREATE TABLE IF NOT EXISTS ${table} (
+       guild_id TEXT, bot_role TEXT NOT NULL DEFAULT 'main', ${cols},
+       updated_at TIMESTAMPTZ DEFAULT NOW(), PRIMARY KEY (guild_id, bot_role))`,
+    `ALTER TABLE ${table} ADD COLUMN IF NOT EXISTS bot_role TEXT NOT NULL DEFAULT 'main'`,
+    `UPDATE ${table} SET bot_role='main' WHERE bot_role IS NULL OR bot_role=''`,
+    `DO $$ DECLARE pk text; cols text;
+     BEGIN
+       SELECT conname,
+              (SELECT string_agg(a.attname, ',' ORDER BY k.ord)
+                 FROM unnest(conkey) WITH ORDINALITY AS k(attnum, ord)
+                 JOIN pg_attribute a ON a.attrelid = conrelid AND a.attnum = k.attnum)
+         INTO pk, cols
+         FROM pg_constraint
+        WHERE conrelid = '${table}'::regclass AND contype = 'p';
+       IF pk IS NOT NULL AND cols <> 'guild_id,bot_role' THEN
+         EXECUTE format('ALTER TABLE ${table} DROP CONSTRAINT %I', pk);
+         ALTER TABLE ${table} ADD PRIMARY KEY (guild_id, bot_role);
+       ELSIF pk IS NULL THEN
+         ALTER TABLE ${table} ADD PRIMARY KEY (guild_id, bot_role);
+       END IF;
+     END $$`,
+  ];
+}
+async function migrateMusicTables(q = db.q) {
+  // قفل استشاري على مستوى الجلسة حوالين الترحيل كله (اتصال واحد من الـpool)
+  if (q === db.q && db.pool) {
+    const client = await db.pool.connect();
+    try {
+      await client.query("SELECT pg_advisory_lock(hashtext('megz_music_tables'))");
+      try { for (const [t, cols] of Object.entries(MUSIC_TABLES)) for (const sql of migrateSql(t, cols)) await client.query(sql); }
+      finally { await client.query("SELECT pg_advisory_unlock(hashtext('megz_music_tables'))").catch(() => {}); }
+    } finally { client.release(); }
+    return;
+  }
+  for (const [t, cols] of Object.entries(MUSIC_TABLES)) for (const sql of migrateSql(t, cols)) await q(sql);
+}
 
 let tablesReady = null;
 function ensureTables() {
   if (!tablesReady) {
-    tablesReady = (async () => {
-      await db.q(`CREATE TABLE IF NOT EXISTS music_sessions (
-        guild_id TEXT PRIMARY KEY, session JSONB, updated_at TIMESTAMPTZ DEFAULT NOW())`);
-      await db.q(`CREATE TABLE IF NOT EXISTS music_request_panel (
-        guild_id TEXT PRIMARY KEY, channel_id TEXT, message_id TEXT, updated_at TIMESTAMPTZ DEFAULT NOW())`);
-    })().catch((e) => { tablesReady = null; console.error('[music-session] schema:', e.message); });
+    tablesReady = migrateMusicTables()
+      .catch((e) => { tablesReady = null; console.error('[music-session] schema:', e.message); });
   }
   return tablesReady;
 }
@@ -45,19 +92,19 @@ async function save(gid) {
     positionMs, volume: q.node.volume, repeatMode: q.repeatMode,
     filters, paused: q.node.isPaused(), savedAt: new Date().toISOString(),
   });
-  await db.q(`INSERT INTO music_sessions(guild_id, session, updated_at) VALUES($1,$2,NOW())
-              ON CONFLICT (guild_id) DO UPDATE SET session=EXCLUDED.session, updated_at=NOW()`,
-  [gid, JSON.stringify(session)]);
+  await db.q(`INSERT INTO music_sessions(guild_id, bot_role, session, updated_at) VALUES($1,$2,$3,NOW())
+              ON CONFLICT (guild_id, bot_role) DO UPDATE SET session=EXCLUDED.session, updated_at=NOW()`,
+  [gid, myRole(), JSON.stringify(session)]);
 }
 
 async function clearSession(gid) {
   await ensureTables();
-  await db.q('DELETE FROM music_sessions WHERE guild_id=$1', [gid]).catch(() => {});
+  await db.q('DELETE FROM music_sessions WHERE guild_id=$1 AND bot_role=$2', [gid, myRole()]).catch(() => {});
 }
 
 async function loadAllSessions() {
   await ensureTables();
-  const { rows } = await db.q('SELECT guild_id, session FROM music_sessions');
+  const { rows } = await db.q('SELECT guild_id, session FROM music_sessions WHERE bot_role=$1', [myRole()]);
   return rows.map((r) => ({ gid: r.guild_id, session: r.session }));
 }
 
@@ -229,18 +276,18 @@ async function resumeAll(client) {
 // ---------- لوحة روم الطلبات ----------
 async function getPanelRow(gid) {
   await ensureTables();
-  const { rows } = await db.q('SELECT * FROM music_request_panel WHERE guild_id=$1', [gid]);
+  const { rows } = await db.q('SELECT * FROM music_request_panel WHERE guild_id=$1 AND bot_role=$2', [gid, myRole()]);
   return rows[0] || null;
 }
 async function setPanelRow(gid, channelId, messageId) {
   await ensureTables();
-  await db.q(`INSERT INTO music_request_panel(guild_id,channel_id,message_id,updated_at) VALUES($1,$2,$3,NOW())
-              ON CONFLICT (guild_id) DO UPDATE SET channel_id=EXCLUDED.channel_id, message_id=EXCLUDED.message_id, updated_at=NOW()`,
-  [gid, channelId, messageId]);
+  await db.q(`INSERT INTO music_request_panel(guild_id,bot_role,channel_id,message_id,updated_at) VALUES($1,$2,$3,$4,NOW())
+              ON CONFLICT (guild_id, bot_role) DO UPDATE SET channel_id=EXCLUDED.channel_id, message_id=EXCLUDED.message_id, updated_at=NOW()`,
+  [gid, myRole(), channelId, messageId]);
 }
 async function clearPanelRow(gid) {
   await ensureTables();
-  await db.q('DELETE FROM music_request_panel WHERE guild_id=$1', [gid]).catch(() => {});
+  await db.q('DELETE FROM music_request_panel WHERE guild_id=$1 AND bot_role=$2', [gid, myRole()]).catch(() => {});
 }
 
 // ---------- التهيئة ----------
@@ -261,7 +308,8 @@ function init(client) {
 }
 
 module.exports = {
-  init, ensureTables, save, scheduleSave, clearSession, loadAllSessions,
+  init, ensureTables, migrateMusicTables, migrateSql, MUSIC_TABLES, myRole,
+  save, scheduleSave, clearSession, loadAllSessions,
   ensureOwner, isDJ, isAdmin, canControl, sessionOwnerId, DJ_DENY_MSG,
   requestSkip, resetVotes, listenerCount, applyFilter, rebuildQueue,
   autoplayNext, resumeAll, getPanelRow, setPanelRow, clearPanelRow,
