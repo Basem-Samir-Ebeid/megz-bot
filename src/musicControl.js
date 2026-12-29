@@ -33,11 +33,11 @@ async function publish(client, only) {
   for (const g of guilds) {
     const s = snapshot(g);
     if (s) {
-      await db.q(`INSERT INTO music_state(guild_id,state,updated_at) VALUES($1,$2,NOW())
-                  ON CONFLICT (guild_id) DO UPDATE SET state=EXCLUDED.state, updated_at=NOW()`, [g.id, JSON.stringify(s)]);
+      await db.q(`INSERT INTO music_state(guild_id,bot_role,state,updated_at) VALUES($1,$2,$3,NOW())
+                  ON CONFLICT (guild_id, bot_role) DO UPDATE SET state=EXCLUDED.state, updated_at=NOW()`, [g.id, botRole.me.id, JSON.stringify(s)]);
       published.add(g.id);
     } else if (published.has(g.id)) {
-      await db.q('DELETE FROM music_state WHERE guild_id=$1', [g.id]);
+      await db.q('DELETE FROM music_state WHERE guild_id=$1 AND bot_role=$2', [g.id, botRole.me.id]);
       published.delete(g.id);
     }
   }
@@ -52,8 +52,10 @@ function init(client, registerRaw) {
     }
     return fn(c, cmd);
   });
-  db.q(`CREATE TABLE IF NOT EXISTS music_state (guild_id TEXT PRIMARY KEY, state JSONB, updated_at TIMESTAMPTZ DEFAULT NOW())`)
-    .then(() => db.q('DELETE FROM music_state')) // حالة قديمة من قبل إعادة التشغيل
+  // ترحيل جداول الموسيقى لمفتاح (guild_id, bot_role) وبعدين مسح حالة
+  // البوت ده بس — بدء أي بوت عيلة ما يمسحش حالة غيره (تدقيق 2026-12-29)
+  session.ensureTables()
+    .then(() => db.q('DELETE FROM music_state WHERE bot_role=$1', [botRole.me.id]))
     .catch((e) => console.error('[music-control] schema:', e.message));
   let busy = false;
   setInterval(async () => {

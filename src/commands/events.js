@@ -73,6 +73,14 @@ async function command(i) {
     const data = core.embedData(ev, { going: [], maybe: [], no: [], waitlist: [] });
     const msg = await ch.send({ embeds: [toEmbed(data)], components: [rowFor(ev.id), hostRowFor(ev.id)] });
     await db.q('UPDATE events SET message_id=$1 WHERE id=$2', [msg.id, ev.id]);
+    // events.announcement_channel: إعلان في روم الإعلانات لو مضبوط ومختلف عن روم الحدث
+    if (c.announcement_channel && String(c.announcement_channel) !== String(ch.id)) {
+      const ann = i.guild.channels.cache.get(String(c.announcement_channel))
+        || await i.guild.channels.fetch(String(c.announcement_channel)).catch(() => null);
+      if (ann?.isTextBased?.()) {
+        await ann.send({ embeds: [toEmbed(data)], content: `📅 حدث جديد في ${ch} — سجّل حضورك من رسالة الحدث: ${msg.url}` }).catch(() => {});
+      }
+    }
     return i.reply({ embeds: [ok(`اتعمل الحدث **${title}** في ${ch} — اضغط حاضر/ربما/مش جاي من رسالة الحدث.`)], flags: EPH });
   }
 

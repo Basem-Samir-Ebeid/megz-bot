@@ -242,6 +242,13 @@ async function setSetting(gid, key, value) {
   await getSettings(gid);
   await q(`UPDATE guild_settings SET ${key}=$2 WHERE guild_id=$1`, [gid, value]);
   cache.delete(gid);
+  q("SELECT pg_notify('megz_config', $1)", [JSON.stringify({ guild_id: String(gid), service: 'guild_settings' })]).catch(() => {});
+}
+
+// إبطال كاش guild_settings عند وصول megz_config من الداشبورد
+function invalidateSettings(gid) {
+  if (gid) cache.delete(String(gid));
+  else cache.clear();
 }
 
 async function getUser(g, u) {
@@ -250,4 +257,4 @@ async function getUser(g, u) {
   return rows[0];
 }
 
-module.exports = { q, init, getSettings, setSetting, getUser, pool, withTransaction, isTransientDbError, poolMaxFor, applicationNameFor };
+module.exports = { q, init, getSettings, setSetting, getUser, pool, withTransaction, isTransientDbError, poolMaxFor, applicationNameFor, invalidateSettings };

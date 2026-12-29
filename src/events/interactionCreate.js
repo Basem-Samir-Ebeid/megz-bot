@@ -67,16 +67,24 @@ module.exports = {
           }
         }
         // الاشتراك + توقف الخدمة + الأوامر المعطّلة (من الداشبورد)
-        const feature = access.CATEGORY_FEATURE[eff.category];
+        // كل أمر مربوط بخدمته (فئة أو ربط صريح في access.COMMAND_FEATURE) —
+        // تدقيق 2026-12-29: 18 فئة كانت بره البوابة فتعطيل خدمتها ما كانش
+        // بيوقف أمرها. الاستثناءات الموثّقة في access.PREMIUM_EXEMPT_* ومالك
+        // البوت: ما يتقفلوش بالاشتراك بس، والتعطيل يفضل شغال عليهم.
+        const gatePath = effPath ? `${cmd.data.name} ${effPath}` : effName;
+        const gate = access.featureForCommand(effName, eff.category, gatePath, cmd.data.name);
+        const feature = gate?.feature;
         if (feature && i.guild && !allowedAlways && botRole.me.id !== 'pop') { // Pop مجاني دايمًا
-          const label = access.LABELS[feature];
+          const label = access.LABELS[feature] || feature;
           // Kill switch المنصة: الخدمة معطّلة عالميًا من إدارة المنصة (من غير أي استثناء)
           if (await access.isGloballyDisabled(feature)) {
             return gateReply({ embeds: [err('⛔ الخدمة دي معطّلة مؤقتاً من إدارة المنصة، هرجع قريب.')], flags: EPH });
           }
           const sub = i.isChatInputCommand() ? i.options.getSubcommand(false) : null;
           const advanced = access.isAdvancedCommand(effName, sub);
-          if (!(await access.hasAccess(i.guild.id, feature, i.user.id, { advanced }))) {
+          const premiumExempt = gate.premiumExempt
+            || (await access.isBotOwner(i.client, i.user.id).catch(() => false));
+          if (!premiumExempt && !(await access.hasAccess(i.guild.id, feature, i.user.id, { advanced }))) {
             const url = access.dashboardUrl(i.guild.id);
             const basicNote = access.isBasicFree(feature) ? ' الأساسي من الخدمة دي مجاني (لوحة تذاكر واحدة / حماية أساسية)، والمتقدم بس للمشتركين.' : '';
             return gateReply({ embeds: [err(`👑 ${advanced ? 'الجزء المتقدم من خدمة' : 'خدمة'} **${label}** متاح للمشتركين فقط.${basicNote}${url ? `\nللاشتراك: ${url}` : ''}`)], flags: EPH });

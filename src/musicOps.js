@@ -79,6 +79,10 @@ function parseBlockList(v) {
 // الأغاني: عنوان أو رابط. الفنانين: اسم الفنان أو العنوان. الكلمات: العنوان.
 function blockedReason(track, mc) {
   if (!track || !mc) return null;
+  // music.sources_off (كان وهميًا — تدقيق 2026-12-29): مصدر مقفول من
+  // الداشبورد = المقطع محظور في كل مسارات التشغيل اللي بتعدي هنا
+  const srcOff = require('./musicSources').blockedSource(track, mc);
+  if (srcOff) return { kind: 'source', term: require('./musicSources').sourceLabel(srcOff) };
   const title = normalizeMusicText(track.title);
   const author = normalizeMusicText(track.author);
   const url = String(track.url || '').toLowerCase();
@@ -94,7 +98,7 @@ function blockedReason(track, mc) {
     || hit(mc.blocked_artists, [author, title], 'artist')
     || hit(mc.blocked_words, [title], 'word');
 }
-const BLOCK_KIND_AR = { song: 'الأغنية دي', artist: 'الفنان ده', word: 'الكلمة دي في العنوان' };
+const BLOCK_KIND_AR = { song: 'الأغنية دي', artist: 'الفنان ده', word: 'الكلمة دي في العنوان', source: 'مصدر التشغيل ده مقفول في السيرفر' };
 function blockedMessage(track, reason) {
   const what = BLOCK_KIND_AR[reason?.kind] || 'المقطع ده';
   return `🚫 مش هقدر أشغّل **${track?.title || 'المقطع ده'}** لأن ${what} (${reason?.term || ''}) في قائمة الحظر بتاعة السيرفر.`;

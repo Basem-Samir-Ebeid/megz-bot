@@ -131,13 +131,18 @@ async function buildSnapshot(guild, opts = {}) {
   data.roles = collValues(guild.roles?.cache).map(roleToSnapshot).sort((a, b) => b.position - a.position);
   data.channels = collValues(guild.channels?.cache).filter((c) => c && CH_TYPES.has(c.type)).map(channelToSnapshot)
     .sort((a, b) => (a.type === 4 ? -1 : 0) - (b.type === 4 ? -1 : 0) || a.position - b.position);
-  data.emojis = collValues(guild.emojis?.cache).map((e) => ({ id: e.id, name: e.name, animated: !!e.animated, url: e.url || null }));
+  // include_emojis=false: اللقطة من غير إيموجي (الوضع الخفيف للحالة الحالية
+  // بيحتفظ بيها دايمًا عشان تخطيط الحذف ما يبقاش غلط)
+  data.emojis = (!opts.light && bc.include_emojis === false) ? []
+    : collValues(guild.emojis?.cache).map((e) => ({ id: e.id, name: e.name, animated: !!e.animated, url: e.url || null }));
   try { data.settings = await snapshotSettings(guild.id); } catch (e) { console.error('[backup:settings]', e.message); data.settings = null; }
   if (opts.light) return data; // للحالة الحالية قبل التخطيط: من غير حظر/أعضاء (بيتجابوا عند الحاجة بس)
-  try {
+  if (bc.include_bans === false) data.bans = [];
+  else try {
     const bans = await guild.bans.fetch();
     data.bans = collValues(bans).slice(0, 1000).map((b) => ({ user_id: b.user.id, username: b.user.username || b.user.tag || '', reason: b.reason || null }));
   } catch { data.bans = []; }
+  if (bc.include_members === false) { data.members = []; return data; }
   try {
     const members = await guild.members.fetch();
     const cap = Math.max(1, Number(bc.member_cap) || 2000);
@@ -193,6 +198,27 @@ function typedConfirmOk(guildName, payload, bc) {
   const need = !!payload?.delete_extra || (bc?.require_typed_confirm && payload?.mode === 'full');
   if (!need) return true;
   return String(payload?.confirm_name || '').trim() === String(guildName || '').trim();
+}
+
+// إعدادات الداشبورد backup.restore_preset/include_* كانت وهمية (تدقيق
+// 2026-12-29): الـpreset المضبوط بيبقى الافتراضي لو الأمر ما حددش preset/
+// mode/components، وinclude_bans/members/emojis=false بتشيل المكوّن من
+// الاستعادة والمعاينة (واختيار صريح في payload بيسبق الإعداد دايمًا).
+function effectivePayload(payload, bc) {
+  const p = { ...(payload || {}) };
+  if (!p.preset && !p.mode && !(Array.isArray(p.components) && p.components.length) && bc?.restore_preset) {
+    p.preset = bc.restore_preset;
+  }
+  return p;
+}
+function applyIncludeConfig(components, bc, payload) {
+  // اختيار مكوّنات صريح في أمر الاستعادة بيسبق إعداد include_* الدائم
+  if (Array.isArray(payload?.components) && payload.components.length) return components;
+  const drop = new Set();
+  if (bc?.include_bans === false) drop.add('bans');
+  if (bc?.include_members === false) drop.add('members');
+  if (bc?.include_emojis === false) drop.add('emojis');
+  return components.filter((c) => !drop.has(c));
 }
 
 // ---------- اختيار المكوّنات ----------
@@ -672,9 +698,10 @@ async function runRestore(guild, data, cmd, { backupId = null } = {}) {
   guardDestructive(guild, cmd, payload);
   const bc0 = await backupCfg(guild.id);
   if (!typedConfirmOk(guild.name, payload, bc0)) throw new Error(`للتأكيد اكتب اسم السيرفر بالظبط في confirm_name: «${guild.name}»`);
-  const preset = presetOf(payload);
-  const mode = payload.mode ? (payload.mode === 'full' ? 'full' : 'merge') : (preset?.mode || 'merge');
-  const components = selectComponents(payload);
+  const effPayload = effectivePayload(payload, bc0);
+  const preset = presetOf(effPayload);
+  const mode = effPayload.mode ? (effPayload.mode === 'full' ? 'full' : 'merge') : (preset?.mode || 'merge');
+  const components = applyIncludeConfig(selectComponents(effPayload), bc0, payload);
   // الاستعادة العميقة (كاملة/حذف زائد/مكوّنات أعمق من البنية) Prime فأعلى
   const deep = mode === 'full' || !!payload.delete_extra || components.some((c) => !LEGACY_COMPONENTS.includes(c));
   if (deep) {
@@ -739,8 +766,10 @@ function init(client, register) {
     const guild = getGuild(c, cmd);
     const payload = cmd.payload || {};
     const data = await load(guild.id, payload.backup_id, payload.source_guild_id);
-    const mode = payload.mode ? (payload.mode === 'full' ? 'full' : 'merge') : (presetOf(payload)?.mode || 'merge');
-    const components = selectComponents(payload);
+    const bc = await backupCfg(guild.id);
+    const effPayload = effectivePayload(payload, bc);
+    const mode = effPayload.mode ? (effPayload.mode === 'full' ? 'full' : 'merge') : (presetOf(effPayload)?.mode || 'merge');
+    const components = applyIncludeConfig(selectComponents(effPayload), bc, payload);
     const cur = await currentState(guild, { bans: components.includes('bans'), members: components.includes('members') });
     cur.guildProps = (await buildSnapshot(guild, { light: true })).guild;
     const plan = buildPlan(data, cur, { mode, components, deleteExtra: !!payload.delete_extra });
@@ -927,5 +956,5 @@ function init(client, register) {
 module.exports = {
   init,
   // مُصدَّرة للاختبارات والأدوات الخارجية
-  buildPlan, buildRevertPlan, buildSnapshot, toTemplateData, selectComponents, messagesToHtml, channelToSnapshot, roleToSnapshot, planSize, PRESETS, presetOf, tierLimits, typedConfirmOk, runRestore,
+  buildPlan, buildRevertPlan, buildSnapshot, toTemplateData, selectComponents, effectivePayload, applyIncludeConfig, messagesToHtml, channelToSnapshot, roleToSnapshot, planSize, PRESETS, presetOf, tierLimits, typedConfirmOk, runRestore,
 };

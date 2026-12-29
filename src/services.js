@@ -31,7 +31,7 @@ async function load(gid) {
   cache.set(gid, v);
   return v;
 }
-const invalidate = (gid) => cache.delete(gid);
+const invalidate = (gid) => { if (gid) cache.delete(String(gid)); else cache.clear(); };
 
 // الثريد بياخد قواعد القناة الأم
 const chanId = (channel, fallback) => (channel?.isThread?.() ? channel.parentId : channel?.id) || fallback;

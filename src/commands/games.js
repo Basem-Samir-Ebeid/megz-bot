@@ -505,7 +505,10 @@ module.exports = [
     data: cmd('quote-tweet', 'اعمل رسالة بشكل تويتة').addStringOption((o) => o.setName('text').setDescription('النص').setRequired(true).setMaxLength(280)),
     async execute(i) {
       const n = () => Math.floor(Math.random() * 900) + 10;
-      const e = embed(i.options.getString('text'), `${i.member.displayName} @${i.user.username}`).setThumbnail(i.user.displayAvatarURL()).setFooter({ text: `💬 ${n()}   🔁 ${n()}   ❤️ ${n()}` }).setColor(0x1d9bf0);
+      // fun.tweet_name من الداشبورد: اسم عرض ثابت للتويتة بدل اسم العضو لو مضبوط
+      const c = await cfg.get(i.guild.id, 'fun').catch(() => ({}));
+      const name = String(c.tweet_name || '').trim().slice(0, 50) || i.member.displayName;
+      const e = embed(i.options.getString('text'), `${name} @${i.user.username}`).setThumbnail(i.user.displayAvatarURL()).setFooter({ text: `💬 ${n()}   🔁 ${n()}   ❤️ ${n()}` }).setColor(0x1d9bf0);
       return i.reply({ embeds: [e] });
     },
   },

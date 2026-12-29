@@ -89,6 +89,27 @@ async function tick(client) {
   for (const cmd of rows) runCommand(client, cmd); // من غير انتظار: الفحص ما يتعطّلش
 }
 
+// إبطال كاش الإعدادات/المنصة عند حفظ الداشبورد: pg_notify('megz_config',
+// '{"guild_id":"...","service":"..."}') — الحقلين اختياريين، وغيابهما أو
+// payload مش JSON = إبطال كامل (آمن). بيشتغل على نفس اتصال LISTEN بتاع
+// bot_commands فمفيش اتصالات زيادة فوق حد Supabase (22/50).
+function handleConfigNotify(payload) {
+  let gid = null, service = null;
+  try {
+    const p = JSON.parse(String(payload || ''));
+    if (p && typeof p === 'object') {
+      gid = p.guild_id ? String(p.guild_id) : null;
+      service = p.service ? String(p.service) : null;
+    }
+  } catch { /* payload فاضي/مش JSON = إبطال كامل */ }
+  try { require('./config').invalidate(gid, service); } catch { /* ignore */ }
+  try { require('./access').invalidate(gid); } catch { /* ignore */ }
+  try { db.invalidateSettings(gid); } catch { /* ignore */ }
+  try { require('./services').invalidate(gid); } catch { /* ignore */ }
+  try { require('./stream').invalidateConfig(gid); } catch { /* ignore */ }
+  return { gid, service };
+}
+
 async function startBridge(client) {
   try {
     await db.q(`CREATE TABLE IF NOT EXISTS bot_commands (
@@ -171,16 +192,20 @@ async function startBridge(client) {
     };
     listener.on('error', (e) => reconnect(e.message));
     listener.on('end', () => reconnect('connection ended'));
-    listener.on('notification', () => { poll(); });
+    listener.on('notification', (msg) => {
+      if (msg.channel === 'megz_config') handleConfigNotify(msg.payload);
+      else poll();
+    });
     try {
       await listener.connect();
       await listener.query('LISTEN megz_bot_commands');
+      await listener.query('LISTEN megz_config');
       listenDelay = 5000;
-      console.log('[bridge] LISTEN megz_bot_commands جاهز');
+      console.log('[bridge] LISTEN megz_bot_commands + megz_config جاهز');
       poll(); // أي أوامر اتراكمت أثناء الوقعة
     } catch (e) { reconnect(e.message); }
   };
   connectListener();
 }
 
-module.exports = { startBridge, register, CLAIM_SQL, claimCommands };
+module.exports = { startBridge, register, CLAIM_SQL, claimCommands, handleConfigNotify };
