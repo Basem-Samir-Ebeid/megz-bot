@@ -30,6 +30,8 @@ module.exports = {
       // i.member ممكن ييجي كائن خام من Discord (العضو مش في الكاش) من غير
       // .voice/.roles.cache/.permissions.has — بنجيب العضو الحقيقي مرة واحدة
       // هنا عشان كل الأوامر والأزرار تشتغل على GuildMember كامل
+      // جلب العضو وقراءة إعدادات المنصة مستقلين: يمشوا بالتوازي بدل جولتين
+      const platformP = i.guild ? access.platform().catch(() => null) : Promise.resolve(null);
       if (i.guild && i.member && !i.member.voice) {
         const real = await i.guild.members.fetch(i.user.id).catch(() => null);
         if (real) i.member = real;
@@ -47,7 +49,7 @@ module.exports = {
         const allowedAlways = sv.ALWAYS_ALLOWED.has(cmd.data.name) || sv.ALWAYS_ALLOWED.has(effName);
         // وضع الصيانة (من لوحة المالك): الأوامر بتتوقف برسالة الصيانة — ما عدا help/ping ومالك البوت
         if (i.guild && !allowedAlways) {
-          const mp = await access.platform().catch(() => null);
+          const mp = await platformP;
           if (mp?.maintenance_on) {
             const bypass = String(mp.notify_user_id || '') === i.user.id
               || (await access.userOverride(i.user.id, '*').catch(() => null)) === 'allow';
@@ -76,6 +78,14 @@ module.exports = {
         const feature = gate?.feature;
         if (feature && i.guild && !allowedAlways && botRole.me.id !== 'pop') { // Pop مجاني دايمًا
           const label = access.LABELS[feature] || feature;
+          // قراءات البوابة مستقلة: تبدأ كلها دلوقتي بالتوازي، والقرارات
+          // تتطبق بنفس الترتيب والرسائل تحت (kill switch ثم اشتراك ثم تعطيل)
+          const stateP = access.state(i.guild.id).catch(() => ({}));
+          const chanService = sv.CATEGORY_SERVICE[eff.category];
+          const chanP = chanService
+            ? sv.isEnabled(i.guild.id, sv.chanId(i.channel, i.channelId), chanService).catch(() => true)
+            : Promise.resolve(true);
+          void chanP; // تسخين كاش القنوات بالتوازي، والفحص الفعلي تحت من الكاش
           // Kill switch المنصة: الخدمة معطّلة عالميًا من إدارة المنصة (من غير أي استثناء)
           if (await access.isGloballyDisabled(feature)) {
             return gateReply({ embeds: [err('⛔ الخدمة دي معطّلة مؤقتاً من إدارة المنصة، هرجع قريب.')], flags: EPH });
@@ -89,7 +99,7 @@ module.exports = {
             const basicNote = access.isBasicFree(feature) ? ' الأساسي من الخدمة دي مجاني (لوحة تذاكر واحدة / حماية أساسية)، والمتقدم بس للمشتركين.' : '';
             return gateReply({ embeds: [err(`👑 ${advanced ? 'الجزء المتقدم من خدمة' : 'خدمة'} **${label}** متاح للمشتركين فقط.${basicNote}${url ? `\nللاشتراك: ${url}` : ''}`)], flags: EPH });
           }
-          const st = (await access.state(i.guild.id))[feature];
+          const st = (await stateP)[feature];
           if (st?.enabled === false) return gateReply({ embeds: [err(`خدمة **${label}** متوقفة حاليًا من لوحة التحكم.`)], flags: EPH });
           const disabled = st?.disabled_commands || [];
           if (disabled.includes(cmd.data.name) || disabled.includes(effName)

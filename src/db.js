@@ -30,7 +30,7 @@ const pool = new Pool({
   // الأطول بتخلي الاتصالات دافية بدل فتح اتصال جديد كل شوية.
   keepAlive: true,
   keepAliveInitialDelayMillis: 10000,
-  idleTimeoutMillis: 30000,
+  idleTimeoutMillis: 300000, // 5 دقايق: قفل 30 ثانية كان بيخلي أول أمر بعد خمول يدفع فتح اتصال جديد
 });
 pool.on('error', (e) => console.error('[pg]', e.message));
 
@@ -217,12 +217,16 @@ async function init() {
 }
 
 const cache = new Map();
+const settingsFlight = new Map();
 async function getSettings(gid) {
   const c = cache.get(gid);
   if (c && Date.now() - c.t < 300000) return c.v; // تخفيض Neon: كاش 5 دقايق
+  if (settingsFlight.has(gid)) return settingsFlight.get(gid);
+  const p = (async () => {
   try {
-    await q('INSERT INTO guild_settings(guild_id) VALUES($1) ON CONFLICT DO NOTHING', [gid]);
-    const { rows } = await q('SELECT * FROM guild_settings WHERE guild_id=$1', [gid]);
+    // استعلام واحد بدل INSERT ثم SELECT: upsert بيرجع الصف جاهز
+    const { rows } = await q(
+      'INSERT INTO guild_settings(guild_id) VALUES($1) ON CONFLICT (guild_id) DO UPDATE SET guild_id=EXCLUDED.guild_id RETURNING *', [gid]);
     cache.set(gid, { v: rows[0], t: Date.now() });
     return rows[0];
   } catch (e) {
@@ -233,6 +237,9 @@ async function getSettings(gid) {
     cache.set(gid, { v, t: Date.now() - 300000 + 30000 });
     return v;
   }
+  })().finally(() => settingsFlight.delete(gid));
+  settingsFlight.set(gid, p);
+  return p;
 }
 
 const KEYS = ['welcome_channel', 'welcome_message', 'leave_channel', 'autorole', 'log_channel',
