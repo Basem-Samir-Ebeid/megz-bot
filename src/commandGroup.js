@@ -188,7 +188,7 @@ function makeGroup({ name, description, items, extraGroups = {} }) {
       if (!r) return i.reply({ embeds: [err('الفرع ده مش موجود.')], flags: EPH }).catch(() => {});
       // فرض صلاحية Discord الافتراضية بتاعة الأمر الأصلي (الفروع مبتدعمهاش)
       if (r.perms && i.guild && i.memberPermissions && !i.memberPermissions.has(BigInt(r.perms))) {
-        const missing = i.memberPermissions.missing(BigInt(r.perms)).map((n) => PERM_LABELS[n] || n);
+        const missing = typeof i.memberPermissions.missing === 'function' ? i.memberPermissions.missing(BigInt(r.perms)).map((n) => PERM_LABELS[n] || n) : [];
         return i.reply({ embeds: [err(missing.length ? `الأمر ده محتاج صلاحية: ${missing.join('، ')}.` : 'الأمر ده محتاج صلاحية إدارية مش معاك.')], flags: EPH }).catch(() => {});
       }
       return r.item.execute(i);

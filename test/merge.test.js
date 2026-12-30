@@ -82,9 +82,9 @@ test('routing: /mod ban بيوصل لهاندلر ban (هدف = النفس)', as
 
 test('routing: /mod ban بيترفض من غير صلاحية BanMembers', async () => {
   const { i, calls } = fakeInteraction({ sub: 'ban', user: { id: '333', tag: 'x#1' } });
-  i.memberPermissions = { has: () => false };
+  i.memberPermissions = { has: () => false, missing: () => ['BanMembers'] };
   await mod.execute(i);
-  assert.ok(text(calls).includes('معندكش الصلاحية'), 'متوقع فرض صلاحية الأمر الأصلي');
+  assert.ok(text(calls).includes('Ban Members'), 'متوقع تسمية الصلاحية المطلوبة في رسالة الرفض');
 });
 
 test('routing: /eco balance بيوصل لهاندلر balance', async () => {
