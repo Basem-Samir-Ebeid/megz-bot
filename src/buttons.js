@@ -92,7 +92,7 @@ async function findPanel(gid, id) {
 // ===== التقديمات =====
 const staff = (i) => i.member.permissions.has(P.ManageRoles) || i.member.permissions.has(P.ManageGuild);
 const decide = (accept) => async (i) => {
-  if (!staff(i)) return i.reply({ embeds: [err('للإدارة بس.')], flags: EPH });
+  if (!staff(i)) return i.reply({ embeds: [err('للإدارة بس (صلاحية إدارة الرتب Manage Roles أو إدارة السيرفر Manage Server).')], flags: EPH });
   const uid = i.customId.split(':')[1];
   const a = await cfg.get(i.guild.id, 'applications');
   const member = await i.guild.members.fetch(uid).catch(() => null);
@@ -128,7 +128,7 @@ Object.assign(buttons, {
 Object.assign(buttons, {
   async quar(i) {
     if (!i.member.permissions.has(P.ManageRoles) && !i.member.permissions.has(P.ManageGuild)) {
-      return i.reply({ embeds: [err('فك الحجر للإدارة بس.')], flags: EPH });
+      return i.reply({ embeds: [err('فك الحجر للإدارة بس (صلاحية إدارة الرتب Manage Roles أو إدارة السيرفر Manage Server).')], flags: EPH });
     }
     const uid = i.customId.split(':')[1];
     const plus = require('./protectionPlus');

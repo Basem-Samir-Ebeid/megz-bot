@@ -86,7 +86,7 @@ const decide = (accept) => async (i) => {
     const { rows: [r] } = await db.q('SELECT * FROM color_requests WHERE id=$1 AND guild_id=$2', [id, i.guild.id]);
     if (!r) return i.followUp({ embeds: [err('الطلب مش موجود.')], flags: EPH });
     const panel = await panelOf(i.guild.id, r.panel_id);
-    if (!isStaff(i, panel)) return i.followUp({ embeds: [err('للإدارة بس.')], flags: EPH });
+    if (!isStaff(i, panel)) return i.followUp({ embeds: [err('للإدارة بس (صلاحية إدارة الرتب Manage Roles أو إدارة السيرفر Manage Server أو رتبة الموافقة).')], flags: EPH });
     if (r.status !== 'pending') return i.followUp({ embeds: [err('الطلب ده اتقرر فيه قبل كده.')], flags: EPH });
     if (Date.now() - new Date(r.created_at).getTime() > TTL_MS) {
       await db.q("UPDATE color_requests SET status='expired', decided_at=now() WHERE id=$1", [id]);

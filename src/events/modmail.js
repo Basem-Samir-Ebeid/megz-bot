@@ -135,7 +135,7 @@ async function onInteraction(i) {
     if (!t) return i.reply({ content: 'المحادثة دي مقفولة بالفعل.', flags: 64 }).catch(() => {});
     const c = await cfg.get(t.guild_id, 'modmail');
     const can = i.member.permissions.has(P.ManageChannels) || (c.staff_role && i.member.roles.cache.has(c.staff_role));
-    if (!can) return i.reply({ content: 'للإدارة بس.', flags: 64 }).catch(() => {});
+    if (!can) return i.reply({ content: 'للإدارة بس (صلاحية إدارة الرومات Manage Channels أو رتبة الطاقم).', flags: 64 }).catch(() => {});
     await i.deferReply({ flags: 64 }).catch(() => {});
     await db.q('UPDATE modmail_threads SET closed=true WHERE channel_id=$1', [t.channel_id]);
     const text = await transcript(i.channel);

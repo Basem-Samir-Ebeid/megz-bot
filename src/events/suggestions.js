@@ -84,7 +84,7 @@ async function onInteraction(i) {
     else await db.q('INSERT INTO suggestion_votes(sid,user_id,vote) VALUES($1,$2,$3) ON CONFLICT (sid,user_id) DO UPDATE SET vote=$3', [s.id, i.user.id, v]);
     return i.update(render(s, c, await counts(s.id)));
   }
-  if (!isStaff(i.member, c)) return i.reply({ content: 'القرار للإدارة بس.', ephemeral: true });
+  if (!isStaff(i.member, c)) return i.reply({ content: 'القرار للإدارة بس (صلاحية إدارة السيرفر Manage Server أو رتبة الطاقم).', ephemeral: true });
   const status = action === 'ok' ? 'approved' : 'denied';
   await db.q('UPDATE suggestions SET status=$2, decided_by=$3 WHERE id=$1', [s.id, status, i.user.id]);
   s.status = status;
