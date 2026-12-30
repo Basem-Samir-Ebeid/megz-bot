@@ -4,6 +4,7 @@ const { SlashCommandBuilder: B, InteractionContextType } = require('discord.js')
 const db = require('../db');
 const api = require('../gamesApi');
 const { embed, ok, err, EPH } = require('../utils');
+const { gamingMessage } = require('../serviceStatus');
 
 const category = '🕹️ الألعاب';
 const guildOnly = (b) => b.setContexts(InteractionContextType.Guild);
@@ -38,16 +39,7 @@ async function setLink(uid, fields) {
 
 function apiErrorReply(i, e, service) {
   console.warn(`[gaming:${service}]`, e.code || '', e.message);
-  const msgs = {
-    nokey: service === 'lol'
-      ? 'خدمة League of Legends لسه مش مفعّلة: صاحب البوت محتاج يضيف RIOT_API_KEY في ملف .env بتاع البوت.'
-      : 'خدمة Steam لسه مش مفعّلة: صاحب البوت محتاج يضيف STEAM_API_KEY في ملف .env بتاع البوت.',
-    badkey: 'مفتاح الـ API بتاع الخدمة مش شغال أو منتهي، صاحب البوت محتاج يجدده.',
-    notfound: 'مش لاقي الحساب ده، اتأكد من الاسم والمنطقة وحاول تاني.',
-    badinput: 'الصيغة غلط، جرّب زي المثال اللي في وصف الخيار.',
-    ratelimit: 'الخدمة مشغولة دلوقتي (حد الطلبات)، جرّب بعد دقيقة.',
-  };
-  return i.editReply({ embeds: [err(msgs[e.code] || 'الخدمة مش بترد دلوقتي، جرّب بعد شوية.')] });
+  return i.editReply({ embeds: [err(gamingMessage(service, e.code))] });
 }
 
 const REGION_CHOICES = [

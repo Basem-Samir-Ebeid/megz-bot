@@ -44,6 +44,7 @@ function ensure() {
       await db.q(`CREATE TABLE IF NOT EXISTS econ_bank (
         guild_id TEXT, user_id TEXT, balance BIGINT DEFAULT 0,
         PRIMARY KEY (guild_id, user_id))`);
+      await db.q('ALTER TABLE econ_bank ADD COLUMN IF NOT EXISTS last_interest_at TIMESTAMPTZ').catch(() => {});
       await db.q(`CREATE TABLE IF NOT EXISTS econ_claims (
         guild_id TEXT, user_id TEXT, kind TEXT, last_at TIMESTAMPTZ, streak INTEGER DEFAULT 0,
         PRIMARY KEY (guild_id, user_id, kind))`);
@@ -346,6 +347,7 @@ async function activeBoost(gid, uid) {
 // ===== البنك (رصيد منفصل في econ_bank — آمن من السرقة، والتحويلات بتحافظ على الإجمالي) =====
 async function bankBalance(gid, uid) {
   await ensure();
+  await settleBankInterest(gid, uid).catch(() => {});
   await db.q('INSERT INTO econ_bank(guild_id,user_id) VALUES($1,$2) ON CONFLICT DO NOTHING', [gid, uid]);
   const { rows: [b] } = await db.q('SELECT balance FROM econ_bank WHERE guild_id=$1 AND user_id=$2', [gid, uid]);
   return Number(b?.balance) || 0;
@@ -357,11 +359,13 @@ async function bankDeposit(gid, uid, amt) {
   if (ec.bank_enabled === false) throw new Error('البنك مقفول في السيرفر ده.');
   amt = Math.floor(Number(amt) || 0);
   if (amt <= 0) throw new Error('المبلغ لازم يكون أكبر من صفر.');
+  await settleBankInterest(gid, uid).catch(() => {}); // الفايدة المستحقة قبل ما الرصيد يتغير
   await db.getUser(gid, uid);
   return db.withTransaction(async (client) => {
     if (!(await debitGuarded(gid, uid, amt, client))) throw new Error('رصيد محفظتك مش كفاية.');
-    await client.query(`INSERT INTO econ_bank(guild_id,user_id,balance) VALUES($1,$2,$3)
-      ON CONFLICT (guild_id,user_id) DO UPDATE SET balance=econ_bank.balance+EXCLUDED.balance`, [gid, uid, amt]);
+    await client.query(`INSERT INTO econ_bank(guild_id,user_id,balance,last_interest_at) VALUES($1,$2,$3,NOW())
+      ON CONFLICT (guild_id,user_id) DO UPDATE SET balance=econ_bank.balance+EXCLUDED.balance,
+        last_interest_at=COALESCE(econ_bank.last_interest_at, NOW())`, [gid, uid, amt]);
     await ledger(gid, uid, -amt, 'bank_deposit', null, client);
     return amt;
   });
@@ -371,6 +375,7 @@ async function bankWithdraw(gid, uid, amt) {
   await ensure();
   amt = Math.floor(Number(amt) || 0);
   if (amt <= 0) throw new Error('المبلغ لازم يكون أكبر من صفر.');
+  await settleBankInterest(gid, uid).catch(() => {});
   await db.getUser(gid, uid);
   return db.withTransaction(async (client) => {
     await client.query('INSERT INTO econ_bank(guild_id,user_id) VALUES($1,$2) ON CONFLICT DO NOTHING', [gid, uid]);
@@ -385,6 +390,65 @@ async function netWorth(gid, uid) {
   const w = await wallet(gid, uid);
   const b = await bankBalance(gid, uid);
   return { wallet: w, bank: b, net: w + b };
+}
+
+// ===== فوائد البنك (bank_interest_*) — كانت إعدادات وهمية (تدقيق 2026-12-29) =====
+// نسبة يومية مركّبة على رصيد البنك، بسقف bank_interest_cap_percent في اليوم
+// (0 = من غير سقف إضافي) وسقف أمان مطلق 25%/يوم، وتجميع لحد 30 يوم لو
+// البوت وقف. الحساب نقي وقابل للاختبار؛ التطبيق ذرّي لكل صف (تحديث مشروط
+// بقيمة last_interest_at القديمة) فمفيش دفع مزدوج لو جولتين اتزامنوا.
+function interestFor(balance, dailyPercent, capPercent, elapsedMs) {
+  const bal = Math.floor(Number(balance) || 0);
+  let rate = Number(dailyPercent) || 0;
+  const cap = Number(capPercent) || 0;
+  if (cap > 0) rate = Math.min(rate, cap);
+  rate = Math.max(0, Math.min(rate, 25));
+  const days = Math.min(30, Math.floor((Number(elapsedMs) || 0) / DAY));
+  if (bal <= 0 || rate <= 0 || days < 1) return { interest: 0, days: 0, rate };
+  const interest = Math.floor(bal * (Math.pow(1 + rate / 100, days) - 1) + 1e-9);
+  return { interest, days, rate };
+}
+async function settleBankInterest(gid, uid) {
+  await ensure();
+  const ec = await cfg.get(gid, 'economy').catch(() => ({}));
+  if (!ec.bank_interest_enabled || ec.bank_enabled === false) return 0;
+  const { rows: [b] } = await db.q('SELECT balance, last_interest_at FROM econ_bank WHERE guild_id=$1 AND user_id=$2', [gid, uid]);
+  if (!b) return 0;
+  if (!b.last_interest_at) { // أول مرة: نبدأ العد من دلوقتي، مفيش فوائد بأثر رجعي
+    await db.q('UPDATE econ_bank SET last_interest_at=NOW() WHERE guild_id=$1 AND user_id=$2 AND last_interest_at IS NULL', [gid, uid]);
+    return 0;
+  }
+  const elapsed = Date.now() - new Date(b.last_interest_at).getTime();
+  const { interest, days } = interestFor(b.balance, ec.bank_interest_daily_percent, ec.bank_interest_cap_percent, elapsed);
+  if (interest < 1 || days < 1) return 0; // سيب العدّاد: الرصيد الصغير بيجمّع لحد ما الفايدة تبقى ≥1
+  const r = await db.q(
+    `UPDATE econ_bank SET balance=balance+$3,
+       last_interest_at = last_interest_at + ($4 || ' days')::interval
+     WHERE guild_id=$1 AND user_id=$2 AND last_interest_at=$5 RETURNING balance`,
+    [gid, uid, interest, String(days), b.last_interest_at]);
+  if (!r.rowCount) return 0; // جولة تانية سبقتنا
+  await ledger(gid, uid, interest, 'bank_interest', `${days}d`);
+  return interest;
+}
+// جولة دورية (من jobs كل ساعة على الأساسي): كل سيرفر مفعّل الفوائد بس
+async function bankInterestSweep() {
+  await ensure();
+  const { rows } = await db.q('SELECT DISTINCT guild_id FROM econ_bank WHERE balance > 0');
+  let paid = 0, users = 0;
+  for (const { guild_id: gid } of rows) {
+    const ec = await cfg.get(gid, 'economy').catch(() => ({}));
+    if (!ec.bank_interest_enabled || ec.bank_enabled === false) continue;
+    const access = require('../access');
+    if (!(await access.ok(gid, 'economy').catch(() => false))) continue;
+    const { rows: accts } = await db.q(
+      "SELECT user_id FROM econ_bank WHERE guild_id=$1 AND balance > 0 AND (last_interest_at IS NULL OR last_interest_at <= NOW() - INTERVAL '1 day') LIMIT 500", [gid]);
+    for (const a of accts) {
+      const got = await settleBankInterest(gid, a.user_id).catch(() => 0);
+      if (got > 0) { paid += got; users++; }
+    }
+  }
+  if (paid) console.log(`[bank-interest] اتدفع ${paid} عملة فوائد لـ${users} عضو`);
+  return { paid, users };
 }
 
 // ===== المطالبات: يومية (نفس بوابة /daily الأساسية) + أسبوعية/شهرية + سلسلة =====
@@ -543,7 +607,7 @@ module.exports = {
   init,
   ensure, ensureGuild, listItems, getItem, inventoryOf,
   buyItem, sellItem, useItem, activeBoost,
-  wallet, bankBalance, bankDeposit, bankWithdraw, netWorth,
+  wallet, bankBalance, bankDeposit, bankWithdraw, netWorth, interestFor, settleBankInterest, bankInterestSweep,
   claimDaily, claimPeriodic, getStreak, tryCooldown, rob,
   credit, debitUpTo, dueRoleGrants, markGrantDone, hasOtherGrant,
   syncCustomItems, createItem, setItemActive, listAllItems,

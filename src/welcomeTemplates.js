@@ -515,13 +515,13 @@
     ctx.textBaseline = 'alphabetic'; ctx.shadowColor = 'rgba(0,0,0,.6)'; ctx.shadowBlur = 6;
     ctx.textAlign = 'left';
     if (!s.info) {
-      ctx.fillStyle = ac; ctx.fillText(fitLine(ctx, title, 30, 700, 420, font, 18), 512, 168);
-      ctx.fillStyle = tc; ctx.fillText(fitLine(ctx, name, 54, 400, 420, font, 26), 510, 232);
-      ctx.fillStyle = 'rgba(219,228,242,.75)'; ctx.fillText(fitLine(ctx, sub, 25, 400, 420, font, 16), 512, 282);
+      ctx.fillStyle = ac; ctx.fillText(fitLine(ctx, title, 30, 700, 400, font, 16), 512, 168);
+      ctx.fillStyle = tc; ctx.fillText(fitLine(ctx, name, 54, 400, 400, font, 18), 510, 232);
+      ctx.fillStyle = 'rgba(219,228,242,.75)'; ctx.fillText(fitLine(ctx, sub, 25, 400, 400, font, 14), 512, 282);
       return;
     }
     ctx.fillStyle = ac; ctx.fillText(fitLine(ctx, title, 24, 700, 420, font, 15), 512, 128);
-    ctx.fillStyle = tc; ctx.fillText(fitLine(ctx, name, 46, 400, 420, font, 24), 510, 182);
+    ctx.fillStyle = tc; ctx.fillText(fitLine(ctx, name, 46, 400, 400, font, 18), 510, 182);
     const IN = o.info || {}, sv = (v) => (v == null || v === '' ? '-' : String(v));
     const tiles = [['ID', sv(IN.id)], ['أنشأ الحساب', sv(IN.created)], ['دخل السيرفر', sv(IN.joined)], ['المستوى', sv(IN.level)], ['العملات', sv(IN.coins)], ['عدد الرتب', sv(IN.roles)]];
     tiles.forEach((t, n) => {

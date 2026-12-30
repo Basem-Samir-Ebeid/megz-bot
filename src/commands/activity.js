@@ -25,6 +25,12 @@ const periodLabel = (p) => activity._pure.periodRange(p).label;
 const medal = (i) => ['🥇', '🥈', '🥉'][i] || `**${i + 1}.**`;
 
 async function gate(i) {
+  // i.guild ممكن يبقى null (تفاعل من DM أو سيرفر مش في الكاش) — من غير
+  // الحماية دي كان بيقع TypeError: Cannot read properties of null (reading 'id')
+  if (!i.guild) {
+    await i.reply({ embeds: [err('أوامر النشاط بتشتغل جوه السيرفرات بس.')], flags: EPH }).catch(() => {});
+    return false;
+  }
   if (await access.ok(i.guild.id, 'activity', i.user.id)) return true;
   await i.reply({ embeds: [err('خدمة تتبّع النشاط مش مفعّلة في السيرفر ده.')], flags: EPH });
   return false;
@@ -108,6 +114,7 @@ async function channelCmd(i) {
   if (!(await gate(i))) return;
   await i.deferReply({ flags: EPH });
   const ch = i.options.getChannel('channel');
+  if (!ch) return i.editReply({ embeds: [err('القناة دي مش موجودة أو اتحذفت.')] });
   const period = i.options.getString('period') || 'week';
   const d = await activity.channelDrilldown(i.guild.id, ch.id, period);
   const lines = d.voiceUsers.map((r, x) => `${medal(x)} <@${r.userId}> — ${fmtHours(r.value)}`);

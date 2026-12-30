@@ -4,6 +4,7 @@
 // - أخطاء بوتات العيلة (error_log بمصدر bot:<id>) بتتforward للمالك باسم البوت، deduped من غير سبام.
 const db = require('./db');
 const botRole = require('./botRole');
+const { BOT_VERSION } = require('./version');
 
 const FAMILY_IDS = botRole.IDS.filter((i) => i !== 'main');
 const OFFLINE_MS = 15 * 60 * 1000;
@@ -14,6 +15,8 @@ const alerted = new Map(); // bot_id -> true لو اتبعت تنبيه أوفل
 const forwarded = new Map(); // dedupe أخطاء: key -> ts
 let lastErrorId = null;
 let lastReport = 0;
+let lastMismatchSig = '';
+let lastDbConnAlertAt = 0;
 
 function fmtAgo(ts, now = Date.now()) {
   if (!ts) return 'ما اشتغلش قبل كده';
@@ -28,8 +31,27 @@ function statusLines(rows, now = Date.now()) {
     const r = byId[id];
     const hb = r?.last_heartbeat;
     const online = !!hb && now - new Date(hb).getTime() < 180000;
-    return { id, name: r?.name || botRole.NAMES[id], online, hb, line: `${online ? '🟢' : '🔴'} **${r?.name || botRole.NAMES[id]}** — ${online ? 'أونلاين' : 'أوفلاين'} (آخر نبضة: ${fmtAgo(hb, now)})` };
+    const name = botRole.displayName(id, r?.name);
+    const version = r?.version || null;
+    return { id, name, online, hb, version, line: `${online ? '🟢' : '🔴'} **${name}** — ${online ? 'أونلاين' : 'أوفلاين'} · v${version || '?'} (آخر نبضة: ${fmtAgo(hb, now)})` };
   });
+}
+
+// بوتات عيلة أونلاين شغالة بنسخة غير نسخة الأساسي (sync-family اتنسى غالبًا).
+// الأوفلاين ما بيتحسبش: تنبيه الأوفلاين نفسه كفاية، ونسخته القديمة معلومة مضللة.
+function versionMismatches(rows, now = Date.now(), expected = BOT_VERSION) {
+  const byId = Object.fromEntries((rows || []).map((r) => [r.bot_id, r]));
+  return FAMILY_IDS
+    .map((id) => ({ id, name: botRole.displayName(id, byId[id]?.name), version: byId[id]?.version || null, hb: byId[id]?.last_heartbeat }))
+    .filter((b) => b.hb && now - new Date(b.hb).getTime() < 180000 && b.version !== expected);
+}
+
+// حد اتصالات Supabase session pooler = 50؛ الأساسي ينبّه قبل ما نوصل له.
+const DB_CONN_LIMIT = 50;
+const DB_CONN_ALERT_AT = 40;
+const DB_CONN_ALERT_REPEAT_MS = 6 * 3600 * 1000;
+function shouldAlertDbConnections(count, lastAlertAt = 0, now = Date.now()) {
+  return Number.isFinite(count) && count > DB_CONN_ALERT_AT && now - lastAlertAt >= DB_CONN_ALERT_REPEAT_MS;
 }
 
 async function notify(client, text, png = null) {
@@ -50,7 +72,10 @@ async function notify(client, text, png = null) {
 }
 
 async function check(client) {
-  const { rows } = await db.q('SELECT bot_id,name,last_heartbeat FROM bot_family_status').catch(() => ({ rows: [] }));
+  // version ممكن ما تكونش موجودة لسه لو الأساسي أول من يشتغل بعد التحديث:
+  // بنجرّب بيها ونرجع من غيرها بدل ما المراقبة كلها تقف.
+  let rows = (await db.q('SELECT bot_id,name,last_heartbeat,version FROM bot_family_status').catch(() => null))?.rows;
+  if (!rows) rows = (await db.q('SELECT bot_id,name,last_heartbeat FROM bot_family_status').catch(() => ({ rows: [] }))).rows;
   const st = statusLines(rows);
   for (const b of st) {
     const offFor = b.hb ? Date.now() - new Date(b.hb).getTime() : Infinity;
@@ -70,7 +95,31 @@ async function check(client) {
       await notify(client, reportText(bots), png);
     } catch { await notify(client, `👨‍👩‍👧 **تقرير عيلة MeGz** (كل ساعة)\n${st.map((b) => b.line).join('\n')}`); }
   }
+  // عدم تطابق نسخ العيلة: تنبيه مرة واحدة لكل توقيعة (مين + نسخته)،
+  // وبيتصفّر لما الكل يبقى على نفس النسخة عشان أي انحراف جديد يتنبّه.
+  const mism = versionMismatches(rows);
+  const sig = mism.map((b) => `${b.id}=${b.version || '?'}`).join(',');
+  if (mism.length && sig !== lastMismatchSig) {
+    lastMismatchSig = sig;
+    await notify(client, `⚠️ **نسخ عيلة MeGz مش متطابقة** — الأساسي v${BOT_VERSION}، و:\n${mism.map((b) => `• **${b.name}** شغال بـ v${b.version || '؟ (نسخة قبل نظام الإصدارات)'}`).join('\n')}\nشغّل sync-family وبعدين restart للعيلة كلها عشان الكل يبقى v${BOT_VERSION}.`);
+  } else if (!mism.length) lastMismatchSig = '';
+  await checkDbConnections(client);
   await forwardErrors(client);
+}
+
+async function checkDbConnections(client, deps = {}) {
+  const q = deps.q || db.q;
+  const now = deps.now || Date.now();
+  // pg_stat_activity بيعد كل اللي على القاعدة: الداشبورد (transaction pooler)
+  // وخدمات Supabase الداخلية كمان، فالرقم الكلي ممكن يعدي 50 والبوتات سليمة
+  // (59/50 والستة أونلاين). حد الـ session pooler يخص اتصالات البوتات،
+  // فبنعد megz-* بس (application_name في db.js/bridge.js).
+  const { rows } = await q("SELECT count(*) FILTER (WHERE application_name LIKE 'megz-%')::int AS n, count(*)::int AS total FROM pg_stat_activity WHERE datname = current_database()").catch(() => ({ rows: [] }));
+  const n = Number(rows[0]?.n);
+  if (!shouldAlertDbConnections(n, lastDbConnAlertAt, now)) return false;
+  lastDbConnAlertAt = now;
+  await (deps.notify || notify)(client, `⚠️ **اتصالات قاعدة البيانات قربت من الحد**: ${n}/${DB_CONN_LIMIT} اتصال مفتوح على Supabase دلوقتي. لو فضلت تزيد، البوتات ممكن تقع بـ EMAXCONNSESSION. راجع إن مفيش نسخ بوت زيادة شغالة، وإن sync/restart ما سابش عمليات قديمة. (تنبيه مكرر كل 6 ساعات كحد أقصى لو استمرت)`);
+  return true;
 }
 
 async function forwardErrors(client) {
@@ -102,4 +151,4 @@ function startFamilyWatch(client) {
   setInterval(run, CHECK_MS).unref?.();
 }
 
-module.exports = { startFamilyWatch, statusLines, fmtAgo, FAMILY_IDS, OFFLINE_MS, REPORT_MS };
+module.exports = { startFamilyWatch, statusLines, fmtAgo, FAMILY_IDS, OFFLINE_MS, REPORT_MS, versionMismatches, shouldAlertDbConnections, DB_CONN_LIMIT, DB_CONN_ALERT_AT, _checkDbConnections: checkDbConnections };

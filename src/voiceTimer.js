@@ -1,6 +1,10 @@
-// ⏱️ مؤقّت وقت التشغيل في الروم الصوتي (زي Cesium): لما البوت يبقى في روم صوتي،
-// حالة الروم (Voice Channel Status — النص اللي بيظهر تحت اسم الروم) بتعرض مدة
-// وجوده المتواصلة HH:MM:SS وبتتحدّث كل دقيقة.
+// ⏱️ مؤقّت وقت التشغيل في الروم الصوتي: لما البوت يبقى في روم صوتي، حالة الروم
+// (Voice Channel Status — النص اللي بيظهر تحت اسم الروم) بتعرض مدة وجوده
+// المتواصلة بصيغة HH:MM:SS بس (من غير إيموجي ولا اسم بوت)، وبتتحدّث كل 5 ثوانٍ.
+// ملحوظة مكان العرض: العدّاد الأخضر اللي بيظهر على يمين اسم الروم في الموبايل
+// (زي سيرفر WONKA) ده عدّاد مدة مكالمة أصلي من عميل Discord نفسه، مش حالة
+// الروم، والبوت ما يقدرش يتحكم في مكانه أو لونه؛ وكبسولة حد الأعضاء بتزاحمه
+// في نفس المكان. حالة الروم مكانها تحت الاسم دايمًا، فالتايمر وحده أقرب شكل.
 // ليه مش إعادة تسمية الروم؟ Discord بيحدّ إعادة التسمية لمرتين كل 10 دقايق لكل روم،
 // وكمان بيغيّر اسم روم صاحب السيرفر. حالة الروم مفيهاش الحد ده عمليًا.
 // التوجل من الداشبورد: voice_timer في خدمة البوت (music/quranradio/voiceguard)، الافتراضي شغال.
@@ -16,18 +20,32 @@ function fmtElapsed(ms) {
   const p = (n) => String(n).padStart(2, '0');
   return `${p(h)}:${p(m)}:${p(sec)}`;
 }
-function statusText(name, joinedAt, now = Date.now()) {
-  return `⏱️ ${fmtElapsed(now - joinedAt)} • ${name}`;
+function statusText(joinedAt, now = Date.now()) {
+  return fmtElapsed(now - joinedAt);
 }
+// حالة كتبها إنسان/بوت آخر لا نكتب فوقها: اللي نعتبره بتاعنا هو صيغة التايمر
+// الحالية أو الصيغة القديمة «⏱️ HH:MM:SS • اسم».
+const OWN_STATUS = /^(\d{2,}:\d{2}:\d{2}|⏱️?\s*\d{2,}:\d{2}:\d{2}\s*•.*)$/;
+// معدل التحديث: Discord ما بينشرش حد الـbucket الخاص بمسار voice-status،
+// والتحديث كل ثانية لكل روم مخاطرة 429 بلا فايدة بصرية كبيرة؛ 5 ثوانٍ أسرع
+// معدل آمن عمليًا، ومع تراجع تلقائي عند 429 (احترام retry_after).
+const TICK_MS = 5000;
+const cooldownUntil = new Map(); // channelId -> timestamp (بعد 429)
 
 const SET_VOICE_STATUS = 1n << 48n; // SET_VOICE_CHANNEL_STATUS (مش موجود في discord.js القديم عندنا)
 const warned = new Set();
-async function setStatus(client, channelId, status, guild = null) {
+async function setStatus(client, channelId, status, guild = null, now = Date.now()) {
+  if (status && (cooldownUntil.get(channelId) || 0) > now) return false; // في تراجع 429
   try {
     await client.rest.put(`/channels/${channelId}/voice-status`, { body: { status } });
     warned.delete(channelId); // نجاح بعد فشل: لو وقع تاني بعدين يتسجل من جديد
     return true;
   } catch (e) {
+    if (e.status === 429 || e.code === 429) {
+      const retry = Number(e.retryAfter ?? e.rawError?.retry_after ?? 30);
+      cooldownUntil.set(channelId, now + Math.max(30, retry) * 1000);
+      return false;
+    }
     // السبب الشائع: رول البوت ما فيهاش صلاحية Set Voice Channel Status (البوتات اتدعت قبل الميزة).
     // إصلاح ذاتي: لو البوت يقدر يدير الرولات، يضيف الصلاحية لروله الخاص ويعيد المحاولة مرة.
     if (status && guild && (e.code === 50013 || e.status === 403)) {
@@ -62,11 +80,11 @@ async function tick(client, now = Date.now()) {
     const chId = guild.members?.me?.voice?.channelId || guild.voiceStates?.cache?.get(client.user?.id)?.channelId || null;
     const prev = sessions.get(guild.id);
     if (!chId) {
-      if (prev) { sessions.delete(guild.id); await setStatus(client, prev.channelId, null, guild); }
+      if (prev) { sessions.delete(guild.id); await setStatus(client, prev.channelId, null, guild, now); }
       continue;
     }
     if (!prev || prev.channelId !== chId) {
-      if (prev) await setStatus(client, prev.channelId, null, guild);
+      if (prev) await setStatus(client, prev.channelId, null, guild, now);
       sessions.set(guild.id, { channelId: chId, joinedAt: now });
     }
     const cfg = await Promise.race([
@@ -74,27 +92,36 @@ async function tick(client, now = Date.now()) {
       new Promise((r) => setTimeout(() => r({}), 3000)),
     ]);
     if (cfg.voice_timer === false) {
-      if (prev?.shown) { prev.shown = false; await setStatus(client, chId, null, guild); }
+      if (prev?.shown) { prev.shown = false; prev.lastText = null; await setStatus(client, chId, null, guild, now); }
       continue;
     }
     const s = sessions.get(guild.id);
-    const text = statusText(botRole.me.name, s.joinedAt, now);
-    s.shown = await setStatus(client, chId, text, guild);
+    const text = statusText(s.joinedAt, now);
+    if (text === s.lastText && s.shown) continue; // مفيش تغيير: ما نضربش API
+    // حماية حالة إنسان/بوت آخر: لو حالة الروم الحالية مش بتاعتنا، سيبها.
+    const existing = guild.channels?.cache?.get?.(chId)?.status;
+    if (existing && existing !== s.lastText && !OWN_STATUS.test(existing)) { s.shown = false; continue; }
+    s.shown = await setStatus(client, chId, text, guild, now);
+    if (s.shown) s.lastText = text;
     if (s.shown && !s.logged) { s.logged = true; console.log(`[voice-timer] المؤقّت ظاهر في روم ${chId}: ${text}`); }
     if (!s.shown) s.logged = false;
   }
 }
 
 function startVoiceTimer(client) {
-  const run = () => tick(client).catch((e) => console.error('[voice-timer]', e.message));
+  let running = false;
+  const run = () => {
+    if (running) return; running = true;
+    tick(client).catch((e) => console.error('[voice-timer]', e.message)).finally(() => { running = false; });
+  };
   run();
   // دخول/خروج البوت نفسه: تحديث فوري بدل انتظار الدقيقة (وكمان بيغطي الدخول بعد ready)
   client.on?.('voiceStateUpdate', (oldS, newS) => {
     if (newS?.id === client.user?.id || oldS?.id === client.user?.id) run();
   });
-  const t = setInterval(run, 60000);
+  const t = setInterval(run, TICK_MS);
   if (t.unref) t.unref();
   return t;
 }
 
-module.exports = { startVoiceTimer, fmtElapsed, statusText, _tick: tick, _sessions: sessions, SERVICE_BY_ROLE, SET_VOICE_STATUS };
+module.exports = { startVoiceTimer, fmtElapsed, statusText, _tick: tick, _sessions: sessions, SERVICE_BY_ROLE, SET_VOICE_STATUS, TICK_MS, OWN_STATUS, _cooldownUntil: cooldownUntil };

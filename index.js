@@ -1,10 +1,18 @@
 require('dotenv').config();
 const { Client, GatewayIntentBits, Partials, Collection } = require('discord.js');
+const botRoleEarly = require('./src/botRole');
+const { validateEnv, formatEnvFailure } = require('./src/envCheck');
+const { BOT_VERSION } = require('./src/version');
 
-if (!process.env.DISCORD_TOKEN || !process.env.DATABASE_URL) {
-  console.error('❌ لازم تضبط DISCORD_TOKEN و DATABASE_URL في Environment Variables');
-  process.exit(1);
+const envCheck = validateEnv(process.env, botRoleEarly.me);
+for (const w of envCheck.warnings) console.warn(`[env] ⚠️ ${w}`);
+if (!envCheck.ok) {
+  console.error(formatEnvFailure(envCheck, botRoleEarly.me));
+  // خروج مؤجل 60 ثانية: رسالة واضحة في اللوج بدل crash-loop سريع صامت
+  setTimeout(() => process.exit(1), 60000);
+  return;
 }
+console.log(`[version] ${botRoleEarly.me.name} v${BOT_VERSION} (id=${botRoleEarly.me.id} role=${botRoleEarly.me.role})`);
 
 // تشغيل بالشاردات (اختياري): SHARDING=1 بيحوّل الإقلاع لـ ShardingManager في shard.js بدل الدخول المباشر.
 // shard.js بيحذف SHARDING من بيئة العمليات الفرعية، فكل شارد بيدخل هنا وبيكمل الإقلاع العادي من غير تكرار.
