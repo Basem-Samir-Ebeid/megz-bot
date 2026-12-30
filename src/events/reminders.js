@@ -180,7 +180,7 @@ async function snoozeButton(i) {
   return i.followUp({ embeds: [ok(`تمام، هفكّرك تاني <t:${Math.floor(due / 1000)}:R> (تذكير جديد #${n.id}).`)], flags: EPH });
 }
 
-module.exports = [{ name: Events.ClientReady, once: true, execute: (client) => { setInterval(() => deliver(client).catch((e) => console.error('reminders', e.message)), 20000).unref(); } }];
+module.exports = [{ name: Events.ClientReady, once: true, execute: (client) => { setInterval(() => deliver(client).catch((e) => console.error('reminders', e.message)), 60000).unref(); } }];
 module.exports.deliver = deliver;
 module.exports.init = init;
 module.exports.buttons = { rmsnz: snoozeButton };

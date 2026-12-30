@@ -97,18 +97,18 @@ async function restore(member, mc = {}) {
   const plan = planRestore(saved.role_ids || [], ctx);
   const report = { added: [], skipped: plan.skipped, nickname: false, muteMs: 0 };
   if (plan.toAdd.length && me?.permissions.has(P.ManageRoles)) {
-    await member.roles.add(plan.toAdd, 'MeGz: استرجاع رتب (role persist)').catch(() => {});
+    await member.roles.add(plan.toAdd, 'M̷e̷G̷z̷: استرجاع رتب (role persist)').catch(() => {});
     report.added = plan.toAdd;
   } else if (plan.toAdd.length) {
     report.skipped.push(...plan.toAdd.map((id) => ({ id, why: 'البوت معندوش Manage Roles' })));
   }
   if (saved.nickname && me?.permissions.has(P.ManageNicknames) && member.manageable) {
-    await member.setNickname(saved.nickname, 'MeGz: استرجاع الاسم (role persist)').then(() => { report.nickname = true; }).catch(() => {});
+    await member.setNickname(saved.nickname, 'M̷e̷G̷z̷: استرجاع الاسم (role persist)').then(() => { report.nickname = true; }).catch(() => {});
   }
   if (mc.persist_restore_mute !== false) {
     const left = remainingMuteMs(saved.muted_until);
     if (left > 0 && member.moderatable) {
-      await member.timeout(left, 'MeGz: استكمال كتم سابق (role persist)').then(() => { report.muteMs = left; }).catch(() => {});
+      await member.timeout(left, 'M̷e̷G̷z̷: استكمال كتم سابق (role persist)').then(() => { report.muteMs = left; }).catch(() => {});
     }
   }
   await clear(guild.id, member.id).catch(() => {}); // استُهلكت اللقطة

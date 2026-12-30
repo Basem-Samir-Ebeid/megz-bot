@@ -1,6 +1,7 @@
 const { PermissionsBitField, AttachmentBuilder } = require('discord.js');
 const db = require('../db');
 const cfg = require('../config');
+const access = require('../access');
 
 // ============================================================
 // النسخ الاحتياطي والاستعادة (MeGz) — النسخة المعمّقة
@@ -51,6 +52,20 @@ function remapIds(v, maps) {
 
 const GS_ID_COLS = ['welcome_channel', 'leave_channel', 'autorole', 'log_channel', 'ticket_category', 'ticket_role'];
 
+// تطبيق فوري بعد الاستعادة/التراجع: نفس قناة حفظ الداشبورد megz_config —
+// كل بوتات العيلة بتسمعها في bridge وتبطّل كاش الإعدادات/حالة الخدمة/
+// guild_settings/قواعد الرومات، بدل ما الإعدادات المستعادة تستنى انتهاء
+// الكاش (حتى 5 دقايق، وكان بيبان كتأخير حتى دقيقة مع فحص الجسر).
+// من غير service = إبطال كل خدمات السيرفر. الإبطال المحلي كمان عشان
+// العملية دي نفسها ما تستناش رجوع الإشعار لو الـLISTEN واقع.
+async function notifyConfigRestored(gid, q = db.q) {
+  try { cfg.invalidate(String(gid)); } catch { /* ignore */ }
+  try { access.invalidate(String(gid)); } catch { /* ignore */ }
+  try { db.invalidateSettings(String(gid)); } catch { /* ignore */ }
+  try { require('../services').invalidate(String(gid)); } catch { /* ignore */ }
+  await q("SELECT pg_notify('megz_config', $1)", [JSON.stringify({ guild_id: String(gid) })]).catch(() => {});
+}
+
 async function applySettings(guild, settings, roleMap, chMap) {
   const maps = [roleMap, chMap];
   let n = 0;
@@ -75,6 +90,7 @@ async function applySettings(guild, settings, roleMap, chMap) {
                 ON CONFLICT (guild_id,service) DO UPDATE SET enabled=EXCLUDED.enabled, disabled_commands=EXCLUDED.disabled_commands`,
     [guild.id, row.service, row.enabled !== false, row.disabled_commands || []]);
   }
+  await notifyConfigRestored(guild.id);
   return n;
 }
 
@@ -130,13 +146,18 @@ async function buildSnapshot(guild, opts = {}) {
   data.roles = collValues(guild.roles?.cache).map(roleToSnapshot).sort((a, b) => b.position - a.position);
   data.channels = collValues(guild.channels?.cache).filter((c) => c && CH_TYPES.has(c.type)).map(channelToSnapshot)
     .sort((a, b) => (a.type === 4 ? -1 : 0) - (b.type === 4 ? -1 : 0) || a.position - b.position);
-  data.emojis = collValues(guild.emojis?.cache).map((e) => ({ id: e.id, name: e.name, animated: !!e.animated, url: e.url || null }));
+  // include_emojis=false: اللقطة من غير إيموجي (الوضع الخفيف للحالة الحالية
+  // بيحتفظ بيها دايمًا عشان تخطيط الحذف ما يبقاش غلط)
+  data.emojis = (!opts.light && bc.include_emojis === false) ? []
+    : collValues(guild.emojis?.cache).map((e) => ({ id: e.id, name: e.name, animated: !!e.animated, url: e.url || null }));
   try { data.settings = await snapshotSettings(guild.id); } catch (e) { console.error('[backup:settings]', e.message); data.settings = null; }
   if (opts.light) return data; // للحالة الحالية قبل التخطيط: من غير حظر/أعضاء (بيتجابوا عند الحاجة بس)
-  try {
+  if (bc.include_bans === false) data.bans = [];
+  else try {
     const bans = await guild.bans.fetch();
     data.bans = collValues(bans).slice(0, 1000).map((b) => ({ user_id: b.user.id, username: b.user.username || b.user.tag || '', reason: b.reason || null }));
   } catch { data.bans = []; }
+  if (bc.include_members === false) { data.members = []; return data; }
   try {
     const members = await guild.members.fetch();
     const cap = Math.max(1, Number(bc.member_cap) || 2000);
@@ -167,8 +188,58 @@ async function currentState(guild, need = {}) {
   return cur;
 }
 
+// ---------- إعدادات جاهزة للاستعادة (presets) + حدود الخطط ----------
+// safe: ملء الناقص بنية بس (مجاني) | structure: بنية كاملة | members: أعضاء وحظر وإيموجي
+// settings: إعدادات البوت بس | full: كل حاجة (Prime+)
+const PRESETS = {
+  safe: { mode: 'merge', components: ['roles', 'categories', 'channels', 'permissions'] },
+  structure: { mode: 'full', components: ['roles', 'categories', 'channels', 'permissions'] },
+  members: { mode: 'full', components: ['roles', 'bans', 'emojis', 'members'] },
+  settings: { mode: 'merge', components: ['settings'] },
+  full: { mode: 'full', components: [...COMPONENTS] },
+};
+function presetOf(payload) {
+  const name = String(payload?.preset || '').toLowerCase();
+  return PRESETS[name] ? { name, ...PRESETS[name] } : null;
+}
+// حدود كل خطة: المجاني محدود، Go أوسع، Prime+ الاستعادة العميقة (كاملة/حذف زائد/قوالب/رسائل)
+function tierLimits(tier) {
+  if (tier >= 2) return { keep: 10, minIntervalHours: 1, deep: true };
+  if (tier >= 1) return { keep: 5, minIntervalHours: 12, deep: false };
+  return { keep: 3, minIntervalHours: 24, deep: false };
+}
+// تأكيد بكتابة اسم السيرفر: إلزامي للحذف الزائد، واختياري (إعداد) للاستعادة الكاملة
+function typedConfirmOk(guildName, payload, bc) {
+  const need = !!payload?.delete_extra || (bc?.require_typed_confirm && payload?.mode === 'full');
+  if (!need) return true;
+  return String(payload?.confirm_name || '').trim() === String(guildName || '').trim();
+}
+
+// إعدادات الداشبورد backup.restore_preset/include_* كانت وهمية (تدقيق
+// 2026-12-29): الـpreset المضبوط بيبقى الافتراضي لو الأمر ما حددش preset/
+// mode/components، وinclude_bans/members/emojis=false بتشيل المكوّن من
+// الاستعادة والمعاينة (واختيار صريح في payload بيسبق الإعداد دايمًا).
+function effectivePayload(payload, bc) {
+  const p = { ...(payload || {}) };
+  if (!p.preset && !p.mode && !(Array.isArray(p.components) && p.components.length) && bc?.restore_preset) {
+    p.preset = bc.restore_preset;
+  }
+  return p;
+}
+function applyIncludeConfig(components, bc, payload) {
+  // اختيار مكوّنات صريح في أمر الاستعادة بيسبق إعداد include_* الدائم
+  if (Array.isArray(payload?.components) && payload.components.length) return components;
+  const drop = new Set();
+  if (bc?.include_bans === false) drop.add('bans');
+  if (bc?.include_members === false) drop.add('members');
+  if (bc?.include_emojis === false) drop.add('emojis');
+  return components.filter((c) => !drop.has(c));
+}
+
 // ---------- اختيار المكوّنات ----------
 function selectComponents(payload) {
+  const preset = presetOf(payload);
+  if (preset && !(Array.isArray(payload?.components) && payload.components.length)) return [...preset.components];
   if (Array.isArray(payload?.components) && payload.components.length) {
     return COMPONENTS.filter((c) => payload.components.includes(c));
   }
@@ -406,7 +477,7 @@ async function executePlan(guild, data, plan, { actor = null, backupId = null } 
     return out;
   };
   const createChannel = async (snap) => {
-    const opts = { name: snap.name, type: snap.type, reason: 'استعادة من نسخة احتياطية (MeGz)' };
+    const opts = { name: snap.name, type: snap.type, reason: 'استعادة من نسخة احتياطية (M̷e̷G̷z̷)' };
     if (plan.components.includes('permissions')) opts.permissionOverwrites = buildOverwrites(snap, { forCreate: true });
     if (snap.type !== 4) {
       if (snap.parent_id && chMap.has(snap.parent_id)) opts.parent = chMap.get(snap.parent_id);
@@ -424,7 +495,7 @@ async function executePlan(guild, data, plan, { actor = null, backupId = null } 
   // 1) إنشاء الرتب (الأعلى أولًا) ثم تحديثها
   for (const r of [...plan.createRoles].sort((a, b) => (b.position || 0) - (a.position || 0))) {
     await step(async () => {
-      const created = await guild.roles.create({ name: r.name, color: r.color || 0, hoist: !!r.hoist, mentionable: !!r.mentionable, permissions: mask(r.permissions), reason: 'استعادة من نسخة احتياطية (MeGz)' });
+      const created = await guild.roles.create({ name: r.name, color: r.color || 0, hoist: !!r.hoist, mentionable: !!r.mentionable, permissions: mask(r.permissions), reason: 'استعادة من نسخة احتياطية (M̷e̷G̷z̷)' });
       roleMap.set(r.id, created.id); counts.roles++;
       journal.push({ kind: 'role_create', id: created.id, name: r.name });
     });
@@ -434,7 +505,7 @@ async function executePlan(guild, data, plan, { actor = null, backupId = null } 
       const role = await guild.roles.fetch(u.currentId).catch(() => null);
       if (!role) return;
       const before = roleToSnapshot(role);
-      const edit = { reason: 'استعادة كاملة من نسخة احتياطية (MeGz)' };
+      const edit = { reason: 'استعادة كاملة من نسخة احتياطية (M̷e̷G̷z̷)' };
       if ('color' in u.changes) edit.color = u.changes.color;
       if ('hoist' in u.changes) edit.hoist = u.changes.hoist;
       if ('mentionable' in u.changes) edit.mentionable = u.changes.mentionable;
@@ -467,8 +538,8 @@ async function executePlan(guild, data, plan, { actor = null, backupId = null } 
       if (cur === want) overwrites = null;
     }
     if (!Object.keys(edit).length && !overwrites) return;
-    if (Object.keys(edit).length) await ch.edit({ ...edit, reason: 'استعادة كاملة من نسخة احتياطية (MeGz)' });
-    if (overwrites) await ch.permissionOverwrites.set(overwrites, 'استعادة كاملة من نسخة احتياطية (MeGz)');
+    if (Object.keys(edit).length) await ch.edit({ ...edit, reason: 'استعادة كاملة من نسخة احتياطية (M̷e̷G̷z̷)' });
+    if (overwrites) await ch.permissionOverwrites.set(overwrites, 'استعادة كاملة من نسخة احتياطية (M̷e̷G̷z̷)');
     journal.push({ kind: 'channel_update', id: ch.id, name: ch.name, before });
     counts.chUpd++;
   };
@@ -479,9 +550,9 @@ async function executePlan(guild, data, plan, { actor = null, backupId = null } 
     await step(async () => {
       const member = await guild.members.fetch(m.userId).catch(() => null);
       if (!member || !member.manageable) return;
-      if (m.addRoleIds.length) await member.roles.add(m.addRoleIds.filter((id) => guild.roles.cache.has(id)), 'استعادة من نسخة احتياطية (MeGz)');
-      if (m.removeRoleIds.length) await member.roles.remove(m.removeRoleIds.filter((id) => guild.roles.cache.has(id)), 'استعادة كاملة (حذف الزائد) — MeGz');
-      if (m.nick !== undefined) await member.setNickname(m.nick, 'استعادة من نسخة احتياطية (MeGz)');
+      if (m.addRoleIds.length) await member.roles.add(m.addRoleIds.filter((id) => guild.roles.cache.has(id)), 'استعادة من نسخة احتياطية (M̷e̷G̷z̷)');
+      if (m.removeRoleIds.length) await member.roles.remove(m.removeRoleIds.filter((id) => guild.roles.cache.has(id)), 'استعادة كاملة (حذف الزائد) — M̷e̷G̷z̷');
+      if (m.nick !== undefined) await member.setNickname(m.nick, 'استعادة من نسخة احتياطية (M̷e̷G̷z̷)');
       journal.push({ kind: 'member_update', userId: m.userId, before: m.before });
       counts.members++;
     });
@@ -489,7 +560,7 @@ async function executePlan(guild, data, plan, { actor = null, backupId = null } 
   // 5) الحظر
   for (const b of plan.banAdd) {
     await step(async () => {
-      await guild.members.ban(b.user_id, { reason: (b.reason || 'استعادة من نسخة احتياطية (MeGz)').slice(0, 512) });
+      await guild.members.ban(b.user_id, { reason: (b.reason || 'استعادة من نسخة احتياطية (M̷e̷G̷z̷)').slice(0, 512) });
       journal.push({ kind: 'ban_add', userId: b.user_id });
       counts.bans++;
     });
@@ -501,7 +572,7 @@ async function executePlan(guild, data, plan, { actor = null, backupId = null } 
       const res = await fetch(e.url);
       if (!res.ok) throw new Error(`إيموجي ${e.name}: فشل تحميل الصورة`);
       const buf = Buffer.from(await res.arrayBuffer());
-      const created = await guild.emojis.create({ attachment: buf, name: e.name, reason: 'استعادة من نسخة احتياطية (MeGz)' });
+      const created = await guild.emojis.create({ attachment: buf, name: e.name, reason: 'استعادة من نسخة احتياطية (M̷e̷G̷z̷)' });
       journal.push({ kind: 'emoji_create', id: created.id, name: e.name });
       counts.emojis++;
     });
@@ -517,7 +588,7 @@ async function executePlan(guild, data, plan, { actor = null, backupId = null } 
       if (u.default_message_notifications != null) edit.defaultMessageNotifications = u.default_message_notifications;
       if (u.explicit_content_filter != null) edit.explicitContentFilter = u.explicit_content_filter;
       if (u.afk_timeout != null) edit.afkTimeout = u.afk_timeout;
-      await guild.edit(edit, 'استعادة كاملة من نسخة احتياطية (MeGz)');
+      await guild.edit(edit, 'استعادة كاملة من نسخة احتياطية (M̷e̷G̷z̷)');
       journal.push({ kind: 'guild_update', before });
     });
   }
@@ -531,11 +602,11 @@ async function executePlan(guild, data, plan, { actor = null, backupId = null } 
     } catch (e) { errors.push(`الإعدادات: ${String(e.message).slice(0, 120)}`); }
   }
   // 9) الحذف الزائد (آخر خطوة دايمًا)
-  for (const b of plan.banRemove) await step(async () => { await guild.members.unban(b.user_id, 'استعادة كاملة (حذف الزائد) — MeGz'); journal.push({ kind: 'ban_remove', userId: b.user_id }); counts.deleted++; });
-  for (const e of plan.emojiDelete) await step(async () => { const em = guild.emojis.cache.get(e.id); if (em) { await em.delete('استعادة كاملة (حذف الزائد) — MeGz'); journal.push({ kind: 'emoji_delete', id: e.id, name: e.name }); counts.deleted++; } });
-  for (const c of plan.deleteChannels) await step(async () => { const ch = await guild.channels.fetch(c.id).catch(() => null); if (ch) { await ch.delete('استعادة كاملة (حذف الزائد) — MeGz'); journal.push({ kind: 'channel_delete', id: c.id, name: c.name, data: c.snapshot }); counts.deleted++; } });
-  for (const c of plan.deleteCategories) await step(async () => { const ch = await guild.channels.fetch(c.id).catch(() => null); if (ch) { await ch.delete('استعادة كاملة (حذف الزائد) — MeGz'); journal.push({ kind: 'channel_delete', id: c.id, name: c.name, data: c.snapshot }); counts.deleted++; } });
-  for (const r of plan.deleteRoles) await step(async () => { const role = await guild.roles.fetch(r.id).catch(() => null); if (role && role.editable) { await role.delete('استعادة كاملة (حذف الزائد) — MeGz'); journal.push({ kind: 'role_delete', id: r.id, name: r.name, data: r.snapshot }); counts.deleted++; } });
+  for (const b of plan.banRemove) await step(async () => { await guild.members.unban(b.user_id, 'استعادة كاملة (حذف الزائد) — M̷e̷G̷z̷'); journal.push({ kind: 'ban_remove', userId: b.user_id }); counts.deleted++; });
+  for (const e of plan.emojiDelete) await step(async () => { const em = guild.emojis.cache.get(e.id); if (em) { await em.delete('استعادة كاملة (حذف الزائد) — M̷e̷G̷z̷'); journal.push({ kind: 'emoji_delete', id: e.id, name: e.name }); counts.deleted++; } });
+  for (const c of plan.deleteChannels) await step(async () => { const ch = await guild.channels.fetch(c.id).catch(() => null); if (ch) { await ch.delete('استعادة كاملة (حذف الزائد) — M̷e̷G̷z̷'); journal.push({ kind: 'channel_delete', id: c.id, name: c.name, data: c.snapshot }); counts.deleted++; } });
+  for (const c of plan.deleteCategories) await step(async () => { const ch = await guild.channels.fetch(c.id).catch(() => null); if (ch) { await ch.delete('استعادة كاملة (حذف الزائد) — M̷e̷G̷z̷'); journal.push({ kind: 'channel_delete', id: c.id, name: c.name, data: c.snapshot }); counts.deleted++; } });
+  for (const r of plan.deleteRoles) await step(async () => { const role = await guild.roles.fetch(r.id).catch(() => null); if (role && role.editable) { await role.delete('استعادة كاملة (حذف الزائد) — M̷e̷G̷z̷'); journal.push({ kind: 'role_delete', id: r.id, name: r.name, data: r.snapshot }); counts.deleted++; } });
 
   // حفظ سجل التغييرات (للتراجع)
   let journalId = null;
@@ -568,14 +639,14 @@ async function executeRevert(guild, changes) {
   const step = async (fn) => { try { await fn(); done++; } catch (e) { errors.push(String(e.message || e).slice(0, 80)); } if (paceMs) await sleep(paceMs); };
   const chMap = new Map();
   for (const op of ops) {
-    if (op.op === 'role_delete') await step(async () => { const r = await guild.roles.fetch(op.id).catch(() => null); if (r && r.editable) await r.delete('تراجع عن استعادة (MeGz)'); });
-    else if (op.op === 'role_restore') await step(async () => { const r = await guild.roles.fetch(op.id).catch(() => null); if (r) await r.edit({ color: op.before.color || 0, hoist: !!op.before.hoist, mentionable: !!op.before.mentionable, permissions: BigInt(op.before.permissions || 0) & guild.members.me.permissions.bitfield, reason: 'تراجع عن استعادة (MeGz)' }); });
-    else if (op.op === 'role_recreate') await step(async () => { const c = await guild.roles.create({ name: op.data.name, color: op.data.color || 0, hoist: !!op.data.hoist, mentionable: !!op.data.mentionable, permissions: BigInt(op.data.permissions || 0) & guild.members.me.permissions.bitfield, reason: 'تراجع عن استعادة (MeGz)' }); });
-    else if (op.op === 'channel_delete') await step(async () => { const ch = await guild.channels.fetch(op.id).catch(() => null); if (ch) await ch.delete('تراجع عن استعادة (MeGz)'); });
+    if (op.op === 'role_delete') await step(async () => { const r = await guild.roles.fetch(op.id).catch(() => null); if (r && r.editable) await r.delete('تراجع عن استعادة (M̷e̷G̷z̷)'); });
+    else if (op.op === 'role_restore') await step(async () => { const r = await guild.roles.fetch(op.id).catch(() => null); if (r) await r.edit({ color: op.before.color || 0, hoist: !!op.before.hoist, mentionable: !!op.before.mentionable, permissions: BigInt(op.before.permissions || 0) & guild.members.me.permissions.bitfield, reason: 'تراجع عن استعادة (M̷e̷G̷z̷)' }); });
+    else if (op.op === 'role_recreate') await step(async () => { const c = await guild.roles.create({ name: op.data.name, color: op.data.color || 0, hoist: !!op.data.hoist, mentionable: !!op.data.mentionable, permissions: BigInt(op.data.permissions || 0) & guild.members.me.permissions.bitfield, reason: 'تراجع عن استعادة (M̷e̷G̷z̷)' }); });
+    else if (op.op === 'channel_delete') await step(async () => { const ch = await guild.channels.fetch(op.id).catch(() => null); if (ch) await ch.delete('تراجع عن استعادة (M̷e̷G̷z̷)'); });
     else if (op.op === 'channel_recreate') await step(async () => {
       const s = op.data;
       const overwrites = (s.permission_overwrites || []).filter((o) => o.type === 0 && guild.roles.cache.has(o.id)).map((o) => ({ id: o.id, allow: BigInt(o.allow || 0), deny: BigInt(o.deny || 0) }));
-      const opts = { name: s.name, type: s.type, permissionOverwrites: overwrites, reason: 'تراجع عن استعادة (MeGz)' };
+      const opts = { name: s.name, type: s.type, permissionOverwrites: overwrites, reason: 'تراجع عن استعادة (M̷e̷G̷z̷)' };
       if (s.type !== 4) {
         if (s.parent_id && chMap.has(s.parent_id)) opts.parent = chMap.get(s.parent_id);
         if (s.topic) opts.topic = String(s.topic).slice(0, 1024);
@@ -589,25 +660,25 @@ async function executeRevert(guild, changes) {
       const ch = await guild.channels.fetch(op.id).catch(() => null);
       if (!ch) return;
       const b = op.before;
-      const edit = { reason: 'تراجع عن استعادة (MeGz)' };
+      const edit = { reason: 'تراجع عن استعادة (M̷e̷G̷z̷)' };
       if (ch.type !== 4) { edit.topic = b.topic || null; edit.nsfw = !!b.nsfw; edit.rateLimitPerUser = b.rate_limit_per_user || 0; if (ch.type === 2) { edit.bitrate = b.bitrate || 0; edit.userLimit = b.user_limit || 0; } }
       await ch.edit(edit);
       const overwrites = (b.permission_overwrites || []).filter((o) => (o.type === 0 && guild.roles.cache.has(o.id)) || (o.type === 1 && guild.members.cache.has(o.id)))
         .map((o) => ({ id: o.id, allow: BigInt(o.allow || 0), deny: BigInt(o.deny || 0) }));
-      await ch.permissionOverwrites.set(overwrites, 'تراجع عن استعادة (MeGz)');
+      await ch.permissionOverwrites.set(overwrites, 'تراجع عن استعادة (M̷e̷G̷z̷)');
     });
-    else if (op.op === 'unban') await step(async () => { await guild.members.unban(op.userId, 'تراجع عن استعادة (MeGz)'); });
-    else if (op.op === 'reban') await step(async () => { await guild.members.ban(op.userId, { reason: (op.reason || 'تراجع عن استعادة (MeGz)').slice(0, 512) }); });
-    else if (op.op === 'emoji_delete') await step(async () => { const e = guild.emojis.cache.get(op.id); if (e) await e.delete('تراجع عن استعادة (MeGz)'); });
+    else if (op.op === 'unban') await step(async () => { await guild.members.unban(op.userId, 'تراجع عن استعادة (M̷e̷G̷z̷)'); });
+    else if (op.op === 'reban') await step(async () => { await guild.members.ban(op.userId, { reason: (op.reason || 'تراجع عن استعادة (M̷e̷G̷z̷)').slice(0, 512) }); });
+    else if (op.op === 'emoji_delete') await step(async () => { const e = guild.emojis.cache.get(op.id); if (e) await e.delete('تراجع عن استعادة (M̷e̷G̷z̷)'); });
     else if (op.op === 'member_restore') await step(async () => {
       const m = await guild.members.fetch(op.userId).catch(() => null);
       if (!m || !m.manageable) return;
-      await m.setNickname(op.before.nick || null, 'تراجع عن استعادة (MeGz)').catch(() => {});
+      await m.setNickname(op.before.nick || null, 'تراجع عن استعادة (M̷e̷G̷z̷)').catch(() => {});
       const want = new Set(op.before.roles || []);
       const add = [...want].filter((id) => id !== guild.id && guild.roles.cache.has(id) && !m.roles.cache.has(id));
       const remove = [...m.roles.cache.keys()].filter((id) => id !== guild.id && !want.has(id));
-      if (add.length) await m.roles.add(add, 'تراجع عن استعادة (MeGz)');
-      if (remove.length) await m.roles.remove(remove, 'تراجع عن استعادة (MeGz)');
+      if (add.length) await m.roles.add(add, 'تراجع عن استعادة (M̷e̷G̷z̷)');
+      if (remove.length) await m.roles.remove(remove, 'تراجع عن استعادة (M̷e̷G̷z̷)');
     });
     else if (op.op === 'settings_restore') await step(async () => {
       const emptyMaps = [new Map(), new Map()];
@@ -621,7 +692,7 @@ async function executeRevert(guild, changes) {
       if (b.default_message_notifications != null) edit.defaultMessageNotifications = b.default_message_notifications;
       if (b.explicit_content_filter != null) edit.explicitContentFilter = b.explicit_content_filter;
       if (b.afk_timeout != null) edit.afkTimeout = b.afk_timeout;
-      if (Object.keys(edit).length) await guild.edit(edit, 'تراجع عن استعادة (MeGz)');
+      if (Object.keys(edit).length) await guild.edit(edit, 'تراجع عن استعادة (M̷e̷G̷z̷)');
     });
   }
   return { done, total: ops.length, errors };
@@ -640,8 +711,18 @@ async function runRestore(guild, data, cmd, { backupId = null } = {}) {
   const me = guild.members.me;
   if (!me.permissions.has(PermissionsBitField.Flags.ManageRoles) || !me.permissions.has(PermissionsBitField.Flags.ManageChannels)) throw new Error('البوت محتاج صلاحيتي Manage Roles وManage Channels');
   guardDestructive(guild, cmd, payload);
-  const mode = payload.mode === 'full' ? 'full' : 'merge';
-  const components = selectComponents(payload);
+  const bc0 = await backupCfg(guild.id);
+  if (!typedConfirmOk(guild.name, payload, bc0)) throw new Error(`للتأكيد اكتب اسم السيرفر بالظبط في confirm_name: «${guild.name}»`);
+  const effPayload = effectivePayload(payload, bc0);
+  const preset = presetOf(effPayload);
+  const mode = effPayload.mode ? (effPayload.mode === 'full' ? 'full' : 'merge') : (preset?.mode || 'merge');
+  const components = applyIncludeConfig(selectComponents(effPayload), bc0, payload);
+  // الاستعادة العميقة (كاملة/حذف زائد/مكوّنات أعمق من البنية) Prime فأعلى
+  const deep = mode === 'full' || !!payload.delete_extra || components.some((c) => !LEGACY_COMPONENTS.includes(c));
+  if (deep) {
+    const tier = await access.planTier(guild.id, 'backup').catch(() => 0);
+    if (!tierLimits(tier).deep) throw new Error('الاستعادة الكاملة/العميقة متاحة من خطة Prime. المجاني وGo: استعادة «ملء الناقص» للبنية (preset: safe).');
+  }
   const need = { bans: components.includes('bans'), members: components.includes('members') };
   const cur = await currentState(guild, need);
   cur.guildProps = (await buildSnapshot(guild, { light: true })).guild;
@@ -654,8 +735,16 @@ async function runRestore(guild, data, cmd, { backupId = null } = {}) {
   if (!total) return 'مفيش أي تغيير مطلوب: السيرفر مطابق للنسخة في المكوّنات المختارة.';
   activeGuilds.add(guild.id);
   try {
+    // نسخة أمان من الحالة الحالية قبل أي استعادة — لو فشلت بنوقف (ما نستعيدش من غير شبكة أمان)
+    let safetyId = null;
+    if (bc.safety_copy !== false) {
+      const snap = await buildSnapshot(guild);
+      const { rows } = await db.q('INSERT INTO backups(guild_id,kind,data) VALUES($1,$2,$3) RETURNING id', [guild.id, 'pre-restore', JSON.stringify(snap)]);
+      safetyId = rows[0]?.id || null;
+      await db.q(`DELETE FROM backups WHERE guild_id=$1 AND kind='pre-restore' AND id NOT IN (SELECT id FROM backups WHERE guild_id=$1 AND kind='pre-restore' ORDER BY id DESC LIMIT 3)`, [guild.id]).catch(() => {});
+    }
     const res = await enqueue(() => executePlan(guild, data, plan, { actor: cmd.created_by || null, backupId }));
-    return summarize(res, plan);
+    return summarize(res, plan) + (safetyId ? `\n🛟 نسخة أمان من قبل الاستعادة: #${safetyId} (تقدر ترجع لها لو حصل أي حاجة).` : '');
   } finally { activeGuilds.delete(guild.id); }
 }
 
@@ -682,7 +771,8 @@ function init(client, register) {
     const data = await buildSnapshot(guild);
     const { rows } = await db.q('INSERT INTO backups(guild_id,kind,data) VALUES($1,$2,$3) RETURNING id', [guild.id, 'manual', JSON.stringify(data)]);
     const bc = await backupCfg(guild.id);
-    const keep = Math.min(10, Math.max(1, Number(bc.keep) || 5));
+    const tier = await access.planTier(guild.id, 'backup').catch(() => 0);
+    const keep = Math.min(tierLimits(tier).keep, Math.max(1, Number(bc.keep) || 5));
     await db.q(`DELETE FROM backups WHERE guild_id=$1 AND kind='manual' AND id NOT IN (SELECT id FROM backups WHERE guild_id=$1 AND kind='manual' ORDER BY id DESC LIMIT $2)`, [guild.id, keep]).catch(() => {});
     return `اتعملت نسخة احتياطية غنية #${rows[0].id}: ${data.roles.length} رتبة، ${data.channels.length} روم، ${data.bans.length} محظور، ${data.emojis.length} إيموجي، ${data.members.length} عضو (كنية ورتب).`;
   });
@@ -691,8 +781,10 @@ function init(client, register) {
     const guild = getGuild(c, cmd);
     const payload = cmd.payload || {};
     const data = await load(guild.id, payload.backup_id, payload.source_guild_id);
-    const mode = payload.mode === 'full' ? 'full' : 'merge';
-    const components = selectComponents(payload);
+    const bc = await backupCfg(guild.id);
+    const effPayload = effectivePayload(payload, bc);
+    const mode = effPayload.mode ? (effPayload.mode === 'full' ? 'full' : 'merge') : (presetOf(effPayload)?.mode || 'merge');
+    const components = applyIncludeConfig(selectComponents(effPayload), bc, payload);
     const cur = await currentState(guild, { bans: components.includes('bans'), members: components.includes('members') });
     cur.guildProps = (await buildSnapshot(guild, { light: true })).guild;
     const plan = buildPlan(data, cur, { mode, components, deleteExtra: !!payload.delete_extra });
@@ -734,6 +826,7 @@ function init(client, register) {
   // تصدير سجل رسائل روم واحدة (حتى 1000) — بيتحفظ منفصل عن النسخة البنيوية
   register('backup_export_messages', async (c, cmd) => {
     const guild = getGuild(c, cmd);
+    if (!tierLimits(await access.planTier(guild.id, 'backup').catch(() => 0)).deep) throw new Error('الميزة دي من الاستعادة العميقة ومتاحة من خطة Prime.');
     const payload = cmd.payload || {};
     const ch = await guild.channels.fetch(String(payload.channel_id)).catch(() => null);
     if (!ch || !ch.isTextBased()) throw new Error('الروم مش موجود أو مش نصي');
@@ -763,7 +856,7 @@ function init(client, register) {
       const target = await guild.channels.fetch(String(payload.deliver_channel_id)).catch(() => null);
       if (target?.isTextBased()) {
         await target.send({
-          content: `📜 سجل رسائل #${ch.name} — ${msgs.length} رسالة (تصدير MeGz).`,
+          content: `📜 سجل رسائل #${ch.name} — ${msgs.length} رسالة (تصدير M̷e̷G̷z̷).`,
           files: [
             new AttachmentBuilder(Buffer.from(JSON.stringify(log, null, 2)), { name: `messages-${ch.name}.json` }),
             new AttachmentBuilder(Buffer.from(messagesToHtml(log)), { name: `messages-${ch.name}.html` }),
@@ -796,6 +889,7 @@ function init(client, register) {
   // نشر نسخة كقالب بكود مشاركة (بنية فقط)
   register('backup_template_publish', async (c, cmd) => {
     const guild = getGuild(c, cmd);
+    if (!tierLimits(await access.planTier(guild.id, 'backup').catch(() => 0)).deep) throw new Error('الميزة دي من الاستعادة العميقة ومتاحة من خطة Prime.');
     const data = await load(guild.id, cmd.payload?.backup_id, cmd.payload?.source_guild_id);
     const tpl = toTemplateData(data);
     const alphabet = 'ABCDEFGHJKMNPQRSTUVWXYZ23456789';
@@ -813,6 +907,7 @@ function init(client, register) {
   // استيراد قالب بكوده إلى السيرفر الحالي
   register('backup_template_import', async (c, cmd) => {
     const guild = getGuild(c, cmd);
+    if (!tierLimits(await access.planTier(guild.id, 'backup').catch(() => 0)).deep) throw new Error('الميزة دي من الاستعادة العميقة ومتاحة من خطة Prime.');
     const code = String(cmd.payload?.code || '').trim().toUpperCase();
     const { rows } = await db.q('SELECT * FROM backup_templates WHERE code=$1', [code]);
     if (!rows[0]) throw new Error('كود القالب مش موجود');
@@ -839,7 +934,7 @@ function init(client, register) {
     const me = guild.members.me;
     const overwrites = (snap.permission_overwrites || []).filter((o) => o.type === 0 && roleMap.has(o.id))
       .map((o) => ({ id: roleMap.get(o.id), allow: BigInt(o.allow || 0) & me.permissions.bitfield, deny: BigInt(o.deny || 0) & me.permissions.bitfield }));
-    const opts = { name: String(payload.name || snap.name).slice(0, 100), type: snap.type, permissionOverwrites: overwrites, reason: 'استنساخ روم (MeGz)' };
+    const opts = { name: String(payload.name || snap.name).slice(0, 100), type: snap.type, permissionOverwrites: overwrites, reason: 'استنساخ روم (M̷e̷G̷z̷)' };
     if (snap.type !== 4) {
       const parentId = payload.target_category_id || null;
       if (parentId) opts.parent = String(parentId);
@@ -865,7 +960,7 @@ function init(client, register) {
     const me = guild.members.me;
     const created = await guild.roles.create({
       name: String(payload.name || src.name).slice(0, 100), color: src.color || 0, hoist: !!src.hoist, mentionable: !!src.mentionable,
-      permissions: src.permissions.bitfield & me.permissions.bitfield, reason: 'استنساخ رتبة (MeGz)',
+      permissions: src.permissions.bitfield & me.permissions.bitfield, reason: 'استنساخ رتبة (M̷e̷G̷z̷)',
     });
     const { rows } = await db.q('INSERT INTO backup_journal(guild_id,backup_id,actor,mode,changes) VALUES($1,NULL,$2,$3,$4) RETURNING id',
       [guild.id, cmd.created_by || null, 'clone', JSON.stringify([{ kind: 'role_create', id: created.id, name: created.name }])]).catch(() => ({ rows: [] }));
@@ -876,5 +971,5 @@ function init(client, register) {
 module.exports = {
   init,
   // مُصدَّرة للاختبارات والأدوات الخارجية
-  buildPlan, buildRevertPlan, buildSnapshot, toTemplateData, selectComponents, messagesToHtml, channelToSnapshot, roleToSnapshot, planSize,
+  buildPlan, buildRevertPlan, buildSnapshot, toTemplateData, selectComponents, effectivePayload, applyIncludeConfig, messagesToHtml, channelToSnapshot, roleToSnapshot, planSize, PRESETS, presetOf, tierLimits, typedConfirmOk, runRestore, applySettings, notifyConfigRestored,
 };

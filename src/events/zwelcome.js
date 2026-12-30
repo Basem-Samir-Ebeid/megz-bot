@@ -10,8 +10,8 @@ const init = () => (ready ||= db.q('CREATE TABLE IF NOT EXISTS bot_joins (guild_
 function card(guild, client) {
   const dash = `${BASE()}/dashboard/${guild.id}`;
   const e = new D.EmbedBuilder().setColor(0x7c5cff)
-    .setAuthor({ name: 'MeGz', iconURL: client.user.displayAvatarURL() })
-    .setTitle('أهلًا بيك! شكرًا إنك ضفت MeGz 💜 | Thanks for adding MeGz')
+    .setAuthor({ name: 'M̷e̷G̷z̷', iconURL: client.user.displayAvatarURL() })
+    .setTitle('أهلًا بيك! شكرًا إنك ضفت M̷e̷G̷z̷ 💜 | Thanks for adding M̷e̷G̷z̷')
     .setDescription([
       `**${guild.name}**`,
       '',
@@ -23,7 +23,7 @@ function card(guild, client) {
       'رتبة البوت لازم تكون أعلى من الرتب اللي هيديرها. | Keep the bot role above the roles it manages.',
     ].join('\n'))
     .setThumbnail(client.user.displayAvatarURL())
-    .setFooter({ text: 'MeGz • /privacy • /terms' });
+    .setFooter({ text: 'M̷e̷G̷z̷ • /privacy • /terms' });
   const row = new D.ActionRowBuilder().addComponents(
     new D.ButtonBuilder().setLabel('لوحة التحكم | Dashboard').setStyle(D.ButtonStyle.Link).setURL(dash),
     new D.ButtonBuilder().setLabel('الدوكس | Docs').setStyle(D.ButtonStyle.Link).setURL(BASE() + '/docs'),

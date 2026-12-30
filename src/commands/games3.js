@@ -15,10 +15,19 @@ const digits = (s) => String(s).replace(/[٠-٩]/g, (d) => '٠١٢٣٤٥٦٧٨٩
 const lev = (a, b) => { const m = a.length, n = b.length; const d = Array.from({ length: m + 1 }, (_, i) => [i, ...Array(n).fill(0)]); for (let j = 1; j <= n; j++) d[0][j] = j; for (let i = 1; i <= m; i++) for (let j = 1; j <= n; j++) d[i][j] = Math.min(d[i - 1][j] + 1, d[i][j - 1] + 1, d[i - 1][j - 1] + (a[i - 1] === b[j - 1] ? 0 : 1)); return d[m][n]; };
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 
-async function award(guild, userId, times = 1) {
+// تسجيل الفوز في نظام الشارات (بيتبني بالتوازي) — اختياري، ولو مش جاهز اللعبة تكمل عادي.
+function recordWin(guildId, userId, game) {
+  try {
+    const badges = require('../badgeSystem');
+    if (typeof badges?.recordGameWin === 'function') Promise.resolve(badges.recordGameWin(guildId, userId, game, 1)).catch(() => {});
+  } catch { /* نظام الشارات لسه مش جاهز */ }
+}
+
+async function award(guild, userId, times = 1, game = 'party') {
   const c = await cfg.get(guild.id, 'fun');
   const pts = (Number(c.points_per_win) || 1) * times;
   await db.q('INSERT INTO game_points(guild_id,user_id,points) VALUES($1,$2,$3) ON CONFLICT (guild_id,user_id) DO UPDATE SET points=game_points.points+EXCLUDED.points', [guild.id, userId, pts]);
+  recordWin(guild.id, userId, game);
   return pts;
 }
 
@@ -32,6 +41,19 @@ const IMPOSTOR_WORDS = [
   ['حاجات يومية', 'موبايل'], ['حاجات يومية', 'عربية'], ['حاجات يومية', 'ساعة'], ['حاجات يومية', 'نظارة'], ['حاجات يومية', 'شنطة'], ['حاجات يومية', 'مفتاح'],
   ['رياضة', 'كرة قدم'], ['رياضة', 'سباحة'], ['رياضة', 'ملاكمة'], ['رياضة', 'تنس'], ['رياضة', 'كرة سلة'], ['رياضة', 'شطرنج'],
 ];
+// أمثال مصرية للعبة «مين الكدّاب» في وضع الأمثال: [الفئة، المثل السري]
+const IMPOSTOR_PROVERBS = [
+  'القرش الأبيض ينفع في اليوم الأسود', 'اللي ما يعرفش الصقر يشويه', 'يا بخت من زار وخفف',
+  'الجار قبل الدار', 'الصديق وقت الضيق', 'العلم نور والجهل ظلام',
+  'من حفر حفرة لأخيه وقع فيها', 'القرد في عين أمه غزال', 'الطيور على أشكالها تقع',
+  'اللي يلعب بالنار يتلسع', 'عصفور في اليد خير من عشرة على الشجرة', 'المية تكذب الغطاس',
+  'الجمل ما يشوفش عوجة رقبته', 'يا ما جاب الغراب لأمه', 'اللي ما يطول العنب يقول حامض',
+  'لما غاب القط العب يا فار', 'البعيد عن العين بعيد عن القلب', 'الوقت كالسيف إن لم تقطعه قطعك',
+  'الصبر مفتاح الفرج', 'يد واحدة لا تصفق', 'خير الكلام ما قل ودل',
+  'من جد وجد ومن زرع حصد', 'العلم في الصغر كالنقش على الحجر', 'اتق شر من أحسنت إليه',
+  'في التأني السلامة وفي العجلة الندامة', 'اللي عايز العسل يستحمل قرص النحل', 'ابن الوز عوام',
+  'اللي اختشوا ماتوا', 'حبل الكذب قصير', 'اللي فات مات',
+].map((p) => ['أمثال مصرية', p]);
 // [إيموجي، [إجابات مقبولة]، نوع] — لعبة «خمّن من الإيموجي»
 const EMOJIX = [
   ['🦸‍♂️🔴🔵', ['سوبرمان', 'superman'], 'فيلم'], ['🐱👢⚔️', ['القط ذو الحذاء', 'puss in boots'], 'فيلم'], ['🤥👦🪵', ['بينوكيو', 'pinocchio'], 'فيلم'],
@@ -74,19 +96,20 @@ function pickImpostor(players) { return players[Math.floor(Math.random() * playe
 async function impostorStart(i) {
   const ch = i.channel;
   if (impGames.has(ch.id)) return i.reply({ embeds: [err('فيه لعبة «مين الكدّاب» شغالة في الروم ده.')], flags: EPH });
-  const st = { host: i.user.id, players: new Map([[i.user.id, i.user.username]]), started: false, word: null, cat: null, imp: null, votes: new Map(), phase: 'lobby' };
+  const st = { host: i.user.id, players: new Map([[i.user.id, i.user.username]]), started: false, word: null, cat: null, imp: null, votes: new Map(), phase: 'lobby', mode: i.options.getString('mode') || 'normal' };
   impGames.set(ch.id, st);
   const row = () => new ActionRowBuilder().addComponents(
     new ButtonBuilder().setCustomId('g3:imp:join').setLabel('انضم 🙋').setStyle(ButtonStyle.Primary),
     new ButtonBuilder().setCustomId('g3:imp:start').setLabel('ابدأ اللعبة ▶️').setStyle(ButtonStyle.Success));
-  const msg = await i.reply({ embeds: [embed(`انضموا للعبة! كل اللاعبين هياخدوا نفس الكلمة السرية ما عدا واحد بس (**الكدّاب** 🕵️) هيعرف الفئة بس.\nبعد النقاش صوّتوا على مين الكدّاب.\n\n👥 اللاعبين (${st.players.size}): ${[...st.players.values()].join('، ')}`, '🕵️ مين الكدّاب')], components: [row()], fetchReply: true }).catch(() => null);
+  const msg = await i.reply({ embeds: [embed(`انضموا للعبة! كل اللاعبين هياخدوا نفس ${st.mode === 'proverbs' ? '**المثل المصري** السري' : 'الكلمة السرية'} ما عدا واحد بس (**الكدّاب** 🕵️) هيعرف الفئة بس.\nبعد النقاش صوّتوا على مين الكدّاب.\n\n👥 اللاعبين (${st.players.size}): ${[...st.players.values()].join('، ')}`, '🕵️ مين الكدّاب')], components: [row()], fetchReply: true }).catch(() => null);
   st.msg = msg;
   setTimeout(() => { if (impGames.get(ch.id) === st && st.phase === 'lobby') { impGames.delete(ch.id); msg?.edit({ embeds: [embed('⌛ اللعبة اتلغت عشان محدش بدأها.', '🕵️ مين الكدّاب')], components: [] }).catch(() => {}); } }, 120000).unref?.();
 }
 
 async function impostorBegin(ch, st) {
   st.phase = 'reveal'; st.started = true;
-  const key = await deck.draw(ch.guild.id, 'party-impostor', IMPOSTOR_WORDS.map((w) => w.join('|')));
+  const bank = st.mode === 'proverbs' ? IMPOSTOR_PROVERBS : IMPOSTOR_WORDS;
+  const key = await deck.draw(ch.guild.id, st.mode === 'proverbs' ? 'party-impostor-proverbs' : 'party-impostor', bank.map((w) => w.join('|')));
   const [cat, word] = key.split('|');
   st.cat = cat; st.word = word;
   st.imp = pickImpostor([...st.players.keys()]);
@@ -116,10 +139,10 @@ async function impostorResult(ch, st) {
   const impName = st.players.get(st.imp);
   if (top === st.imp) {
     const winners = [...st.players.keys()].filter((id) => id !== st.imp);
-    for (const id of winners) await award(ch.guild, id).catch(() => {});
+    for (const id of winners) await award(ch.guild, id, 1, 'impostor').catch(() => {});
     await ch.send({ embeds: [embed(`🎉 كشفتوه! الكدّاب كان **${impName}** والكلمة كانت «**${st.word}**» (فئة: ${st.cat}).\nكل اللاعبين التانيين كسبوا نقطة 🏆`, '🕵️ مين الكدّاب')] }).catch(() => {});
   } else {
-    const pts = await award(ch.guild, st.imp, 3).catch(() => 3);
+    const pts = await award(ch.guild, st.imp, 3, 'impostor').catch(() => 3);
     await ch.send({ embeds: [embed(`😈 الكدّاب **${impName}** فلت منكم! الكلمة كانت «**${st.word}**» (فئة: ${st.cat}).\nالكدّاب كسب ${pts} نقاط 🏆`, '🕵️ مين الكدّاب')] }).catch(() => {});
   }
 }
@@ -159,7 +182,7 @@ async function chainSession(i) {
         col.on('end', (_c, reason) => resolve(reason));
       });
       if (s.stop || ended === 'stop') break;
-      if (lastMover) { const pts = await award(i.guild, lastMover.id).catch(() => 1); await ch.send({ embeds: [embed(`🏆 السلسلة وقفت! آخر واحد لعب وكسب (${pts} نقطة): ${lastMover}\nعدد الكلمات: ${used.size} · آخر كلمة: **${cur}**\nهنبدأ سلسلة جديدة…`, '🔗 سلسلة الكلمات')] }).catch(() => {}); }
+      if (lastMover) { const pts = await award(i.guild, lastMover.id, 1, 'chain').catch(() => 1); await ch.send({ embeds: [embed(`🏆 السلسلة وقفت! آخر واحد لعب وكسب (${pts} نقطة): ${lastMover}\nعدد الكلمات: ${used.size} · آخر كلمة: **${cur}**\nهنبدأ سلسلة جديدة…`, '🔗 سلسلة الكلمات')] }).catch(() => {}); }
       else await ch.send({ embeds: [embed('محدش لعب! هنبدأ سلسلة جديدة…', '🔗 سلسلة الكلمات')] }).catch(() => {});
       await sleep(4000);
     }
@@ -260,7 +283,7 @@ async function emojiSession(i) {
         col.on('end', (c, reason) => { if (reason !== 'user') resolve(null); });
       });
       if (s.stop) break;
-      if (winner) { idle = 0; const pts = await award(i.guild, winner.id).catch(() => 1); await ch.send({ embeds: [embed(`🏆 ${winner} خمّن صح: **${ans[0]}** وكسب ${pts} نقطة!`, '🎬 خمّن من الإيموجي')] }).catch(() => {}); }
+      if (winner) { idle = 0; const pts = await award(i.guild, winner.id, 1, 'emoji').catch(() => 1); await ch.send({ embeds: [embed(`🏆 ${winner} خمّن صح: **${ans[0]}** وكسب ${pts} نقطة!`, '🎬 خمّن من الإيموجي')] }).catch(() => {}); }
       else { idle++; await ch.send({ embeds: [embed(`⌛ محدش عرفها. كانت: **${ans[0]}**`, '🎬 خمّن من الإيموجي')] }).catch(() => {}); }
       await sleep(2500);
     }
@@ -1167,7 +1190,7 @@ module.exports = [
   {
     category,
     data: new B().setName('party').setDescription('ألعاب جماعية جديدة').setContexts(InteractionContextType.Guild)
-      .addSubcommand((s) => s.setName('impostor').setDescription('🕵️ مين الكدّاب — كلمة سرية وكدّاب واحد بينكم'))
+      .addSubcommand((s) => s.setName('impostor').setDescription('🕵️ مين الكدّاب — كلمة سرية وكدّاب واحد بينكم').addStringOption((o) => o.setName('mode').setDescription('نوع الكلمة السرية').addChoices({ name: 'عادي', value: 'normal' }, { name: 'أمثال مصرية', value: 'proverbs' })))
       .addSubcommand((s) => s.setName('chain').setDescription('🔗 سلسلة الكلمات — كل كلمة تبدأ بآخر حرف'))
       .addSubcommand((s) => s.setName('memory').setDescription('🧠 لعبة الذاكرة — تسلسل بيطول كل جولة'))
       .addSubcommand((s) => s.setName('mathduel').setDescription('🧮 تحدي الحساب — سباق حل وستريك'))
@@ -1213,4 +1236,4 @@ module.exports = [
   },
 ];
 module.exports.dispatch = dispatch;
-module.exports._t = { IMPOSTOR_WORDS, EMOJIX, CHAIN_STARTS, chainCheck, pickImpostor, mathQ, FEUD, feudMatch, MYSTERY, HL_CATS, hlCompare, hlTooClose, bingoCard, bingoLines, bingoMarked, renderCard, timerScore, SLOT_SYMBOLS, slotSpin, slotEval, slotRTP, boxPrize, auctionTop, AUC_TIERS, racePayouts, RACERS, RACE_ODDS, TWENTY, TQ_QUESTIONS, tqAnswer, tqMatch, ecoBalance, ecoSpend, ecoGive };
+module.exports._t = { IMPOSTOR_WORDS, IMPOSTOR_PROVERBS, EMOJIX, CHAIN_STARTS, chainCheck, pickImpostor, mathQ, FEUD, feudMatch, MYSTERY, HL_CATS, hlCompare, hlTooClose, bingoCard, bingoLines, bingoMarked, renderCard, timerScore, SLOT_SYMBOLS, slotSpin, slotEval, slotRTP, boxPrize, auctionTop, AUC_TIERS, racePayouts, RACERS, RACE_ODDS, TWENTY, TQ_QUESTIONS, tqAnswer, tqMatch, ecoBalance, ecoSpend, ecoGive };

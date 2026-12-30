@@ -1,0 +1,10 @@
+# MeGz Voice - حط التوكن بتاع البوت ده هنا بنفسك (من Discord Developer Portal)
+DISCORD_TOKEN=PUT_TOKEN_HERE
+# نفس رابط قاعدة البيانات بتاع البوت الأساسي بالظبط (انسخه من .env الأساسي)
+DATABASE_URL=PUT_SAME_DATABASE_URL_HERE
+DATABASE_SSL_INSECURE=1
+BOT_ID=voice
+BOT_ROLE=voice
+BOT_NAME=MeGz Voice
+# مفتاح Gemini لحارس الصوت (انسخه من .env الأساسي)
+AI_API_KEY=PUT_SAME_AI_KEY_HERE

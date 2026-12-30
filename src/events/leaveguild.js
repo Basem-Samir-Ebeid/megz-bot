@@ -37,6 +37,6 @@ module.exports = [{
       if (busy) return; busy = true;
       try { await tick(client); } catch (e) { console.error('[leaveguild]', e.message); }
       busy = false;
-    }, 5000).unref();
+    }, 60000).unref(); // تخفيض Neon: طلب خروج نادر، دقيقة كفاية
   },
 }];

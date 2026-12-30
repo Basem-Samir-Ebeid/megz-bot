@@ -36,10 +36,17 @@ async function onMessage(m) {
   const k = m.channelId; const c = known.get(k);
   let row = c && Date.now() - c.t < 20000 ? c.row : undefined;
   if (row === undefined) {
-    if (!(await active(m.guild.id))) return;
-    await init();
-    const r = await db.q('SELECT 1 FROM sticky_messages WHERE guild_id=$1 AND channel_id=$2', [m.guild.id, k]);
-    row = r.rows[0] || null; known.set(k, { t: Date.now(), row });
+    try {
+      if (!(await active(m.guild.id))) return;
+      await init();
+      const r = await db.q('SELECT 1 FROM sticky_messages WHERE guild_id=$1 AND channel_id=$2', [m.guild.id, k]);
+      row = r.rows[0] || null; known.set(k, { t: Date.now(), row });
+    } catch (e) {
+      // ضغط/قطعة قاعدة عابرة: تخطي الرسالة دي بهدوء وكاش قصير، من غير ما
+      // الخطأ يطلع لروم الأخطاء مع كل رسالة شات.
+      if (db.isTransientDbError(e)) { known.set(k, { t: Date.now(), row: null }); return; }
+      throw e;
+    }
   }
   if (!row) return;
   clearTimeout(timers.get(k));

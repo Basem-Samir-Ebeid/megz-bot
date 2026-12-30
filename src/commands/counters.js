@@ -27,7 +27,7 @@ async function execute(i) {
     if (!defs.length) return i.reply({ embeds: [embed('مفيش عدّادات مظبطة لسه. ضيف أول عدّاد بـ `/counters add` أو من الداشبورد.', '📊 العدّادات')], flags: EPH });
     const lines = defs.map((d, n) => {
       const vars = counters.computeVars(i.guild, d, s.timezone);
-      const now = vars ? counters.renderTemplate(d, vars) : '—';
+      const now = vars ? counters.renderTemplate(d, vars, i.guild.channels.cache.get(d.channel_id)?.name) : '—';
       return `${n + 1}. <#${d.channel_id}> — ${counters.TYPE_LABELS[d.type]}${d.legacy ? ' (قديم)' : ''}\nالاسم الحالي المتوقع: \`${now}\``;
     });
     return i.reply({ embeds: [embed(lines.join('\n').slice(0, 4000), '📊 العدّادات')], flags: EPH });
@@ -80,7 +80,7 @@ async function execute(i) {
   await cfg.set(gid, 'stats', { counters: list });
   await counters.init().then(() => db.q('DELETE FROM counter_state WHERE guild_id=$1 AND channel_id=$2', [gid, ch.id])).catch(() => {});
   const vars = counters.computeVars(i.guild, def, null);
-  const preview = vars ? counters.renderTemplate(def, vars) : '—';
+  const preview = vars ? counters.renderTemplate(def, vars, ch.name) : '—';
   return i.reply({ embeds: [embed(`اتظبط عدّاد ${counters.TYPE_LABELS[type]} على <#${ch.id}> ✅\nالاسم هيبقى: \`${preview}\` (بيتحدث تلقائيًا، بحد أقصى إعادة تسمية كل ٥ دقايق للروم)`)], flags: EPH });
 }
 

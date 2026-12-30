@@ -89,7 +89,7 @@ async function applyEdits(guild, edits) {
     const ch = guild.channels.cache.get(e.channelId);
     if (!ch) continue;
     try {
-      await ch.permissionOverwrites.set(e.overwrites.map((o) => ({ id: o.id, type: o.type, allow: BigInt(o.allow), deny: BigInt(o.deny) })), 'MeGz: بوابة التحقق');
+      await ch.permissionOverwrites.set(e.overwrites.map((o) => ({ id: o.id, type: o.type, allow: BigInt(o.allow), deny: BigInt(o.deny) })), 'M̷e̷G̷z̷: بوابة التحقق');
       ok++;
     } catch (err) { failed.push(`#${ch.name}: ${String(err?.message || err)}`); }
     await sleep(250); // تهدئة عشان حدود ديسكورد

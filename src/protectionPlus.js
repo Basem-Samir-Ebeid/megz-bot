@@ -97,7 +97,7 @@ async function ensureQuarantineRole(guild, p) {
   if (!role) {
     role = await guild.roles.create({
       name: p.quarantine_role_name || '🔒 حجر MeGz', color: 0x992d22, permissions: 0n,
-      reason: 'MeGz: إنشاء رتبة الحجر',
+      reason: 'M̷e̷G̷z̷: إنشاء رتبة الحجر',
     }).catch(() => null);
     if (!role) return { role: null, why: 'معرفتش أنشئ رتبة الحجر' };
     if (p.quarantine_role_id !== role.id) await cfg.set(guild.id, 'protection', { quarantine_role_id: role.id }).catch(() => {});
@@ -111,7 +111,7 @@ async function ensureQuarantineRole(guild, p) {
   let denied = 0, skipped = 0;
   for (const ch of guild.channels.cache.values()) {
     if (!ch || !ch.permissionOverwrites) continue;
-    try { await ch.permissionOverwrites.edit(role.id, { ViewChannel: false, SendMessages: false, Connect: false, Speak: false }, { reason: 'MeGz: رتبة الحجر' }); denied++; }
+    try { await ch.permissionOverwrites.edit(role.id, { ViewChannel: false, SendMessages: false, Connect: false, Speak: false }, { reason: 'M̷e̷G̷z̷: رتبة الحجر' }); denied++; }
     catch { skipped++; }
   }
   return { role, denied, skipped };
@@ -139,9 +139,9 @@ async function quarantineMember(guild, member, { byId = null, reason = 'حجر �
     [guild.id, member.id, removable, role.id, byId, String(reason).slice(0, 300)]);
   const recId = rows[0]?.id;
   try {
-    if (removable.length) await member.roles.remove(removable, `MeGz: ${reason}`);
+    if (removable.length) await member.roles.remove(removable, `M̷e̷G̷z̷: ${reason}`);
     if (roleEditable(guild, role) || role.position < (guild.members.me?.roles?.highest?.position ?? Infinity)) {
-      await member.roles.add(role.id, `MeGz: ${reason}`);
+      await member.roles.add(role.id, `M̷e̷G̷z̷: ${reason}`);
     }
   } catch (e) {
     await db.q('UPDATE protection_quarantine SET active=FALSE, released_at=NOW() WHERE id=$1', [recId]).catch(() => {});
@@ -162,7 +162,7 @@ async function releaseQuarantine(guild, member, { byId = null } = {}) {
   const rec = rows[0];
   if (!botCan(guild, P.ManageRoles)) return { ok: false, why: 'البوت معندوش صلاحية Manage Roles' };
   if (rec.quarantine_role_id && member.roles.cache.has(rec.quarantine_role_id)) {
-    await member.roles.remove(rec.quarantine_role_id, 'MeGz: فك الحجر').catch(() => {});
+    await member.roles.remove(rec.quarantine_role_id, 'M̷e̷G̷z̷: فك الحجر').catch(() => {});
   }
   // رجّع المحفوظ بالظبط: اللي لسه موجود وقابل للتعديل بس
   const restorable = (rec.roles || []).filter((id) => {
@@ -170,7 +170,7 @@ async function releaseQuarantine(guild, member, { byId = null } = {}) {
     return r && roleEditable(guild, r);
   });
   const missing = (rec.roles || []).filter((id) => !guild.roles.cache.has(id));
-  if (restorable.length) await member.roles.add(restorable, 'MeGz: فك الحجر').catch(() => {});
+  if (restorable.length) await member.roles.add(restorable, 'M̷e̷G̷z̷: فك الحجر').catch(() => {});
   await db.q('UPDATE protection_quarantine SET active=FALSE, released_at=NOW(), released_by=$2 WHERE id=$1', [rec.id, byId]);
   await plog(guild, '🔓 فك حجر عضو',
     `**العضو:** <@${member.id}>\n**رتب اترجعت:** ${restorable.length}${missing.length ? `\n**رتب اتحذفت من السيرفر ومترجعتش:** ${missing.length}` : ''}${byId ? `\n**بواسطة:** <@${byId}>` : ''}`,
@@ -225,7 +225,7 @@ async function applyLockdown(guild, { label = 'lockdown', byId = null, reason = 
     try {
       const perms = typeof ch.permissionsFor === 'function' ? ch.permissionsFor(guild.members.me) : null;
       if (perms && !perms.has(P.ManageChannels) && !perms.has(P.Administrator)) { skipped.push({ id: ch.id, why: 'مفيش صلاحية على الروم ده' }); continue; }
-      await ch.permissionOverwrites.edit(guild.id, step.deny, { reason: `MeGz: ${reason || 'قفل شامل'}` });
+      await ch.permissionOverwrites.edit(guild.id, step.deny, { reason: `M̷e̷G̷z̷: ${reason || 'قفل شامل'}` });
       locked.push(ch.id);
     } catch (e) { skipped.push({ id: ch.id, why: e.message }); }
   }
@@ -251,7 +251,7 @@ async function restoreLockdown(guild, lockdownId) {
     try {
       await ch.permissionOverwrites.set((entry.overwrites || []).map((o) => ({
         id: o.id, type: o.type, allow: BigInt(o.allow || 0), deny: BigInt(o.deny || 0),
-      })), 'MeGz: استرجاع صلاحيات ما قبل القفل');
+      })), 'M̷e̷G̷z̷: استرجاع صلاحيات ما قبل القفل');
       restored++;
     } catch (e) { skipped.push(`${entry.channel_id}: ${e.message}`); }
   }
@@ -286,10 +286,10 @@ async function cleanupIncident(guild, attackerId, sinceTs) {
         try {
           if (kind === 'channel') {
             const ch = guild.channels.cache.get(e.targetId);
-            if (ch) { await ch.delete('MeGz: تنظيف حادثة (وضع الذعر)'); out.channels++; }
+            if (ch) { await ch.delete('M̷e̷G̷z̷: تنظيف حادثة (وضع الذعر)'); out.channels++; }
           } else {
             const role = guild.roles.cache.get(e.targetId);
-            if (role && roleEditable(guild, role)) { await role.delete('MeGz: تنظيف حادثة (وضع الذعر)'); out.roles++; }
+            if (role && roleEditable(guild, role)) { await role.delete('M̷e̷G̷z̷: تنظيف حادثة (وضع الذعر)'); out.roles++; }
             else if (role) out.skipped.push(`رتبة ${role.name}: فوق البوت أو managed`);
           }
         } catch (err) { out.skipped.push(`${kind} ${e.targetId}: ${err.message}`); }

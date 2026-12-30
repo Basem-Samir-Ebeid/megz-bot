@@ -1,4 +1,4 @@
-إصلاح تنبيهات تويتش ويوتيوب — MeGz
+إصلاح تنبيهات تويتش ويوتيوب — M̷e̷G̷z̷
 ====================================
 
 إيه اللي اتغير؟
@@ -14,7 +14,7 @@
    (.env.example ده للمرجع بس — متنسخوش فوق الـ .env بتاعك)
 2) الخطوة الأهم لتويتش (مرة واحدة، مجانية، 5 دقايق):
    أ) ادخل https://dev.twitch.tv/console/apps وسجل دخول بحساب تويتش بتاعك.
-   ب) دوس "Register Your Application": الاسم أي حاجة (MeGz مثلًا)،
+   ب) دوس "Register Your Application": الاسم أي حاجة (M̷e̷G̷z̷ مثلًا)،
       OAuth Redirect URL حط http://localhost ، والتصنيف Chat Bot.
    ج) بعد الإنشاء دوس Manage وهتلاقي Client ID، ودوس New Secret عشان يطلع لك Client Secret.
    د) افتح ملف .env بتاع البوت وحط السطرين دول بالقيم الحقيقية:

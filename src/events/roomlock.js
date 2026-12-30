@@ -47,7 +47,7 @@ async function onVoice(o, n) {
   if (rows.length) return;
 
   // الروم مقفول: اطرده منه وابعت طلب الدخول للمالك
-  await member.voice.disconnect('MeGz: الروم مقفول').catch(() => {});
+  await member.voice.disconnect('M̷e̷G̷z̷: الروم مقفول').catch(() => {});
   await createRequest(guild, n.channelId, member, c);
 }
 
@@ -108,7 +108,7 @@ async function onInteraction(i) {
       if (!m) problem = 'العضو مش موجود في السيرفر.';
       else {
         try {
-          await ch.permissionOverwrites.edit(m, { ViewChannel: true, SendMessages: true, ReadMessageHistory: true }, { reason: 'MeGz: موافقة المالك' });
+          await ch.permissionOverwrites.edit(m, { ViewChannel: true, SendMessages: true, ReadMessageHistory: true }, { reason: 'M̷e̷G̷z̷: موافقة المالك' });
           const p = ch.permissionsFor(m);
           if (!p?.has('ViewChannel')) problem = 'الصلاحية اتحطت لكن العضو لسه مش شايف الشانل (ممكن عنده رتبة بتمنع أو الشانل جوه كاتيجوري بصلاحيات تانية).';
         } catch (e) { problem = `البوت مقدرش يدّي الصلاحية: ${errTxt(e)}. اتأكد إن البوت عنده Manage Roles و Manage Channels وإن رتبته فوق رتبة العضو.`; }
@@ -116,7 +116,7 @@ async function onInteraction(i) {
     }
     await i.update({ embeds: [embed(problem ? `⚠️ وافقت على دخول <@${r.user_id}> للشانل **${ch?.name}** لكن: ${problem}` : `✅ وافقت على دخول <@${r.user_id}> للروم **${ch?.name}** لمدة ${mins} دقيقة.`, problem ? '⚠️ الموافقة اتسجلت بس فيه مشكلة' : '🔓 تمت الموافقة')], components: [] });
     if (problem) return;
-    if (m?.voice?.channelId && ch?.isVoiceBased()) await m.voice.setChannel(ch, 'MeGz: موافقة المالك').catch((e) => notifyOwner(guild, `وافقت على الدخول بس البوت مقدرش ينقل العضو للروم (${errTxt(e)}). محتاج صلاحية Move Members.`));
+    if (m?.voice?.channelId && ch?.isVoiceBased()) await m.voice.setChannel(ch, 'M̷e̷G̷z̷: موافقة المالك').catch((e) => notifyOwner(guild, `وافقت على الدخول بس البوت مقدرش ينقل العضو للروم (${errTxt(e)}). محتاج صلاحية Move Members.`));
     user?.send({ embeds: [embed(`✅ مالك السيرفر وافق على دخولك للروم **${ch?.name}** في **${guild.name}**. تقدر تدخل دلوقتي (لمدة ${mins} دقيقة).`, '🔓 تمت الموافقة')] }).catch(() => {});
   } else {
     await db.q("UPDATE room_lock_requests SET status='rejected', decided_by=$2, decided_at=NOW() WHERE id=$1", [r.id, i.user.id]);
@@ -151,7 +151,7 @@ async function sweepGuild(guild) {
     if (!ow || !ow.deny.has(P.ViewChannel)) {
       try {
         if (me && !me.permissions.has(P.Administrator)) await chan.permissionOverwrites.edit(me, { ViewChannel: true, SendMessages: true, ReadMessageHistory: true });
-        await chan.permissionOverwrites.edit(guild.id, { ViewChannel: false }, { reason: 'MeGz: قفل شانل' });
+        await chan.permissionOverwrites.edit(guild.id, { ViewChannel: false }, { reason: 'M̷e̷G̷z̷: قفل شانل' });
       } catch (e) { await notifyOwner(guild, `مقدرتش أقفل الشانل **${chan.name}**: ${errTxt(e)}. اتأكد إن البوت عنده Manage Roles و Manage Channels وإن رتبته عالية.`); continue; }
     }
     for (const r of c.bypass_roles || []) await chan.permissionOverwrites.edit(r, { ViewChannel: true }).catch(() => {});
@@ -159,13 +159,13 @@ async function sweepGuild(guild) {
   }
   for (const { channel_id } of applied) if (!locked.includes(channel_id)) {
     const chan = guild.channels.cache.get(channel_id);
-    if (chan?.permissionOverwrites) await chan.permissionOverwrites.edit(guild.id, { ViewChannel: null }, { reason: 'MeGz: فك القفل' }).catch(() => {});
+    if (chan?.permissionOverwrites) await chan.permissionOverwrites.edit(guild.id, { ViewChannel: null }, { reason: 'M̷e̷G̷z̷: فك القفل' }).catch(() => {});
     await db.q('DELETE FROM room_lock_applied WHERE guild_id=$1 AND channel_id=$2', [guild.id, channel_id]);
   }
   const { rows: exp } = await db.q('DELETE FROM room_lock_allow WHERE guild_id=$1 AND expires_at <= NOW() RETURNING channel_id, user_id', [guild.id]);
   for (const x of exp) {
     const chan = guild.channels.cache.get(x.channel_id);
-    if (chan && !chan.isVoiceBased() && chan.permissionOverwrites) await chan.permissionOverwrites.delete(x.user_id, 'MeGz: انتهى السماح').catch(() => {});
+    if (chan && !chan.isVoiceBased() && chan.permissionOverwrites) await chan.permissionOverwrites.delete(x.user_id, 'M̷e̷G̷z̷: انتهى السماح').catch(() => {});
   }
   // لوحة الطلب (اختيارية): الأمر /request-access بيشتغل في أي مكان حتى من غير لوحة
   if (!locked.length) return;

@@ -145,6 +145,13 @@ async function open(i, panelId, reasonIdx = 0, preAnswers = null) {
   const c = await cfg.get(gid, 'tickets');
   const panel = panelOf(c, panelId);
   if (!panel) return deny(i, 'اللوحة دي اتحذفت.');
+  // لوحة واحدة أساسية مجانية؛ أي لوحة إضافية متقدمة بالاشتراك (المشترك
+  // الحالي ما بيتأثرش، ولو التذاكر مش premium أصلًا الكل مفتوح زي ما كان).
+  const isFirstPanel = (c.panels || [])[0]?.id === panelId;
+  if (!isFirstPanel && !(await access.hasAccess(gid, 'tickets', i.user.id, { advanced: true }).catch(() => true))) {
+    const url = access.dashboardUrl(gid);
+    return deny(i, `🎫 اللوحة دي من اللوحات الإضافية المتقدمة ومتاحة للمشتركين فقط — اللوحة الأساسية الأولى مجانية دايمًا.${url ? `\nللاشتراك: ${url}` : ''}`);
+  }
   if ((panel.blocked_roles || []).some((r) => i.member.roles.cache.has(r))) return deny(i, 'مش مسموحلك تفتح تذاكر.');
   // ساعات الدعم: الحظر قبل عرض النموذج، والإشعار بيظهر جوه التذكرة
   const hs = hoursState(c);

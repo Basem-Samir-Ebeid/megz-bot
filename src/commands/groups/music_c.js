@@ -4,6 +4,7 @@ const cfg = require('../../config');
 const ops = require('../../musicOps');
 const session = require('../../musicSession');
 const panel = require('../../musicPanel');
+const guardSvc = require('../../musicGuard');
 const { embed, ok, err, EPH } = require('../../utils');
 
 const category = '🎵 الموسيقى';
@@ -11,9 +12,9 @@ const cmd = (n, d) => new B().setName(n).setDescription(d).setContexts(Interacti
 const deny = (i, m) => i.reply({ embeds: [err(m)], flags: EPH });
 
 function guard(i, needQueue = true) {
-  const vc = i.member.voice.channel;
+  const vc = i.member?.voice?.channel;
   if (!vc) return 'لازم تدخل روم صوتي الأول 🎧';
-  const mine = i.guild.members.me.voice.channelId;
+  const mine = i.guild.members.me?.voice?.channelId;
   if (mine && mine !== vc.id) return 'لازم تكون معايا في نفس الروم الصوتي.';
   if (needQueue && !useQueue(i.guild.id)) return 'مفيش حاجة شغالة دلوقتي.';
   return null;
@@ -127,9 +128,10 @@ module.exports = [
       const d = await djDeny(i); if (d) return deny(i, d);
       await i.deferReply();
       const q = useQueue(i.guild.id);
-      const r = await useMainPlayer().search(i.options.getString('query'), { requestedBy: i.user }).catch(() => null);
-      const t = r?.tracks?.[0];
-      if (!t) return i.editReply({ embeds: [err('مالقيتش نتيجة.')] });
+      const mc = await cfg.get(i.guild.id, 'music');
+      const { tracks, lim } = await guardSvc.prepareQuery(useMainPlayer(), i.options.getString('query'), i.user, mc, q);
+      const t = tracks[0];
+      if (!t) return i.editReply({ embeds: [err(lim.blocked ? ops.blockedMessage(lim.blocked.track, lim.blocked.reason) : 'مالقيتش نتيجة مسموحة.')] });
       q.insertTrack(t, 0);
       session.resetVotes(i.guild.id);
       q.node.skip();

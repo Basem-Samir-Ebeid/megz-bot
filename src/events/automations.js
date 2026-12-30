@@ -20,10 +20,18 @@ async function exec(rule, ctx) {
           break;
         }
         case 'dm': if (member && a.text) member.send(msgs.fill(a.text, vars).slice(0, 2000)).catch(() => {}); break;
-        case 'role_add': if (a.role && member) await member.roles.add(a.role).catch(() => {}); break;
+        // حارس الرتب الخطرة (نفس نمط باقي البوت في access.guardRoleGrant): الأتمتة
+        // ممنوعة تمنح رتبة فيها Administrator/ManageGuild/ManageRoles/ManageWebhooks/
+        // MentionEveryone أو أعلى من رتبة البوت — حتى لو القاعدة اتحفظت من الداشبورد.
+        // الإزالة (role_remove) مش محتاجة حارس: سحب رتبة خطرة آمن دايمًا.
+        case 'role_add':
+          if (a.role && member && access.guardRoleGrant(guild, a.role, 'automation role_add')) {
+            await member.roles.add(a.role).catch(() => {});
+          }
+          break;
         case 'role_remove': if (a.role && member) await member.roles.remove(a.role).catch(() => {}); break;
         case 'delete': await message?.delete().catch(() => {}); break;
-        case 'timeout': if (member) await member.timeout((Number(a.minutes) || 5) * 60000, 'MeGz: إجراء آلي').catch(() => {}); break;
+        case 'timeout': if (member) await member.timeout((Number(a.minutes) || 5) * 60000, 'M̷e̷G̷z̷: إجراء آلي').catch(() => {}); break;
         default: break;
       }
     } catch { /* ignore */ }

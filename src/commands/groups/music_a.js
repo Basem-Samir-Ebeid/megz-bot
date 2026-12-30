@@ -3,15 +3,16 @@ const { useMainPlayer, useQueue, QueueRepeatMode } = require('discord-player');
 const cfg = require('../../config');
 const session = require('../../musicSession');
 const ops = require('../../musicOps');
+const guardSvc = require('../../musicGuard');
 const { embed, ok, err, EPH } = require('../../utils');
 
 const category = '🎵 الموسيقى';
 const cmd = (n, d) => new B().setName(n).setDescription(d).setContexts(InteractionContextType.Guild);
 
 function guard(i, needQueue = true) {
-  const vc = i.member.voice.channel;
+  const vc = i.member?.voice?.channel;
   if (!vc) return 'لازم تدخل روم صوتي الأول 🎧';
-  const mine = i.guild.members.me.voice.channelId;
+  const mine = i.guild.members.me?.voice?.channelId;
   if (mine && mine !== vc.id) return 'لازم تكون معايا في نفس الروم الصوتي.';
   if (needQueue && !useQueue(i.guild.id)) return 'مفيش حاجة شغالة دلوقتي.';
   return null;
@@ -33,14 +34,15 @@ module.exports = [
     async execute(i) {
       const g = guard(i, false);
       if (g) return deny(i, g);
-      const vc = i.member.voice.channel;
+      const vc = i.member?.voice?.channel;
       const perms = vc.permissionsFor(i.guild.members.me);
       if (!perms.has(['Connect', 'Speak'])) return deny(i, 'معنديش صلاحية دخول أو تكلم في الروم ده.');
       await i.deferReply();
       const mc = await require('../../config').get(i.guild.id, 'music');
       try {
-        const res = await useMainPlayer().play(vc, i.options.getString('query'), {
-          requestedBy: i.user,
+        const res = await guardSvc.playFiltered({
+          player: useMainPlayer(), vc, query: i.options.getString('query'), requestedBy: i.user, mc,
+          queue: useQueue(i.guild.id),
           nodeOptions: {
             metadata: { channel: i.channel },
             volume: Number(mc.default_volume) || 50,
@@ -49,13 +51,13 @@ module.exports = [
             leaveOnEnd: !mc.stay247, leaveOnEndCooldown: 60000,
           },
         });
-        const pl = res.searchResult?.playlist;
+        const pl = res.playlist;
         if (res.queue) { session.ensureOwner(res.queue, i.user.id); session.scheduleSave(i.guild.id); }
-        const text = pl ? `📃 أُضيفت قائمة **${pl.title}** (${pl.tracks.length} مقطع)` : `🎶 أُضيف: **${res.track.title}**\n${res.track.author} · ${res.track.duration}`;
+        const text = (pl ? `📃 أُضيفت قائمة **${pl.title}** (${res.lim.tracks.length} مقطع)` : `🎶 أُضيف: **${res.track.title}**\n${res.track.author} · ${res.track.duration}`) + guardSvc.trimNote(res.lim, mc);
         return i.editReply({ embeds: [embed(text)] });
       } catch (e) {
         console.error('[play]', e.message);
-        return i.editReply({ embeds: [err('معرفتش أشغّل الطلب ده. جرّب اسم تاني أو رابط مختلف.')] });
+        return i.editReply({ embeds: [err(e.message || 'معرفتش أشغّل الطلب ده. جرّب اسم تاني أو رابط مختلف.')] });
       }
     },
   },

@@ -71,7 +71,7 @@ async function pollOutbox() {
 
 function init(client) {
   ensureTables().catch((e) => console.error('[webhooks] schema:', e.message));
-  setInterval(pollOutbox, 20000).unref();
+  setInterval(pollOutbox, 60000).unref();
   client.on(Events.GuildMemberAdd, (m) => {
     if (m.user?.bot) return;
     dispatch(m.guild.id, 'member.join', { user_id: m.id, username: m.user?.username || null, joined_at: m.joinedAt?.toISOString() || null })

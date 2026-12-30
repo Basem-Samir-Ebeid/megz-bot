@@ -41,7 +41,7 @@ module.exports = {
         warned.set(k, Date.now());
         const n = await msg.channel.send(`${msg.author}، الـ${why} ممنوعة على الأعضاء الجداد في أول ${hours} ساعة.`).catch(() => null);
         if (n) setTimeout(() => n.delete().catch(() => {}), 8000).unref();
-        if (p.nm_timeout > 0 && msg.member.moderatable) await msg.member.timeout(p.nm_timeout * 60000, 'MeGz: فلتر الأعضاء الجداد').catch(() => {});
+        if (p.nm_timeout > 0 && msg.member.moderatable) await msg.member.timeout(p.nm_timeout * 60000, 'M̷e̷G̷z̷: فلتر الأعضاء الجداد').catch(() => {});
         log(msg.guild, embed(`**العضو:** ${msg.author.tag} (${msg.author.id})\n**النوع:** ${why}\n**الروم:** <#${msg.channel.id}>`, '🛡️ رسالة عضو جديد اتحذفت'), 'moderation', { actor: msg.author.id, summary: `فلتر الأعضاء الجداد: ${why}` });
       }
     } catch (e) { /* ignore */ }

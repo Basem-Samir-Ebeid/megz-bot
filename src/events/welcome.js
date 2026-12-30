@@ -8,9 +8,11 @@ const invites = require('../invites');
 const { renderWelcome } = require('../welcomeImage');
 const joinCounter = require('../joinCounter');
 const welcomeConfig = require('../welcomeConfig');
+const dialect = require('../dialect');
 
-const DEFAULT_WELCOME = { embeds: [{ title: '👋 عضو جديد', description: 'أهلاً [user] في **[serverName]**! 🎉\nأنت العضو رقم **[memberCount]**', color: '#7c5cff' }] };
-const DEFAULT_LEAVE = { embeds: [{ title: '👋 مغادرة', description: '**[userName]** غادر السيرفر 😢', color: '#ff5c7a' }] };
+// القوالب الافتراضية باللهجة المختارة للسيرفر — القالب المخصص من الداشبورد بيكسب دايمًا
+const defaultWelcome = (d) => ({ embeds: [{ title: dialect.t(d, 'welcomeTitle'), description: dialect.t(d, 'welcomeDesc', { user: '[user]', serverName: '[serverName]', memberCount: '[memberCount]' }), color: '#7c5cff' }] });
+const defaultLeave = (d) => ({ embeds: [{ title: dialect.t(d, 'leaveTitle'), description: dialect.t(d, 'leaveDesc', { userName: '[userName]' }), color: '#ff5c7a' }] });
 
 module.exports = [
   {
@@ -38,7 +40,7 @@ module.exports = [
       const ch = m.guild.channels.cache.get(s.welcome_channel);
       if (!ch) return;
       let template = w.welcome_msg;
-      if (msgs.isEmpty(template)) template = s.welcome_message ? { content: s.welcome_message } : DEFAULT_WELCOME;
+      if (msgs.isEmpty(template)) template = s.welcome_message ? { content: s.welcome_message } : defaultWelcome(await dialect.forGuild(m.guild.id).catch(() => 'masri'));
       let payload = msgs.build(template, vars);
       // الوضع الموسمي (رمضان): نص ترحيب موسمي بيحل محل القالب العادي طول ما إحنا في رمضان
       try {
@@ -81,7 +83,7 @@ module.exports = [
       const ch = m.guild.channels.cache.get(s.leave_channel);
       if (!ch) return;
       const w = await cfg.get(m.guild.id, 'welcome');
-      const payload = msgs.build(msgs.isEmpty(w.leave_msg) ? DEFAULT_LEAVE : w.leave_msg, msgs.memberVars(m));
+      const payload = msgs.build(msgs.isEmpty(w.leave_msg) ? defaultLeave(await dialect.forGuild(m.guild.id).catch(() => 'masri')) : w.leave_msg, msgs.memberVars(m));
       if (payload) {
         const sent = await ch.send(payload).catch(() => null);
         // حذف تلقائي بعد X دقيقة (0 = مقفول) — عدّاد الانضمام مش بيتنقص مع المغادرة قصدًا

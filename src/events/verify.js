@@ -188,11 +188,11 @@ async function sweepDeadlines(guild) {
     try {
       if (action === 'ban') {
         if (!me?.permissions.has(P.BanMembers)) throw new Error('البوت معندوش صلاحية Ban Members.');
-        await member.ban({ reason: 'MeGz: انتهت مهلة التحقق' });
+        await member.ban({ reason: 'M̷e̷G̷z̷: انتهت مهلة التحقق' });
       } else {
         if (!me?.permissions.has(P.KickMembers)) throw new Error('البوت معندوش صلاحية Kick Members.');
         if (!member.kickable) throw new Error('العضو مش قابل للطرد (رتبته أعلى من البوت؟).');
-        await member.kick('MeGz: انتهت مهلة التحقق');
+        await member.kick('M̷e̷G̷z̷: انتهت مهلة التحقق');
       }
     } catch (e) {
       await notifyOwner(guild, `مهلة التحقق انتهت لـ <@${row.user_id}> ومقدرتش أنفّذ ${action === 'ban' ? 'الحظر' : 'الطرد'}: ${String(e?.message || e)}`);
@@ -216,7 +216,7 @@ async function onJoin(member) {
   const r = member.guild.roles.cache.get(c.unverified_role);
   const prob = roleProblem(member.guild, r, { dangerCheck: true });
   if (prob) { await notifyOwner(member.guild, 'رتبة «غير متحقق»: ' + prob); return; }
-  await member.roles.add(r, 'MeGz: عضو جديد لسه متحققش').catch((e) => notifyOwner(member.guild, 'مقدرتش أدّي رتبة غير متحقق: ' + String(e?.message || e)));
+  await member.roles.add(r, 'M̷e̷G̷z̷: عضو جديد لسه متحققش').catch((e) => notifyOwner(member.guild, 'مقدرتش أدّي رتبة غير متحقق: ' + String(e?.message || e)));
 }
 
 const pending = new Map(); // guild:user -> { ans, exp, mode, startedAt }
@@ -231,14 +231,14 @@ async function grantCore(member, c, startedAt) {
   const prob = roleProblem(guild, primary, { dangerCheck: true });
   if (prob) { await notifyOwner(guild, prob); return { error: 'role' }; }
   try {
-    await member.roles.add(primary, 'MeGz: عدّى التحقق');
+    await member.roles.add(primary, 'M̷e̷G̷z̷: عدّى التحقق');
     for (const id of ids.slice(1)) { // رتب إضافية: أي مشكلة فيها بتتخطّى مع تنبيه للمالك، مش بتوقف التحقق
       const r = guild.roles.cache.get(id);
       const p2 = roleProblem(guild, r, { dangerCheck: true });
       if (p2) { await notifyOwner(guild, `رتبة تحقق إضافية اتخطّت: ${p2}`); continue; }
-      await member.roles.add(r, 'MeGz: عدّى التحقق').catch((e) => notifyOwner(guild, 'فشل إعطاء رتبة تحقق إضافية: ' + String(e?.message || e)));
+      await member.roles.add(r, 'M̷e̷G̷z̷: عدّى التحقق').catch((e) => notifyOwner(guild, 'فشل إعطاء رتبة تحقق إضافية: ' + String(e?.message || e)));
     }
-    if (c.unverified_role && member.roles.cache.has(c.unverified_role)) await member.roles.remove(c.unverified_role, 'MeGz: اتحقق').catch(() => {});
+    if (c.unverified_role && member.roles.cache.has(c.unverified_role)) await member.roles.remove(c.unverified_role, 'M̷e̷G̷z̷: اتحقق').catch(() => {});
   } catch (e) { await notifyOwner(guild, 'فشل إعطاء رتبة التحقق: ' + String(e?.message || e)); return { error: 'add' }; }
   await deadlineDone(guild.id, member.id);
   await recordEvent(guild.id, member.id, 'completed', captchaMode(c), startedAt ? Date.now() - startedAt : null);
@@ -269,10 +269,13 @@ async function startImageCaptcha(i, c, mode) {
   await recordEvent(i.guild.id, i.user.id, 'started', mode);
   const files = [new AttachmentBuilder(cap.captchaImage(code), { name: 'captcha.png' })];
   let text = `🖼️ اكتب الحروف والأرقام اللي شايفها في الصورة (عندك ${ttl} ثانية)، وبعدين دوس «إدخال الكود».`;
-  if (mode === 'audio') {
+  // verify.audio_captcha_enabled: إرفاق نسخة صوتية جنب الصورة (إتاحة) حتى
+  // لو الوضع صورة؛ ووضع audio نفسه بيطلبها دايمًا. من غير مقاطع WAV جاهزة
+  // في assets/verify-audio الصورة هي البديل (موثّق في verifyCaptcha.js).
+  if (mode === 'audio' || c.audio_captcha_enabled) {
     const wav = cap.buildAudioCaptcha(code);
     if (wav) { files.push(new AttachmentBuilder(wav, { name: 'captcha-audio.wav' })); text = `🔊 اسمع المقطع الصوتي واكتب الكود اللي هتسمعه (أو بص على الصورة)، وبعدين دوس «إدخال الكود». عندك ${ttl} ثانية.`; }
-    else text += '\n(الكابتشا الصوتية مش جاهزة في السيرفر ده حاليًا، فاستخدم الصورة.)';
+    else if (mode === 'audio') text += '\n(الكابتشا الصوتية مش جاهزة في السيرفر ده حاليًا، فاستخدم الصورة.)';
   }
   const row = new ActionRowBuilder().addComponents(new ButtonBuilder().setCustomId('vfy:code').setLabel('✍️ إدخال الكود').setStyle(ButtonStyle.Primary));
   return i.reply({ content: text, files, components: [row], ephemeral: true });

@@ -113,7 +113,7 @@ async function broadcast(client, cmd) {
   return `اتبعت لـ ${sent} سيرفر${failed ? ` (فشل ${failed})` : ''}`;
 }
 
-// الإعلانات المجدولة: كل دقيقة بنبص على اللي ميعادها جه (status='scheduled' و send_at وصل)،
+// الإعلانات المجدولة: كل 5 دقايق بنبص على اللي ميعادها جه (status='scheduled' و send_at وصل)،
 // بنحجزها ذرّيًا (sending) عشان متتبعتش مرتين، وبعدين نبثّها — البثّ نفسه بيعلّمها 'sent'.
 let schedBusy = false;
 async function scheduledTick(client) {
@@ -139,7 +139,7 @@ function init(client, register) {
   ensureTable();
   register('announcement', broadcast);
   setTimeout(() => scheduledTick(client).catch(() => {}), 30000).unref();
-  setInterval(() => scheduledTick(client).catch(() => {}), 60000).unref();
+  setInterval(() => scheduledTick(client).catch(() => {}), 5 * 60000).unref();
 }
 
 module.exports = { init };

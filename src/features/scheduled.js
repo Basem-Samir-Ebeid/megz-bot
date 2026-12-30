@@ -59,7 +59,7 @@ function init(client) {
     if (busy) return; busy = true;
     try { await tick(client); } catch (e) { console.error('[scheduled]', e.message); }
     busy = false;
-  }, 20000);
+  }, 60000); // تخفيض Neon: الرسايل المجدولة كل دقيقة
 }
 
 module.exports = { init };

@@ -24,7 +24,7 @@ async function grant(client) {
       }
     } catch (e) {
       note = String(e.message || e).slice(0, 150);
-      status = e.final || r.attempts >= 1440 ? 'failed' : 'pending'; // محاولة كل دقيقة لحد يوم
+      status = e.final || r.attempts >= 288 ? 'failed' : 'pending'; // محاولة كل 5 دقايق لحد يوم (288 محاولة)
       await db.q('UPDATE member_sub_roles SET status=$2, note=$3, attempts=attempts+1, updated_at=NOW() WHERE id=$1', [r.id, status, note]);
       continue;
     }
@@ -61,12 +61,12 @@ function init(client) {
     created_at TIMESTAMPTZ DEFAULT NOW(), updated_at TIMESTAMPTZ DEFAULT NOW(), UNIQUE (user_id, sub_guild_id))`)
     .then(() => db.q(`ALTER TABLE member_sub_roles ADD COLUMN IF NOT EXISTS prev_role_id TEXT DEFAULT ''`))
     .catch((e) => console.error('[subroles] schema:', e.message));
-  let busy = false, n = 0;
+  let busy = false;
   setInterval(async () => {
     if (busy) return; busy = true;
-    try { await grant(client); if (n++ % 5 === 0) await revoke(client); } catch (e) { console.error('[subroles]', e.message); }
+    try { await grant(client); await revoke(client); } catch (e) { console.error('[subroles]', e.message); }
     busy = false;
-  }, 60000);
+  }, 5 * 60000); // تخفيض Neon: رتب المشتركين كل 5 دقايق
 }
 
 module.exports = { init };

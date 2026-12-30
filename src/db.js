@@ -1,17 +1,51 @@
 const { Pool } = require('pg');
 
+// حد Supabase session pooler = 50 اتصال للكل. ستة بوتات × 10 = 60 قبل اتصالات
+// LISTEN (واحد لكل بوت) فكان بيطلع EMAXCONNSESSION. الأساسي 6 والعيلة 2 لكل
+// بوت = 16 + 6 LISTEN = 22، ويسيب هامش للداشبورد وإعادة التشغيل المتزامنة.
+function botIdFor(env = process.env) {
+  return String(env.BOT_ID || env.BOT_ROLE || 'main').trim().toLowerCase();
+}
+function poolMaxFor(env = process.env) {
+  return botIdFor(env) === 'main' ? 6 : 2;
+}
+// اسم مميز لكل اتصال بوت في pg_stat_activity: عدّاد الاتصالات بيعد
+// megz-* بس، مش الداشبورد ولا خدمات Supabase الداخلية.
+function applicationNameFor(env = process.env) {
+  return `megz-${botIdFor(env)}`;
+}
+
 const pool = new Pool({
   connectionString: process.env.DATABASE_URL,
   ssl: { rejectUnauthorized: false },
-  max: 10,
+  max: poolMaxFor(),
+  application_name: applicationNameFor(),
   // سقوف زمنية صريحة: اتصال أو استعلام عالق على شبكة مهتزة مينفعش يعلّق اللي
   // بيناديه (أحداث الدخلة مثلًا) لحد مهلة نظام التشغيل
   connectionTimeoutMillis: 10000,
   query_timeout: 15000,
+  // Supabase session pooler بيقفل الاتصالات الخاملة من ناحيته، فأول استعلام بعد
+  // خمول بيقع بـ Connection terminated due to connection timeout. keepAlive
+  // بيبعت نبضات TCP تمنع القفل الصامت وتكشف الاتصال الميت بدري، ومهلة الخمول
+  // الأطول بتخلي الاتصالات دافية بدل فتح اتصال جديد كل شوية.
+  keepAlive: true,
+  keepAliveInitialDelayMillis: 10000,
+  idleTimeoutMillis: 300000, // 5 دقايق: قفل 30 ثانية كان بيخلي أول أمر بعد خمول يدفع فتح اتصال جديد
 });
 pool.on('error', (e) => console.error('[pg]', e.message));
 
 const q = (text, params) => pool.query(text, params);
+
+// خطأ اتصال عابر (pooler قفل اتصال خامل / شبكة اهتزت لحظة) — الخدمات المفروض
+// تتخطاه بهدوء وتكمل في الجولة الجاية، مش يطلع كخطأ بوت في روم الأخطاء أو
+// صفحة الصحة. أخطاء SQL الحقيقية (syntax/constraint) مش عابرة وبتفضل تظهر.
+const TRANSIENT_CODES = new Set(['57P01', '57P02', '57P03', '08000', '08001', '08003', '08004', '08006', '08007', 'ECONNRESET', 'ECONNREFUSED', 'ETIMEDOUT', 'EPIPE', 'ENOTFOUND', 'EAI_AGAIN']);
+const TRANSIENT_MSG = /connection terminated|connection timeout|timeout expired|server closed the connection|terminating connection|connection ended unexpectedly|client has encountered a connection error|connection reset|socket hang up|EMAXCONNSESSION|max clients reached|remaining connection slots are reserved/i;
+function isTransientDbError(e) {
+  if (!e) return false;
+  if (e.code && TRANSIENT_CODES.has(String(e.code))) return true;
+  return TRANSIENT_MSG.test(String(e.message || e));
+}
 
 async function withTransaction(fn) {
   const client = await pool.connect();
@@ -183,13 +217,29 @@ async function init() {
 }
 
 const cache = new Map();
+const settingsFlight = new Map();
 async function getSettings(gid) {
   const c = cache.get(gid);
-  if (c && Date.now() - c.t < 30000) return c.v;
-  await q('INSERT INTO guild_settings(guild_id) VALUES($1) ON CONFLICT DO NOTHING', [gid]);
-  const { rows } = await q('SELECT * FROM guild_settings WHERE guild_id=$1', [gid]);
-  cache.set(gid, { v: rows[0], t: Date.now() });
-  return rows[0];
+  if (c && Date.now() - c.t < 300000) return c.v; // تخفيض Neon: كاش 5 دقايق
+  if (settingsFlight.has(gid)) return settingsFlight.get(gid);
+  const p = (async () => {
+  try {
+    // استعلام واحد بدل INSERT ثم SELECT: upsert بيرجع الصف جاهز
+    const { rows } = await q(
+      'INSERT INTO guild_settings(guild_id) VALUES($1) ON CONFLICT (guild_id) DO UPDATE SET guild_id=EXCLUDED.guild_id RETURNING *', [gid]);
+    cache.set(gid, { v: rows[0], t: Date.now() });
+    return rows[0];
+  } catch (e) {
+    // قطعة اتصال لحظية مينفعش توقّع الحدث اللي بينادي: نرجع آخر نسخة معروفة
+    // أو صف افتراضي فاضي، ونعيد المحاولة بعد 30 ثانية بدل 5 دقايق.
+    console.warn('[db] getSettings fallback:', e.message);
+    const v = c?.v || { guild_id: gid };
+    cache.set(gid, { v, t: Date.now() - 300000 + 30000 });
+    return v;
+  }
+  })().finally(() => settingsFlight.delete(gid));
+  settingsFlight.set(gid, p);
+  return p;
 }
 
 const KEYS = ['welcome_channel', 'welcome_message', 'leave_channel', 'autorole', 'log_channel',
@@ -199,6 +249,13 @@ async function setSetting(gid, key, value) {
   await getSettings(gid);
   await q(`UPDATE guild_settings SET ${key}=$2 WHERE guild_id=$1`, [gid, value]);
   cache.delete(gid);
+  q("SELECT pg_notify('megz_config', $1)", [JSON.stringify({ guild_id: String(gid), service: 'guild_settings' })]).catch(() => {});
+}
+
+// إبطال كاش guild_settings عند وصول megz_config من الداشبورد
+function invalidateSettings(gid) {
+  if (gid) cache.delete(String(gid));
+  else cache.clear();
 }
 
 async function getUser(g, u) {
@@ -207,4 +264,4 @@ async function getUser(g, u) {
   return rows[0];
 }
 
-module.exports = { q, init, getSettings, setSetting, getUser, pool, withTransaction };
+module.exports = { q, init, getSettings, setSetting, getUser, pool, withTransaction, isTransientDbError, poolMaxFor, applicationNameFor, invalidateSettings };

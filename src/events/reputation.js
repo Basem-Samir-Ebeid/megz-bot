@@ -23,12 +23,13 @@ module.exports = {
       const r = await reputation.giveRep(null, msg.guild.id, msg.author.id, targetId, { source: 'thanks', conf, toIsBot: false });
       if (!r.ok) return; // كولداون/حد يومي: بنسكت عشان منزعجش الشات
       quests.trackEvent(null, msg.guild.id, msg.author.id, 'rep_given', 1).catch(() => {});
-      await msg.react('⭐').catch(() => {});
+      const { name: repName, emoji: repEmoji } = reputation.label(conf);
+      await msg.react(repEmoji).catch(() => msg.react('⭐').catch(() => {}));
       if (conf.log_channel) {
         const ch = msg.guild.channels.cache.get(conf.log_channel);
         if (ch) {
           const { embed } = require('../utils');
-          ch.send({ embeds: [embed(`${msg.author} شكر ${target} في الشات وادّاه **${r.points}** نقطة سمعة ⭐`, '⭐ سمعة من شكر')], allowedMentions: { parse: [] } }).catch(() => {});
+          ch.send({ embeds: [embed(`${msg.author} شكر ${target} في الشات وادّاه **${r.points}** نقطة ${repName} ${repEmoji}`, `${repEmoji} ${repName} من شكر`)], allowedMentions: { parse: [] } }).catch(() => {});
         }
       }
     } catch (e) { console.error('[reputation:thanks]', e.message); }

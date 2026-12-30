@@ -128,9 +128,9 @@ function isSafeFeedUrl(u) {
   let url;
   try { url = new URL(String(u || '').trim()); } catch { return false; }
   if (url.protocol !== 'http:' && url.protocol !== 'https:') return false;
-  const h = url.hostname.toLowerCase();
+  const h = url.hostname.toLowerCase().replace(/^\[(.*)\]$/, '$1'); // IPv6 literal: URL.hostname بيحتفظ بالأقواس
   if (!h || h === 'localhost' || h.endsWith('.local') || h.endsWith('.internal')) return false;
-  if (/^127\./.test(h) || h === '::1' || /^0\./.test(h) || /^10\./.test(h) || /^192\.168\./.test(h)) return false;
+  if (/^127\./.test(h) || h === '::1' || h === '::' || /^fe[89ab][0-9a-f]:/.test(h) || /^f[cd][0-9a-f]{2}:/.test(h) || /^0\./.test(h) || /^10\./.test(h) || /^192\.168\./.test(h)) return false;
   const m = /^172\.(\d+)\./.exec(h); if (m && Number(m[1]) >= 16 && Number(m[1]) <= 31) return false;
   if (/^169\.254\./.test(h)) return false;
   return true;

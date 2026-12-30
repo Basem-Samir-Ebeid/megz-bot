@@ -15,7 +15,7 @@
 'use strict';
 const fs = require('fs');
 const path = require('path');
-const { Readable } = require('stream');
+const { safeFetch } = require('./safeFetch');
 
 const DEFAULTS = { cooldown_seconds: 15, max_seconds: 30, clips: [] };
 const BOT_ROOT = path.join(__dirname, '..');
@@ -40,9 +40,11 @@ const findClip = (clips, query) => cleanClips(clips).find((c) => c.name === Stri
 // بيحوّل مصدر المقطع لمدخل createAudioResource: رابط → stream، ملف محلي → مسار مطلق آمن
 async function resolveInput(source) {
   if (/^https?:\/\//i.test(source)) {
-    const r = await fetch(source, { headers: { 'User-Agent': 'Mozilla/5.0 (MeGzBot soundboard)' }, signal: AbortSignal.timeout(10000) });
-    if (!r.ok || !r.body) throw new Error('HTTP ' + r.status);
-    return Readable.fromWeb(r.body);
+    // safeFetch مش fetch: رابط المقطع بيتحكم فيه أدمن السيرفر والبوت جوه
+    // شبكة الشغل — ممنوع يوصل لعنوان خاص/محلي (SSRF)، والـ redirects بتتحقق تاني.
+    const r = await safeFetch(source, { headers: { 'User-Agent': 'Mozilla/5.0 (MeGzBot soundboard)' }, timeoutMs: 10000 });
+    if (!r.ok || !r.stream) { r.stream?.destroy(); throw new Error('HTTP ' + r.status); }
+    return r.stream;
   }
   const abs = path.resolve(BOT_ROOT, source);
   if (!abs.startsWith(BOT_ROOT + path.sep)) throw new Error('مسار خارج جذر البوت');
@@ -76,7 +78,14 @@ async function playClip(guild, voiceChannel, clip, conf) {
     return { ok: false, reason: 'busy' };
   }
   const player = V.createAudioPlayer();
-  const input = await resolveInput(clip.source);
+  let input;
+  try {
+    input = await resolveInput(clip.source);
+  } catch (e) {
+    // رفض الرابط (SSRF/HTTP) ميسيبش البوت معلّق في الروم وحاجب باقي الصوتيات
+    if (own) { try { conn.destroy(); } catch { /* ignore */ } }
+    throw e;
+  }
   const resource = V.createAudioResource(input, { inlineVolume: true });
   resource.volume?.setVolume(0.9);
   conn.subscribe(player);
