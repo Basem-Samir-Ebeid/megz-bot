@@ -69,7 +69,9 @@ module.exports = {
             const label = access.LABELS[g.service] || g.service;
             return gateReply({ embeds: [err(g.reason === 'disabled'
               ? '⛔ الخدمة دي معطّلة مؤقتاً من إدارة المنصة، هرجع قريب.'
-              : `👑 **${botRole.me.name}** (${label}) متاح للمشتركين فقط في السيرفر ده. اشترك في الخدمة من الداشبورد وهيشتغل على طول.${url ? `\nللاشتراك: ${url}` : ''}`)], flags: EPH });
+              : g.reason === 'service_disabled'
+                ? `خدمة **${label}** متوقفة حاليًا من لوحة التحكم.`
+                : `👑 **${botRole.me.name}** (${label}) متاح للمشتركين فقط في السيرفر ده. اشترك في الخدمة من الداشبورد وهيشتغل على طول.${url ? `\nللاشتراك: ${url}` : ''}`)], flags: EPH });
           }
         }
         // الاشتراك + توقف الخدمة + الأوامر المعطّلة (من الداشبورد)
@@ -80,7 +82,7 @@ module.exports = {
         const gatePath = effPath ? `${cmd.data.name} ${effPath}` : effName;
         const gate = access.featureForCommand(effName, eff.category, gatePath, cmd.data.name);
         const feature = gate?.feature;
-        if (feature && i.guild && !allowedAlways && !diagnosticFamily && botRole.me.id !== 'pop') { // Pop مجاني دايمًا
+        if (feature && i.guild && !allowedAlways && !diagnosticFamily) { // Pop مجاني من الاشتراك بس — تعطيل الخدمة/الأمر يسري عليه
           const label = access.LABELS[feature] || feature;
           // قراءات البوابة مستقلة: تبدأ كلها دلوقتي بالتوازي، والقرارات
           // تتطبق بنفس الترتيب والرسائل تحت (kill switch ثم اشتراك ثم تعطيل)
@@ -96,7 +98,7 @@ module.exports = {
           }
           const sub = i.isChatInputCommand() ? i.options.getSubcommand(false) : null;
           const advanced = access.isAdvancedCommand(effName, sub);
-          const premiumExempt = gate.premiumExempt
+          const premiumExempt = gate.premiumExempt || botRole.me.id === 'pop'
             || (await access.isBotOwner(i.client, i.user.id).catch(() => false));
           if (!premiumExempt && !(await access.hasAccess(i.guild.id, feature, i.user.id, { advanced }))) {
             const url = access.dashboardUrl(i.guild.id);
