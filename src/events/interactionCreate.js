@@ -46,7 +46,11 @@ module.exports = {
           try { const r = cmd.resolve(i); if (r) { eff = r.item; effPath = r.path; } } catch { /* */ }
         }
         const effName = eff.data?.name || cmd.data.name;
-        const allowedAlways = sv.ALWAYS_ALLOWED.has(cmd.data.name) || sv.ALWAYS_ALLOWED.has(effName);
+        // /info family أمر تشخيص لصاحب السيرفر/الأدمن (الفحص جوه الأمر نفسه):
+        // ما يعديش على بوابات قاعدة البيانات، وإلا أي رفض عابر من Supabase
+        // (ضغط اتصالات) يوقّع تقرير العيلة نفسه بخطأ عام وهو premium-exempt أصلًا.
+        const diagnosticFamily = cmd.data.name === 'info' && effPath === 'family';
+        const allowedAlways = diagnosticFamily || sv.ALWAYS_ALLOWED.has(cmd.data.name) || sv.ALWAYS_ALLOWED.has(effName);
         // وضع الصيانة (من لوحة المالك): الأوامر بتتوقف برسالة الصيانة — ما عدا help/ping ومالك البوت
         if (i.guild && !allowedAlways) {
           const mp = await platformP;
@@ -76,7 +80,7 @@ module.exports = {
         const gatePath = effPath ? `${cmd.data.name} ${effPath}` : effName;
         const gate = access.featureForCommand(effName, eff.category, gatePath, cmd.data.name);
         const feature = gate?.feature;
-        if (feature && i.guild && !allowedAlways && botRole.me.id !== 'pop') { // Pop مجاني دايمًا
+        if (feature && i.guild && !allowedAlways && !diagnosticFamily && botRole.me.id !== 'pop') { // Pop مجاني دايمًا
           const label = access.LABELS[feature] || feature;
           // قراءات البوابة مستقلة: تبدأ كلها دلوقتي بالتوازي، والقرارات
           // تتطبق بنفس الترتيب والرسائل تحت (kill switch ثم اشتراك ثم تعطيل)
@@ -136,6 +140,17 @@ module.exports = {
       if (guard.isTransientInteractionError(e)) { console.warn('[interaction] transient:', e.code || '', e.message); return; }
       console.error('[interaction]', e);
       report('interactionCreate', e);
+      // تقرير العيلة: رد نصي مفهوم بدل خطأ عام لو الكارت/الرد وقع جزئيًا
+      let sub = null;
+      try { sub = i.options?.getSubcommand?.(false); } catch { /* */ }
+      if (i.commandName === 'info' && sub === 'family') {
+        const text = '⚠️ تعذّر عمل تقرير العيلة دلوقتي (غالبًا ضغط لحظي على قاعدة البيانات). جرّب تاني بعد شوية، أو شوف حالة العيلة من صفحة الحالة في الداشبورد.';
+        if (i.deferred || i.replied) {
+          const ok = await i.editReply({ content: text, embeds: [], files: [] }).then(() => true).catch(() => false);
+          if (!ok) await i.followUp({ content: text, flags: EPH }).catch(() => {});
+        } else await i.reply({ content: text, flags: EPH }).catch(() => {});
+        return;
+      }
       const payload = { embeds: [err('حصل خطأ غير متوقع.')], flags: EPH };
       if (i.replied || i.deferred) i.followUp(payload).catch(() => {});
       else i.reply(payload).catch(() => {});
