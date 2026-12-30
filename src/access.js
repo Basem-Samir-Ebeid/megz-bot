@@ -71,49 +71,75 @@ function featureForCommand(name, category, path, topName) {
 
 const TTL = 300000; // تخفيض Neon: كاش 5 دقايق
 let pc = { t: 0, v: null };
+let pcFlight = null;
 async function platform() {
   if (pc.v && Date.now() - pc.t < TTL) return pc.v;
-  const v = { all_premium: false, premium_services: [], contact_link: '', contact_text: '' };
-  const { rows } = await db.q('SELECT key, value FROM platform_settings');
-  for (const r of rows) v[r.key] = r.value;
-  pc = { t: Date.now(), v };
-  return v;
+  if (pcFlight) return pcFlight;
+  pcFlight = (async () => {
+    const v = { all_premium: false, premium_services: [], contact_link: '', contact_text: '' };
+    const { rows } = await db.q('SELECT key, value FROM platform_settings');
+    for (const r of rows) v[r.key] = r.value;
+    pc = { t: Date.now(), v };
+    return v;
+  })().finally(() => { pcFlight = null; });
+  return pcFlight;
 }
 
 const subs = new Map();
+const subsFlight = new Map();
 async function subscription(gid) {
   const c = subs.get(gid);
   if (c && Date.now() - c.t < TTL) return c.v;
-  const { rows } = await db.q(
-    `SELECT s.expires_at, p.name, p.features FROM subscriptions s JOIN plans p ON p.id=s.plan_id
-     WHERE s.guild_id=$1 AND s.expires_at > NOW()`, [gid]);
-  subs.set(gid, { t: Date.now(), v: rows[0] || null });
-  return rows[0] || null;
+  if (subsFlight.has(gid)) return subsFlight.get(gid);
+  const p = (async () => {
+    const { rows } = await db.q(
+      `SELECT s.expires_at, p.name, p.features FROM subscriptions s JOIN plans p ON p.id=s.plan_id
+       WHERE s.guild_id=$1 AND s.expires_at > NOW()`, [gid]);
+    subs.set(gid, { t: Date.now(), v: rows[0] || null });
+    return rows[0] || null;
+  })().finally(() => subsFlight.delete(gid));
+  subsFlight.set(gid, p);
+  return p;
 }
 
 const states = new Map();
+const statesFlight = new Map();
 async function state(gid) {
   const c = states.get(gid);
   if (c && Date.now() - c.t < TTL) return c.v;
-  const { rows } = await db.q('SELECT service, enabled, disabled_commands FROM service_state WHERE guild_id=$1', [gid]);
-  const v = Object.fromEntries(rows.map((r) => [r.service, r]));
-  states.set(gid, { t: Date.now(), v });
-  return v;
+  if (statesFlight.has(gid)) return statesFlight.get(gid);
+  const p = (async () => {
+    const { rows } = await db.q('SELECT service, enabled, disabled_commands FROM service_state WHERE guild_id=$1', [gid]);
+    const v = Object.fromEntries(rows.map((r) => [r.service, r]));
+    states.set(gid, { t: Date.now(), v });
+    return v;
+  })().finally(() => statesFlight.delete(gid));
+  statesFlight.set(gid, p);
+  return p;
 }
 
 // صلاحية خاصة لمستخدم (من لوحة المالك): allow يفتح الخدمات المدفوعة، deny يمنعها
 const grants = new Map();
+const grantsFlight = new Map();
 async function userOverride(userId, service) {
   if (!userId) return null;
   let c = grants.get(userId);
   if (!c || Date.now() - c.t >= TTL) {
-    let v = null;
-    try {
-      const { rows } = await db.q('SELECT mode, services FROM user_grants WHERE user_id=$1 AND (expires_at IS NULL OR expires_at > NOW())', [userId]);
-      v = rows[0] || null;
-    } catch { v = null; }
-    c = { t: Date.now(), v };
-    grants.set(userId, c);
+    if (grantsFlight.has(userId)) c = await grantsFlight.get(userId);
+    else {
+      const p = (async () => {
+        let v = null;
+        try {
+          const { rows } = await db.q('SELECT mode, services FROM user_grants WHERE user_id=$1 AND (expires_at IS NULL OR expires_at > NOW())', [userId]);
+          v = rows[0] || null;
+        } catch { v = null; }
+        const entry = { t: Date.now(), v };
+        grants.set(userId, entry);
+        return entry;
+      })().finally(() => grantsFlight.delete(userId));
+      grantsFlight.set(userId, p);
+      c = await p;
+    }
   }
   const g = c.v;
   if (!g || !(g.services || []).some((x) => x === '*' || x === service)) return null;
@@ -141,10 +167,9 @@ async function hasAccess(gid, service, userId, opts = {}) {
   }
   const p = await platform();
   if (!(p.all_premium || (p.premium_services || []).includes(service))) return true;
-  const ov = await userOverride(userId, service);
+  const [ov, s] = await Promise.all([userOverride(userId, service), subscription(gid)]);
   if (ov === 'deny') return false;
   if (ov === 'allow') return true;
-  const s = await subscription(gid);
   return !!s && ((s.features || []).includes('*') || s.features.includes(service));
 }
 const isOn = async (gid, service) => (await state(gid))[service]?.enabled !== false;
@@ -192,6 +217,10 @@ function familyGateDecision(botId, { premium = false, subFeatures = null, overri
 async function familyGate(botId, gid, userId, commandName) {
   const service = commandName && commandName in COMMAND_SERVICE ? COMMAND_SERVICE[commandName] : FAMILY_SERVICE[botId];
   if (!service) return { ok: true, service: null };
+  if (botId === 'pop') {
+    const gd = await isGloballyDisabled(service).catch(() => false);
+    return familyGateDecision(botId, { globallyDisabled: gd, service });
+  }
   const [p, sub, ov, gd] = await Promise.all([
     platform().catch(() => ({})), subscription(gid).catch(() => null),
     userOverride(userId, service).catch(() => null), isGloballyDisabled(service).catch(() => false),
