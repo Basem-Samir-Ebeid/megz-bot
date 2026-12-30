@@ -18,7 +18,7 @@ module.exports = {
   async execute(i) {
     // تأكيد فوري للأوامر البطيئة قبل أي قراءة قاعدة/جلب عضو،
     // وإلا مهلة Discord (3 ثواني) بتخلص ويطلع Unknown interaction.
-    guard.makeDeferIdempotent(i);
+    guard.makeInteractionIdempotent(i);
     if (i.isChatInputCommand?.()) {
       const flags = guard.deferFlagsFor(i);
       if (flags !== null) await i.deferReply(flags ? { flags } : undefined).catch(() => {});

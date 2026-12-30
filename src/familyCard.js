@@ -6,6 +6,11 @@ const kit = require('./cardKit');
 const { fmtAgo } = require('./familyWatch');
 const { BOT_VERSION } = require('./version');
 
+const ERROR_MAX_AGE_MS = 24 * 60 * 60 * 1000;
+function isFreshError(createdAt, now = Date.now()) {
+  const t = new Date(createdAt).getTime();
+  return Number.isFinite(t) && now - t < ERROR_MAX_AGE_MS;
+}
 const ICONS = { main: '👑', pop: '🎤', rock: '🎸', jazz: '🎷', quran: '📖', voice: '🛡️' };
 
 async function gather(client, now = Date.now()) {
@@ -26,7 +31,7 @@ async function gather(client, now = Date.now()) {
       ping: (() => { const v = isMain ? client?.ws?.ping : r?.ping; return Number.isFinite(Number(v)) && Number(v) > 0 ? Math.round(Number(v)) : '—'; })(),
       hb: isMain ? 'دلوقتي' : fmtAgo(r?.last_heartbeat, now),
       avatarUrl: isMain ? client?.user?.displayAvatarURL?.({ extension: 'png', size: 256 }) : (r?.avatar_url || null),
-      error: e ? `${e.where_at || '?'} · ${fmtAgo(e.created_at, now)}: ${String(e.message || '').slice(0, 90)}` : null,
+      error: e && isFreshError(e.created_at, now) ? `${e.where_at || '?'} · ${fmtAgo(e.created_at, now)}: ${String(e.message || '').slice(0, 90)}` : null,
     };
   });
 }
@@ -62,4 +67,4 @@ function reportText(bots) {
     `${b.online ? '🟢' : '🔴'} **${b.name}** — ${b.online ? 'أونلاين' : 'أوفلاين'} · v${b.version || '?'} · ${b.guilds} سيرفر · ping ${b.ping}ms · آخر نبضة: ${b.hb}${b.error ? `\n   ⚠️ آخر خطأ: ${b.error}` : ''}`).join('\n')}`.slice(0, 1900);
 }
 
-module.exports = { gather, render, reportCard, reportText, ICONS };
+module.exports = { gather, render, reportCard, reportText, ICONS, ERROR_MAX_AGE_MS, isFreshError };

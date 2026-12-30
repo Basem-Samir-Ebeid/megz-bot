@@ -31,6 +31,8 @@ function report(where, error) {
   // أخطاء اتصال القاعدة العابرة (EMAXCONNSESSION وقطعات pooler) مش أخطاء بوت:
   // تتسجل في اللوج المحلي بس، من غير سبام في روم الأخطاء ولا كتابة في القاعدة
   // اللي هي أصلًا مضغوطة.
+  // AlreadyReplied وأشباهه أخطاء تفاعل عابرة: لوج محلي بس، مش آخر خطأ عائلة
+  try { if (require('./interactionGuard').isTransientInteractionError(error)) { console.warn(`[errors] interaction transient (${where}):`, error?.message || error); return Promise.resolve(); } } catch { /* */ }
   try { if (require('./db').isTransientDbError(error)) { console.warn(`[errors] db transient (${where}):`, error?.message || error); return Promise.resolve(); } } catch { /* */ }
   // آخر خطأ هذا البوت لصفحة الصحة (فيه مسارات بتبلّغ هنا من غير console.error)
   healthState.noteReportedError(where, error);
