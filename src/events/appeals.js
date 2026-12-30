@@ -209,9 +209,55 @@ async function sweep(client) {
   } catch (e) { console.error('[appeals] sweep', e.message); }
 }
 
+
+// قرار من الداشبورد (مراجعة الاستئنافات في صفحة «الأوامر الذكية»): نفس منطق أزرار الروم
+// بس من غير interaction — المنفّذ بيتحقق منه هنا (Ban Members أو رتبة الإدارة) قبل أي تنفيذ.
+async function decideExternal(client, { guildId, appealId, kind, note, actorId }) {
+  await init();
+  const ap = (await db.q('SELECT * FROM appeals WHERE id=$1 AND guild_id=$2', [appealId, guildId])).rows[0];
+  if (!ap) throw new Error('الطلب مش موجود');
+  if (ap.status !== 'pending') throw new Error('اتقرر في الطلب ده قبل كده');
+  const c = await cfg.get(guildId, 'appeals');
+  const g = client.guilds.cache.get(guildId);
+  if (!g) throw new Error('البوت مش في السيرفر ده');
+  const actor = await g.members.fetch(actorId).catch(() => null);
+  const can = actor && (g.ownerId === actorId || actor.permissions.has(P.BanMembers)
+    || (c.staff_role && actor.roles.cache.has(c.staff_role)));
+  if (!can) throw new Error('المنفّذ معندوش صلاحية قرار الاستئناف (Ban Members أو رتبة الإدارة)');
+  const user = await client.users.fetch(ap.user_id).catch(() => null);
+  let state, dm;
+  if (kind === 'acc') {
+    const ok = await g.members.unban(ap.user_id, `appeal A-${appealId} accepted from dashboard by ${actor.user.tag}`)
+      .then(() => true).catch((e) => (/Unknown Ban/i.test(e.message) ? true : false));
+    if (!ok) throw new Error('مقدرتش أفك الحظر (صلاحية البوت؟)');
+    state = 'accepted';
+    const url = await inviteFor(g, c);
+    dm = { embeds: [{ title: 'تم قبول استئنافك | Appeal accepted', description: `فُك الحظر عنك في ${g.name}. أهلاً بيك تاني.\nYou have been unbanned from ${g.name}. Welcome back.${url ? `\n${url}` : ''}`, color: GREEN, footer: { text: `#A-${appealId}` } }] };
+  } else if (kind === 'rej') {
+    state = 'rejected';
+    const wait = dayN(c.reject_wait_days, 30);
+    await db.q("UPDATE appeal_cases SET next_allowed=now() + ($3 || ' days')::interval WHERE guild_id=$1 AND case_no=$2", [guildId, ap.case_no, String(wait)]);
+    dm = { embeds: [{ title: 'تم رفض استئنافك | Appeal declined', description: (note ? `رد الإدارة: ${clip(note, 800)}\n` : '') + `تقدر تقدّم تاني بعد ${wait} يوم.\nYou can appeal again in ${wait} days.`, color: RED, footer: { text: `#A-${appealId}` } }] };
+  } else throw new Error('قرار غير معروف');
+  await db.q('UPDATE appeals SET status=$2, decided_by=$3, decision_note=$4 WHERE id=$1', [appealId, state, actorId, note || null]);
+  await db.q('UPDATE appeal_cases SET status=$3 WHERE guild_id=$1 AND case_no=$2', [guildId, ap.case_no, state]);
+  let sent = false;
+  if (user) sent = !!(await user.send(dm).catch(() => null));
+  // حدّث رسالة روم الإدارة لو موجودة (أزرار مقفولة + حالة نهائية)
+  if (ap.staff_chan_id && ap.staff_msg_id) {
+    const ch = await g.channels.fetch(ap.staff_chan_id).catch(() => null);
+    const msg = ch && await ch.messages.fetch(ap.staff_msg_id).catch(() => null);
+    if (msg) await msg.edit({ components: [decisionRow(appealId, true)],
+      embeds: [{ ...(msg.embeds[0]?.toJSON() || {}), color: kind === 'acc' ? GREEN : RED,
+        footer: { text: `${finalState[state]} · ${actor.user.username} (من الداشبورد)${sent ? '' : ' · (الخاص مقفول)'}` } }] }).catch(() => {});
+  }
+  return `${state === 'accepted' ? 'اتقبل وفُك الحظر' : 'اترفض'} — طلب #A-${appealId}${sent ? ' والعضو اتبلّغ في الخاص' : ' (الخاص مقفول عند العضو)'}`;
+}
+
 module.exports = [
   { name: Events.GuildBanAdd, execute: onBan },
   { name: Events.InteractionCreate, execute: onInteraction },
   { name: Events.ClientReady, once: true, execute: (client) => { setInterval(() => sweep(client), 30 * 60000).unref(); setTimeout(() => sweep(client), 60000).unref(); } },
 ];
 module.exports._t = { init, sweep };
+module.exports.decideExternal = decideExternal;

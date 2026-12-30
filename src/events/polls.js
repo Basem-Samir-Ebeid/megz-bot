@@ -93,7 +93,7 @@ async function closeDue(client) {
 }
 
 module.exports = [
-  { name: Events.ClientReady, once: true, execute: (client) => { setInterval(() => closeDue(client).catch((e) => console.error('polls close', e.message)), 30000).unref(); } },
+  { name: Events.ClientReady, once: true, execute: (client) => { setInterval(() => closeDue(client).catch((e) => console.error('polls close', e.message)), 60000).unref(); } },
   { name: Events.InteractionCreate, execute: onInteraction },
 ];
 module.exports.cmds = [{

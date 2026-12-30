@@ -34,7 +34,7 @@ function outcomeText(outcome) {
 buttons.estore = async (i) => {
   const itemId = Number(i.customId.split(':')[1]);
   try {
-    const r = await econ.buyItem(i.guild.id, i.user.id, itemId, 1);
+    const r = await econ.buyItem(i.guild.id, i.user.id, itemId, 1, i.member?.roles?.cache?.keys());
     return i.reply({ embeds: [ok(`اشتريت **${r.item.name}** بـ **${Number(r.total).toLocaleString()}** عملة.${r.item.consumable ? ' استخدمه بـ `/use` أو من `/inventory`.' : ''}`)], flags: EPH });
   } catch (e) { return i.reply({ embeds: [err(e.message)], flags: EPH }); }
 };
@@ -46,7 +46,8 @@ buttons.euse = async (i) => {
     if (it?.effect === 'role' && it.role_id && !i.guild.roles.cache.has(it.role_id))
       return i.reply({ embeds: [err('رتبة الصنف ده مش موجودة في السيرفر، بلّغ الإدارة.')], flags: EPH });
     const r = await econ.useItem(i.guild.id, i.user.id, itemId);
-    const extra = outcomeText(r.outcome) + await applyRoleOutcome(i, r.outcome);
+    let extra = (r.outcomes || [r.outcome]).map(outcomeText).join('');
+    for (const o of r.outcomes || [r.outcome]) extra += await applyRoleOutcome(i, o);
     return i.reply({ embeds: [ok(`استخدمت **${r.item.name}**${extra}`)], flags: EPH });
   } catch (e) { return i.reply({ embeds: [err(e.message)], flags: EPH }); }
 };

@@ -61,10 +61,10 @@ async function profileSave(i) {
   const status = i.options.getString('status'); if (status != null) patch.status = status;
   if (!Object.keys(patch).length) {
     // من غير خيارات: بنسحب إعدادات رومه الحالي
-    const vc = i.member.voice.channel;
+    const vc = i.member?.voice?.channel;
     const row = vc && (await tv.rowOf(vc.id));
     if (!row || row.owner_id !== i.user.id) return i.reply({ embeds: [err('ادخل خيارات للحفظ، أو اقف في رومك المؤقت عشان أحفظ إعداداته.')], flags: EPH });
-    Object.assign(patch, tv.profileFromChannel(vc, i.member.displayName));
+    Object.assign(patch, tv.profileFromChannel(vc, i.member.displayName || i.user.username));
   }
   const saved = await tv.saveProfile(i.guild.id, i.user.id, patch);
   return i.reply({ embeds: [ok('اتحفظ بروفايلك — هيتطبق تلقائيًا على أي روم مؤقت تعمله.')], flags: EPH }).then(() =>
@@ -74,7 +74,7 @@ async function profileSave(i) {
 async function profileLoad(i) {
   const p = await tv.getProfile(i.guild.id, i.user.id);
   if (!p) return i.reply({ embeds: [err('مفيش بروفايل محفوظ ليك.')], flags: EPH });
-  const vc = i.member.voice.channel;
+  const vc = i.member?.voice?.channel;
   const row = vc && (await tv.rowOf(vc.id));
   if (!row || row.owner_id !== i.user.id) return i.reply({ embeds: [err('اقف في رومك المؤقت الأول عشان أطبّق عليه البروفايل.')], flags: EPH });
   const done = await tv.applyProfileToChannel(vc, p, i.user.id).catch((e) => { throw e; });
@@ -85,7 +85,7 @@ module.exports = [{
   category, data: b,
   async execute(i) {
     const sub = i.options.getSubcommand();
-    const vc = i.member.voice.channel;
+    const vc = i.member?.voice?.channel;
     let row = vc && (await tv.rowOf(vc.id));
     if (!row) { const r = await db.q('SELECT * FROM temp_voice WHERE guild_id=$1 AND owner_id=$2 LIMIT 1', [i.guild.id, i.user.id]); row = r.rows[0]; }
     if (!row) return i.reply({ embeds: [err('مفيش روم مؤقت ليك. ادخل روم الإنشاء الأول.')], flags: EPH });

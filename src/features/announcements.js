@@ -78,13 +78,13 @@ async function broadcast(client, cmd) {
   // إمبد رسمي بهوية الإدارة (أوبسيديان ودهبي زي لوحة الأدمن): لون دهبي، سطر مؤلف
   // باسم الإدارة وصورة البوت، عنوان بتاج 👑، وفوتر وتوقيت
   const avatar = client.user?.displayAvatarURL() || '';
-  const author = { name: 'إدارة M̷e̷G̷z̷ الرسمية' };
+  const author = { name: 'إدارة MeGz الرسمية' };
   if (avatar) author.iconURL = avatar;
   const e = new EmbedBuilder()
     .setColor(0xd8b45a)
     .setAuthor(author)
     .setTitle(`👑 ${title}`)
-    .setFooter({ text: 'إعلانات إدارة M̷e̷G̷z̷' })
+    .setFooter({ text: 'إعلانات إدارة MeGz' })
     .setTimestamp();
   if (body) e.setDescription(body);
   // تفضيل روم الأدمن + الإنشاء التلقائي من إعدادات المنصة (بيتقرأ من كاش access.platform)
@@ -113,7 +113,7 @@ async function broadcast(client, cmd) {
   return `اتبعت لـ ${sent} سيرفر${failed ? ` (فشل ${failed})` : ''}`;
 }
 
-// الإعلانات المجدولة: كل دقيقة بنبص على اللي ميعادها جه (status='scheduled' و send_at وصل)،
+// الإعلانات المجدولة: كل 5 دقايق بنبص على اللي ميعادها جه (status='scheduled' و send_at وصل)،
 // بنحجزها ذرّيًا (sending) عشان متتبعتش مرتين، وبعدين نبثّها — البثّ نفسه بيعلّمها 'sent'.
 let schedBusy = false;
 async function scheduledTick(client) {
@@ -139,7 +139,7 @@ function init(client, register) {
   ensureTable();
   register('announcement', broadcast);
   setTimeout(() => scheduledTick(client).catch(() => {}), 30000).unref();
-  setInterval(() => scheduledTick(client).catch(() => {}), 60000).unref();
+  setInterval(() => scheduledTick(client).catch(() => {}), 5 * 60000).unref();
 }
 
 module.exports = { init };

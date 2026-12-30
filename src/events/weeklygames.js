@@ -5,7 +5,7 @@ const { Events, SlashCommandBuilder: B, InteractionContextType } = require('disc
 const db = require('../db');
 const cfg = require('../config');
 const access = require('../access');
-const { embed, EPH } = require('../utils');
+const { embed, EPH, memberLabel, memberLabels } = require('../utils');
 
 const TZ = 'Africa/Cairo';
 let ready = null;
@@ -54,11 +54,12 @@ const color = (c) => (/^#[0-9a-f]{6}$/i.test(c.color || '') ? parseInt(c.color.s
 async function finalize(g, c, prev, cur) {
   const top = await standings(g.id, prev, 3);
   const prizes = [Number(c.prize1) || 0, Number(c.prize2) || 0, Number(c.prize3) || 0];
+  const labels = await memberLabels(g, top.map((x) => x.user_id));
   const lines = [];
   for (let i = 0; i < top.length; i++) {
     const amt = Math.max(0, Math.min(1e7, prizes[i]));
     if (amt > 0) await db.q('INSERT INTO users(guild_id,user_id,balance) VALUES($1,$2,$3) ON CONFLICT (guild_id,user_id) DO UPDATE SET balance=users.balance+$3', [g.id, top[i].user_id, amt]);
-    lines.push(`${MEDAL[i]} <@${top[i].user_id}> · **${top[i].gained}** نقطة${amt ? ` · 💰 +${amt}` : ''}`);
+    lines.push(`${MEDAL[i]} ${labels.get(String(top[i].user_id))} · **${top[i].gained}** نقطة${amt ? ` · 💰 +${amt}` : ''}`);
   }
   // رتبة البطل
   if (top.length && /^\d{17,20}$/.test(c.champion_role || '')) {
@@ -72,7 +73,7 @@ async function finalize(g, c, prev, cur) {
   }
   const ch = g.channels.cache.get(c.channel);
   if (ch) {
-    const e = embed(top.length ? `🏆 **أبطال الألعاب الأسبوع اللي فات**\n\n${lines.join('\n')}${c.champion_role && top.length ? `\n\nمبروك لـ <@${top[0].user_id}> رتبة <@&${c.champion_role}>!` : ''}\n\nأسبوع جديد، كل نقطة بتتحسب من الأول 🎮` : 'محدش كسب نقاط ألعاب الأسبوع اللي فات. العبوا الأسبوع ده! 🎮', '🎮 بطل الألعاب الأسبوعي').setColor(color(c));
+    const e = embed(top.length ? `🏆 **أبطال الألعاب الأسبوع اللي فات**\n\n${lines.join('\n')}${c.champion_role && top.length ? `\n\nمبروك لـ ${labels.get(String(top[0].user_id))} رتبة <@&${c.champion_role}>!` : ''}\n\nأسبوع جديد، كل نقطة بتتحسب من الأول 🎮` : 'محدش كسب نقاط ألعاب الأسبوع اللي فات. العبوا الأسبوع ده! 🎮', '🎮 بطل الألعاب الأسبوعي').setColor(color(c));
     await ch.send({ content: c.mention_role ? `<@&${c.mention_role}>` : undefined, embeds: [e], allowedMentions: { parse: [], roles: c.mention_role ? [c.mention_role] : [], users: top.map((x) => x.user_id) } }).catch(() => {});
   }
   return top;
@@ -106,7 +107,8 @@ async function command(i) {
   const { rows: [st] } = await db.q('SELECT 1 FROM game_week_state WHERE guild_id=$1 AND week=$2', [i.guild.id, wk]);
   if (!st) await snapshot(i.guild.id, wk);
   const top = await standings(i.guild.id, wk, 10);
-  return i.reply({ embeds: [embed(top.length ? top.map((r, n) => `${MEDAL[n] || `**${n + 1}.**`} <@${r.user_id}> · **${r.gained}** نقطة`).join('\n') : 'لسه محدش كسب نقاط الأسبوع ده. العبوا! 🎮', `🏆 ترتيب الألعاب (الأسبوع ${wk})`).setColor(color(c))], allowedMentions: { parse: [] } });
+  const labels = await memberLabels(i.guild, top.map((r) => r.user_id));
+  return i.reply({ embeds: [embed(top.length ? top.map((r, n) => `${MEDAL[n] || `**${n + 1}.**`} ${labels.get(String(r.user_id))} · **${r.gained}** نقطة`).join('\n') : 'لسه محدش كسب نقاط الأسبوع ده. العبوا! 🎮', `🏆 ترتيب الألعاب (الأسبوع ${wk})`).setColor(color(c))], allowedMentions: { parse: [] } });
 }
 
 module.exports = [{ name: Events.ClientReady, once: true, execute: (client) => { setTimeout(() => tick(client).catch(() => {}), 30000).unref(); setInterval(() => tick(client).catch((e) => console.error('[weeklygames]', e.message)), 5 * 60000).unref(); } }];

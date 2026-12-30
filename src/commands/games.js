@@ -1,8 +1,8 @@
 const { SlashCommandBuilder: B, PermissionFlagsBits: P, InteractionContextType, ActionRowBuilder, ButtonBuilder, ButtonStyle } = require('discord.js');
-const { createCanvas, loadImage } = require('@napi-rs/canvas');
 const db = require('../db');
 const deck = require('../gameDeck');
 const cfg = require('../config');
+const social = require('../social');
 const { embed, ok, err, EPH } = require('../utils');
 require('../welcomeImage'); // تسجيل الخط
 
@@ -151,27 +151,28 @@ const EMOJI_PAIRS = [
 ["🌵","🌴"]
 ];
 
-async function award(guild, user) {
+// تسجيل الفوز في نظام الشارات (بيتبني بالتوازي) — اختياري، ولو مش جاهز اللعبة تكمل عادي.
+function recordWin(guildId, userId, game) {
+  try {
+    const badges = require('../badgeSystem');
+    if (typeof badges?.recordGameWin === 'function') Promise.resolve(badges.recordGameWin(guildId, userId, game, 1)).catch(() => {});
+  } catch { /* نظام الشارات لسه مش جاهز */ }
+}
+
+async function award(guild, user, game = 'race') {
   const c = await cfg.get(guild.id, 'fun');
   const pts = Number(c.points_per_win) || 1;
   await db.q(`INSERT INTO game_points(guild_id,user_id,points) VALUES($1,$2,$3) ON CONFLICT (guild_id,user_id) DO UPDATE SET points=game_points.points+EXCLUDED.points`, [guild.id, user.id, pts]);
+  recordWin(guild.id, user.id, game);
   return { c, pts };
 }
 
-async function winCard(bg, user, showName) {
-  const W = 800, H = 450, cv = createCanvas(W, H), ctx = cv.getContext('2d');
-  try { const img = await loadImage(bg); const r = Math.max(W / img.width, H / img.height); ctx.drawImage(img, (W - img.width * r) / 2, (H - img.height * r) / 2, img.width * r, img.height * r); }
-  catch { ctx.fillStyle = '#2a1470'; ctx.fillRect(0, 0, W, H); }
-  try { ctx.save(); ctx.beginPath(); ctx.arc(W / 2, 170, 70, 0, Math.PI * 2); ctx.clip(); ctx.drawImage(await loadImage(user.displayAvatarURL({ extension: 'png', size: 256 })), W / 2 - 70, 100, 140, 140); ctx.restore(); } catch { /* */ }
-  if (showName) { ctx.textAlign = 'center'; ctx.fillStyle = '#fff'; ctx.shadowColor = '#000'; ctx.shadowBlur = 8; ctx.font = '700 40px MegzCairo'; ctx.fillText(user.username, W / 2, 300); }
-  return cv.toBuffer('image/png');
-}
 
-async function announce(channel, guild, user, title) {
-  const { c, pts } = await award(guild, user);
+async function announce(channel, guild, user, title, game = 'race') {
+  const { c, pts } = await award(guild, user, game);
   const payload = { embeds: [embed(`🏆 ${user} كسب! (+${pts} نقطة)`, title)] };
   if (c.win_bg && /^https?:/.test(c.win_bg)) {
-    try { payload.files = [{ attachment: await winCard(c.win_bg, user, c.show_username !== false), name: 'win.png' }]; payload.embeds[0].setImage('attachment://win.png'); } catch { /* */ }
+    try { payload.files = [{ attachment: await require('../winCard').winCard(c.win_bg, user, c.show_username !== false, title), name: 'win.png' }]; payload.embeds[0].setImage('attachment://win.png'); } catch { /* */ }
   }
   return channel.send({ ...payload, allowedMentions: { parse: [] } });
 }
@@ -193,7 +194,7 @@ async function playRace(channel, guild, kind, reply) {
   const w = col?.first();
   if (!w) return channel.send({ embeds: [embed('⌛ انتهى الوقت ومحدش كسب.', g.title)] });
   w.react('🏆').catch(() => {});
-  return announce(channel, guild, w.author, g.title);
+  return announce(channel, guild, w.author, g.title, kind);
 }
 
 // ===== ضغطة سريعة =====
@@ -235,7 +236,7 @@ async function roulette(i) {
     await msg.edit({ embeds: [embed(`💥 اتشال <@${out}>\n👥 المتبقي: ${players.map((p) => `<@${p}>`).join(' ')}`, '🔫 الروليت')] }).catch(() => {});
   }
   const w = await i.client.users.fetch(players[0]);
-  return announce(i.channel, i.guild, w, '🔫 الروليت');
+  return announce(i.channel, i.guild, w, '🔫 الروليت', 'roulette');
 }
 
 const chairGames = new Map();
@@ -262,7 +263,7 @@ async function chairs(i) {
     await new Promise((r) => setTimeout(r, 2500));
   }
   const w = await i.client.users.fetch(players[0]);
-  return announce(i.channel, i.guild, w, '🪑 الكراسي');
+  return announce(i.channel, i.guild, w, '🪑 الكراسي', 'chairs');
 }
 
 // ===== XO =====
@@ -286,7 +287,7 @@ const buttons = {
     if (!c || c.done) return i.reply({ embeds: [err('اللعبة خلصت.')], flags: EPH });
     c.done = true;
     await i.update({ components: [] });
-    return announce(c.channel, c.guild, i.user, '🖱️ أسرع ضغطة');
+    return announce(c.channel, c.guild, i.user, '🖱️ أسرع ضغطة', 'fastclick');
   },
   async gl(i) {
     const st = lobbies.get(i.customId.split(':')[1]);
@@ -315,7 +316,7 @@ const buttons = {
     if (win || g.board.every(Boolean)) {
       xos.delete(id);
       await i.update({ content: win ? `🏆 الفايز <@${i.user.id}>!` : '🤝 تعادل!', components: xoRows(id, g.board, true), allowedMentions: { parse: [] } });
-      if (win) award(i.guild, i.user);
+      if (win) award(i.guild, i.user, 'xo');
       return;
     }
     g.turn = 1 - g.turn;
@@ -335,13 +336,14 @@ async function contInit() {
   for (const r of rows) contStopped.add(`${r.guild_id}:${r.channel_id}`);
 }
 async function contRound(channel, guild, secs, n) {
-  const g = await RACES[rnd(Object.keys(RACES))](guild.id);
+  const kind = rnd(Object.keys(RACES));
+  const g = await RACES[kind](guild.id);
   await channel.send({ embeds: [embed(`${g.text}\n\n⏱️ عندك ${secs} ثانية\n🛑 للإيقاف: \`/game-stop\``, `${g.title} • جولة ${n}`)] });
   const col = await channel.awaitMessages({ filter: (m) => !m.author.bot && g.check(m), max: 1, time: secs * 1000 }).catch(() => null);
   const w = col?.first();
   if (!w) { await channel.send({ embeds: [embed('⌛ انتهى الوقت ومحدش كسب. الجولة الجاية قريب...', g.title)] }); return; }
   w.react('🏆').catch(() => {});
-  await announce(channel, guild, w.author, g.title);
+  await announce(channel, guild, w.author, g.title, kind);
 }
 async function contLoop(client, gid, cid) {
   const key = `${gid}:${cid}`;
@@ -402,6 +404,13 @@ module.exports = [
       .addSubcommand((s) => s.setName('roulette').setDescription('روليت الإقصاء'))
       .addSubcommand((s) => s.setName('chairs').setDescription('لعبة الكراسي'))
       .addSubcommand((s) => s.setName('xo').setDescription('إكس أو ضد عضو').addUserOption((o) => o.setName('user').setDescription('الخصم').setRequired(true)))
+      .addSubcommand((s) => s.setName('ship').setDescription('نسبة الحب بين عضوين 💘')
+        .addUserOption((o) => o.setName('user').setDescription('العضو الأول').setRequired(true))
+        .addUserOption((o) => o.setName('user2').setDescription('العضو التاني (فاضي = إنت)')))
+      .addSubcommand((s) => s.setName('compat').setDescription('توافق عضوين بالتفصيل 🧩')
+        .addUserOption((o) => o.setName('user').setDescription('العضو الأول').setRequired(true))
+        .addUserOption((o) => o.setName('user2').setDescription('العضو التاني (فاضي = إنت)')))
+      .addSubcommand((s) => s.setName('meme').setDescription('ميم مصري عشوائي 😂'))
       .addSubcommandGroup((g) => g.setName('points').setDescription('نقاط الألعاب')
         .addSubcommand((s) => s.setName('list').setDescription('لوحة النقاط').addUserOption((o) => o.setName('user').setDescription('عضو (اختياري)')))
         .addSubcommand((s) => s.setName('set').setDescription('تعيين نقاط عضو').addUserOption((o) => o.setName('user').setDescription('العضو').setRequired(true)).addIntegerOption((o) => o.setName('points').setDescription('النقاط').setMinValue(0).setRequired(true)))
@@ -421,6 +430,31 @@ module.exports = [
         return i.reply({ embeds: [ok('تم.')], flags: EPH });
       }
       const sub = i.options.getSubcommand();
+      if (sub === 'ship' || sub === 'compat') {
+        const a = i.options.getUser('user');
+        const b = i.options.getUser('user2') || i.user;
+        if (sub === 'ship') {
+          const r = social.ship(a.id, b.id);
+          const bar = '❤️'.repeat(Math.round(r.percent / 10)) + '🤍'.repeat(10 - Math.round(r.percent / 10));
+          return i.reply({ embeds: [embed(`${a} 💘 ${b}\n\n${bar} **${r.percent}%**\n${r.verdict}`, '💘 Ship')], allowedMentions: { parse: [] } });
+        }
+        const r = social.compat(a.id, b.id);
+        const lines = r.rows.map((x) => `${x.label}: **${x.percent}%**`).join('\n');
+        return i.reply({ embeds: [embed(`${a} 🧩 ${b}\n\n${lines}\n\n**التوافق العام: ${r.avg}%**`, '🧩 التوافق')], allowedMentions: { parse: [] } });
+      }
+      if (sub === 'meme') {
+        await i.deferReply();
+        for (const subreddit of ['egyptian_memes', 'ArabMemes', 'arabfunny']) {
+          try {
+            const res = await fetch(`https://meme-api.com/gimme/${subreddit}`, { signal: AbortSignal.timeout(6000) });
+            const j = await res.json();
+            if (j && j.url && !j.nsfw && !j.spoiler) {
+              return i.editReply({ embeds: [embed(String(j.title || social.memeCaption()).slice(0, 250), '😂 ميم مصري').setImage(j.url)] });
+            }
+          } catch { /* جرّب اللي بعده */ }
+        }
+        return i.editReply({ embeds: [embed(social.memeCaption(), '😂 ميم مصري')] });
+      }
       if (sub === 'xo') return xo(i);
       return sub === 'roulette' ? roulette(i) : chairs(i);
     },
@@ -471,7 +505,10 @@ module.exports = [
     data: cmd('quote-tweet', 'اعمل رسالة بشكل تويتة').addStringOption((o) => o.setName('text').setDescription('النص').setRequired(true).setMaxLength(280)),
     async execute(i) {
       const n = () => Math.floor(Math.random() * 900) + 10;
-      const e = embed(i.options.getString('text'), `${i.member.displayName} @${i.user.username}`).setThumbnail(i.user.displayAvatarURL()).setFooter({ text: `💬 ${n()}   🔁 ${n()}   ❤️ ${n()}` }).setColor(0x1d9bf0);
+      // fun.tweet_name من الداشبورد: اسم عرض ثابت للتويتة بدل اسم العضو لو مضبوط
+      const c = await cfg.get(i.guild.id, 'fun').catch(() => ({}));
+      const name = String(c.tweet_name || '').trim().slice(0, 50) || i.member.displayName;
+      const e = embed(i.options.getString('text'), `${name} @${i.user.username}`).setThumbnail(i.user.displayAvatarURL()).setFooter({ text: `💬 ${n()}   🔁 ${n()}   ❤️ ${n()}` }).setColor(0x1d9bf0);
       return i.reply({ embeds: [e] });
     },
   },

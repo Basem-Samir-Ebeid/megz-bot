@@ -39,8 +39,9 @@ module.exports = {
       }
     }
 
-    // بوابة الدخول: صورة افتراضية (من غير أفاتار مخصص) + فلتر أنماط اسم المستخدم
-    if (p.joingate_enabled) {
+    // بوابة الدخول (JoinGuard) + مضاد الهجوم الجماعي: خطة Go فأعلى (مضاد التدمير نفسه مجاني)
+    const tier = await access.planTier(m.guild.id, 'protection').catch(() => 0);
+    if (p.joingate_enabled && tier >= 1) {
       const plus = require('../protectionPlus');
       const gate = plus.evaluateJoinGate(m, p);
       if (gate.blocked) {
@@ -73,19 +74,23 @@ module.exports = {
     }
 
     // حماية من الهجوم الجماعي (Raid)
-    if (p.raid_enabled) {
+    if (p.raid_enabled && tier >= 1) {
       const now = Date.now();
       const st = raids.get(m.guild.id) || { times: [], until: 0 };
       st.times = st.times.filter((t) => now - t < p.raid_seconds * 1000);
       st.times.push(now);
       if (st.times.length >= p.raid_joins && st.until < now) {
-        st.until = now + p.raid_minutes * 60000;
+        st.until = now + p.raid_minutes * 60000; st.locked = false;
         warn('🚨 هجوم جماعي', `دخل ${st.times.length} عضو في ${p.raid_seconds} ثانية.\nأي عضو جديد هيتطرد لمدة ${p.raid_minutes} دقيقة.`);
       }
       raids.set(m.guild.id, st);
       if (st.until > now) {
         // إجراء الهجوم الجماعي: طرد (الافتراضي) أو حجر تلقائي
-        if (p.raid_action === 'quarantine') {
+        if (p.raid_action === 'lockdown') {
+          // قفل شامل مرة واحدة عند بداية الهجوم + طرد الداخلين الجدد
+          if (!st.locked) { st.locked = true; require('../protectionPlus').applyLockdown(m.guild, { label: 'raid', reason: 'هجوم جماعي (مضاد الهجوم)' }).catch(() => {}); }
+          await m.kick('M̷e̷G̷z̷: وضع الحماية من الهجوم').catch(() => {});
+        } else if (p.raid_action === 'quarantine') {
           const r = await require('../protectionPlus').quarantineMember(m.guild, m, { reason: 'حجر تلقائي: هجوم جماعي' }).catch((e) => ({ ok: false, why: e.message }));
           if (!r.ok) await m.kick('M̷e̷G̷z̷: وضع الحماية من الهجوم').catch(() => {});
         } else await m.kick('M̷e̷G̷z̷: وضع الحماية من الهجوم').catch(() => {});

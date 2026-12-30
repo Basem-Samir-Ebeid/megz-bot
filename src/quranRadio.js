@@ -23,6 +23,7 @@ function newState(gid) {
     yielded: false,      // خارجة مؤقتًا عشان الموسيقى
     schedBlocked: false, // خارجة عشان بره نافذة الجدولة
     guard: false,        // تجاهُل Idle الناتج عن إيقاف/تبديل مقصود
+    adhanHold: false,    // الأذان شغال: الإذاعة واقفة مؤقتًا والتيك ميلمسهاش
     busy: false, retries: 0, failChain: 0, retryAfter: 0,
   };
 }
@@ -119,7 +120,7 @@ function scheduleAllows(c, now = new Date()) {
 
 // مسار ملف السورة محليًا: <local_dir>/<reciter>/<NNN>.mp3 (أو <N>.mp3) — بيرجع المسار لو الملف موجود، وإلا null
 function localSurahPath(c, reciter, surah) {
-  const dirRaw = String(c?.local_dir || 'quran').trim() || 'quran';
+  const dirRaw = String(process.env.QURAN_DIR || c?.local_dir || 'quran').trim() || 'quran'; // QURAN_DIR: مشاركة ملفات المصحف مع مجلد الأساسي
   const base = path.isAbsolute(dirRaw) ? dirRaw : path.resolve(BOT_ROOT, dirRaw);
   const n = Math.min(114, Math.max(1, Number(surah) || 1));
   for (const name of [`${String(n).padStart(3, '0')}.mp3`, `${n}.mp3`]) {
@@ -295,6 +296,7 @@ async function yieldToMusic(guild, st) {
 async function reconcile(guild) {
   const gid = guild.id;
   const st = stateOf(gid);
+  if (st.adhanHold) return; // الأذان بياخد الصوت دلوقتي — الإذاعة ترجع بعده
   if (!(await access.ok(gid, 'quranradio'))) {
     if (st.conn || st.active) await stopRadio(guild);
     return;
@@ -436,4 +438,23 @@ async function statusCmd(guild) {
   };
 }
 
-module.exports = { tick, playCmd, stopCmd, skipCmd, jumpCmd, statusCmd, musicActive, RECITERS, surahName, parseHHMM, cairoMinutes, inScheduleWindow, scheduleAllows, schedulePeriods, localSurahPath };
+// ===== الأذان على نفس بوت القرآن =====
+// بيوقف الإذاعة مؤقتًا (pause من غير ما يفقد مكانه) ويرجعها بعد الأذان.
+// بيرجع { held, channelId } — held=false لو الإذاعة مش شغالة أصلًا.
+function pauseForAdhan(guild) {
+  const st = stateOf(guild.id);
+  const held = !!(st.conn && st.active);
+  st.adhanHold = true;
+  if (held) { try { st.player?.pause(true); } catch { /* ignore */ } }
+  return { held, channelId: st.channelId || st.conn?.joinConfig?.channelId || null };
+}
+function resumeAfterAdhan(guild) {
+  const st = stateOf(guild.id);
+  st.adhanHold = false;
+  // الأذان اشترك بمشغّله على نفس الاتصال — نرجّع اشتراك مشغّل الإذاعة ونكمّل
+  try { if (st.conn && st.player) st.conn.subscribe(st.player); } catch { /* ignore */ }
+  try { if (st.player?.state?.status === V().AudioPlayerStatus.Paused) st.player.unpause(); } catch { /* التيك هيصلّح */ }
+}
+const adhanHeld = (guild) => !!stateOf(guild.id).adhanHold;
+
+module.exports = { tick, playCmd, stopCmd, skipCmd, jumpCmd, statusCmd, musicActive, pauseForAdhan, resumeAfterAdhan, adhanHeld, RECITERS, surahName, parseHHMM, cairoMinutes, inScheduleWindow, scheduleAllows, schedulePeriods, localSurahPath };

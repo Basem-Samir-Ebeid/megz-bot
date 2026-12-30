@@ -1,4 +1,5 @@
 const { Routes } = require('discord.js');
+const botRole = require('./botRole');
 const db = require('./db');
 const cfg = require('./config');
 const access = require('./access');
@@ -20,7 +21,9 @@ async function makeBackup(client, guild, kind = 'auto') {
     data.settings = { service_config: sc.rows, guild_settings: gs.rows[0] || null, service_state: ss.rows };
   } catch (e) { console.error('[backup:settings]', e.message); data.settings = null; }
   await db.q('INSERT INTO backups(guild_id,kind,data) VALUES($1,$2,$3)', [guild.id, kind, JSON.stringify(data)]);
-  const keep = kind === 'manual' ? 10 : Math.min(10, Math.max(1, Number((await cfg.get(guild.id, 'backup')).keep) || 5));
+  const tier = await access.planTier(guild.id, 'backup').catch(() => 0);
+  const keepCap = tier >= 2 ? 10 : tier >= 1 ? 5 : 3;
+  const keep = Math.min(keepCap, Math.max(1, Number((await cfg.get(guild.id, 'backup')).keep) || 5));
   await db.q(
     `DELETE FROM backups WHERE guild_id=$1 AND kind=$2 AND id NOT IN (
        SELECT id FROM backups WHERE guild_id=$1 AND kind=$2 ORDER BY id DESC LIMIT $3)`, [guild.id, kind, keep]);
@@ -31,16 +34,21 @@ async function statsJob(client) {
     const s = await cfg.get(g.id, 'stats');
     if (!s.members_channel && !s.bots_channel && !s.voice_channel) continue;
     if (!(await access.ok(g.id, 'stats'))) continue;
-    const rename = async (id, name) => {
+    const counters = require('./counters');
+    const rename = async (id, type, count) => {
       const ch = id && g.channels.cache.get(id);
-      if (ch && ch.name !== name) await ch.setName(name).catch(() => {});
+      if (!ch) return;
+      const name = counters.renderTemplate({ type }, { count }, ch.name);
+      if (ch.name !== name) await ch.setName(name).catch(() => {});
     };
-    await rename(s.members_channel, `👥 الأعضاء: ${g.memberCount}`);
+    await rename(s.members_channel, 'members', g.memberCount);
     if (s.bots_channel) {
       await g.members.fetch().catch(() => {});
-      await rename(s.bots_channel, `🤖 البوتات: ${g.members.cache.filter((m) => m.user.bot).size}`);
+      const n = g.members.cache.filter((m) => m.user.bot).size;
+      await rename(s.bots_channel, 'bots', n);
     }
-    await rename(s.voice_channel, `🔊 في الصوت: ${g.voiceStates.cache.filter((v) => v.channelId && !v.member?.user.bot).size}`);
+    const v = g.voiceStates.cache.filter((x) => x.channelId && !x.member?.user.bot).size;
+    await rename(s.voice_channel, 'voice', v);
   }
 }
 
@@ -62,7 +70,21 @@ async function autoBackups(client) {
     if (!b.auto || !(await access.ok(g.id, 'backup'))) continue;
     const { rows } = await db.q("SELECT MAX(created_at) AS t FROM backups WHERE guild_id=$1 AND kind='auto'", [g.id]);
     const last = rows[0].t ? new Date(rows[0].t).getTime() : 0;
-    if (Date.now() - last >= Math.max(1, Number(b.interval_hours) || 24) * 36e5) await makeBackup(client, g, 'auto');
+    const tier = await access.planTier(g.id, 'backup').catch(() => 0);
+    const minH = tier >= 2 ? 1 : tier >= 1 ? 12 : 24; // جدول أسرع من اليومي = Prime+
+    const everyH = Math.max(minH, Number(b.interval_hours) || 24);
+    if (Date.now() - last < everyH * 36e5) continue;
+    // وقت يومي ثابت اختياري (HH:MM بتوقيت schedule_tz) — بيتنفذ في أول فحص بعد الوقت ده
+    if (/^\d{1,2}:\d{2}$/.test(String(b.schedule_time || ''))) {
+      const nowTz = new Date().toLocaleTimeString('en-GB', { timeZone: b.schedule_tz || 'Africa/Cairo', hour12: false }).slice(0, 5);
+      const [hh, mm] = String(b.schedule_time).split(':').map(Number);
+      const target = `${String(hh).padStart(2, '0')}:${String(mm).padStart(2, '0')}`;
+      if (nowTz < target) continue;
+      const lastDay = last ? new Date(last).toLocaleDateString('en-CA', { timeZone: b.schedule_tz || 'Africa/Cairo' }) : '';
+      const today = new Date().toLocaleDateString('en-CA', { timeZone: b.schedule_tz || 'Africa/Cairo' });
+      if (lastDay === today) continue;
+    }
+    await makeBackup(client, g, 'auto');
   }
 }
 
@@ -115,10 +137,15 @@ function startJobs(client) {
     setTimeout(run, first);
     setInterval(run, every);
   };
+  if (botRole.me.role !== 'main' && botRole.me.role !== 'quran') return; // مهام العيلة: الأساسي + بوت القرآن بس
+  if (botRole.me.role === 'quran') {
+    // كل الخدمات الإسلامية على بوت القرآن: الإذاعة + الأذكار/الأدعية/الآيات + الأذان
+    safe('quranradio', (c) => require('./quranRadio').tick(c), 30000, 25000);
+    safe('islamic', (c) => require('./islamic').periodic(c), 60000, 55000);
+    safe('prayer', (c) => require('./islamic').prayerJob(c), 60000, 50000);
+    return;
+  }
   safe('prune', pruneLogs, 24 * 3600000, 90000);
-  safe('islamic', (c) => require('./islamic').periodic(c), 60000, 55000);
-  safe('prayer', (c) => require('./islamic').prayerJob(c), 60000, 50000);
-  safe('quranradio', (c) => require('./quranRadio').tick(c), 30000, 25000);
   safe('stats', statsJob, 10 * 60000, 30000);
   safe('voiceonline', voiceOnlineJob, 10 * 60000, 40000);
   safe('voice', (c) => require('./levels').voiceTick(c), 60000, 45000);
@@ -128,6 +155,7 @@ function startJobs(client) {
   safe('phishing', (c) => require('./automod').start(c), 12 * 3600000, 15000);
   safe('events', (c) => require('./eventsCore').tick(c), 60000, 35000);
   safe('counting-champion', (c) => require('./events/chatgames')._t.championSweep(c), 6 * 3600000, 120000);
+  safe('bank-interest', () => require('./features/econitems').bankInterestSweep(), 3600000, 180000);
 }
 
 module.exports = { startJobs, makeBackup, _t: { runJob } };

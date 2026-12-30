@@ -34,10 +34,37 @@ function enabledSources(conf) {
   return SOURCES.filter((s) => !off.has(s.id));
 }
 
+// مصدر مقطع بعينه: track.source بتاعة discord-player أولًا
+// (youtube/spotify/soundcloud/apple_music/arbitrary)، وبعدها دومين الرابط
+// (vimeo/reverbnation/ملف مباشر). null = مصدر مش معروف فما يتحظرش.
+const SOURCE_ALIASES = { apple_music: 'applemusic', apple: 'applemusic', arbitrary: 'attachment', file: 'attachment' };
+function sourceOfTrack(track) {
+  if (!track) return null;
+  const src = String(track.source || '').trim().toLowerCase();
+  if (src) return SOURCE_ALIASES[src] || src;
+  const url = String(track.url || '').toLowerCase();
+  if (/youtube\.com|youtu\.be/.test(url)) return 'youtube';
+  if (/open\.spotify\.com|spotify\.com/.test(url)) return 'spotify';
+  if (/soundcloud\.com/.test(url)) return 'soundcloud';
+  if (/music\.apple\.com/.test(url)) return 'applemusic';
+  if (/vimeo\.com/.test(url)) return 'vimeo';
+  if (/reverbnation\.com/.test(url)) return 'reverbnation';
+  if (/\.(mp3|ogg|wav|m4a|flac|opus|webm)(\?|$)/.test(url)) return 'attachment';
+  return null;
+}
+const sourceLabel = (id) => SOURCES.find((x) => x.id === id)?.label || id;
+// هل مصدر المقطع مقفول في إعدادات السيرفر (music.sources_off)؟
+function blockedSource(track, conf) {
+  const off = new Set(((conf && conf.sources_off) || []).map((x) => SOURCE_ALIASES[String(x).toLowerCase()] || String(x).toLowerCase()));
+  if (!off.size) return null;
+  const id = sourceOfTrack(track);
+  return id && off.has(id) ? id : null;
+}
+
 // فحص حي اختياري: أسماء الـ extractors المسجّلة فعليًا في مشغّل شغال
 function registeredIds(player) {
   try { return [...player.extractors.store.values()].map((e) => e.identifier || e.constructor?.name || '?'); }
   catch { return []; }
 }
 
-module.exports = { SOURCES, enabledSources, registeredIds };
+module.exports = { SOURCES, enabledSources, registeredIds, sourceOfTrack, sourceLabel, blockedSource };

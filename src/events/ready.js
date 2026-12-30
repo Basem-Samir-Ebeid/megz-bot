@@ -5,12 +5,32 @@ const { endGiveaway } = require('../giveaway');
 const { startHeartbeat } = require('../heartbeat');
 const { startJobs } = require('../jobs');
 const { startPaymentNotify } = require('../paymentNotify');
+const botRole = require('../botRole');
 
 // فحص محلي لحمولة الأوامر قبل النشر: بيكشف مخالفات حدود ديسكورد بدقة (أوصاف/أسماء/اختيارات/عدد الأوامر)
 // بدل رسالة الـ API المبهمة «0[BASE_TYPE_MAX_LENGTH]: Must be 130 or fewer» — ودي كانت بتظهر لأن عدد
 // الأوامر الكلي (135) عدّى سقف ديسكورد: 100 سلاش + 15 مستخدم + 15 رسالة = 130 أمر لكل نطاق.
 // بيرجع قايمة مشاكل (فاضية = الحمولة سليمة وقابلة للنشر).
 const CMD_CAPS = { 1: 100, 2: 15, 3: 15 }; // CHAT_INPUT / USER / MESSAGE لكل نطاق
+
+// حذف الحقول الافتراضية من حمولة النشر قبل الفحص والإرسال: ديسكورد بيعتبر
+// "required":false و "options":[] قيم افتراضية، ووجودهم بيضخّم حجم الأمر
+// (حد 8000 حرف للأمر الواحد) من غير أي معنى — خصوصًا في الأوامر المجمّعة
+// الكبيرة (/eco و /mod و /music). الحذف شكلي بس: بنية الفروع والخيارات
+// والاختيارات زي ما هي، وديسكورد بيرجع نفس الكتالوج.
+function stripDefaults(v) {
+  if (Array.isArray(v)) return v.map(stripDefaults);
+  if (v && typeof v === 'object') {
+    const out = {};
+    for (const [k, val] of Object.entries(v)) {
+      if (k === 'required' && val === false) continue;
+      if (k === 'options' && Array.isArray(val) && val.length === 0) continue;
+      out[k] = stripDefaults(val);
+    }
+    return out;
+  }
+  return v;
+}
 function validateCommandBody(body) {
   const problems = [];
   const counts = { 1: 0, 2: 0, 3: 0 };
@@ -56,31 +76,46 @@ module.exports = {
   name: Events.ClientReady,
   once: true,
   _validateCommandBody: validateCommandBody,
+  _stripDefaults: stripDefaults,
   async execute(client) {
-    await db.init();
+    // المؤقّت ما يعتمدش على قاعدة البيانات (إعداداته ليها مهلة وافتراضي شغال)،
+    // فلازم يبدأ قبل db.init: لو القاعدة واقعة لحظة البدء (EMAXCONNSESSION مثلًا)
+    // كان execute بيقع هنا والمؤقّت ما يبدأش خالص لحد الريستارت الجاي.
+    try { require('../voiceTimer').startVoiceTimer(client); } catch (e) { console.error('[voice-timer]', e.message); }
+    try { await db.init(); } catch (e) { console.error('[db] init failed, continuing:', e.message); }
     console.log(`✅ M̷e̷G̷z̷ شغال كـ ${client.user.tag} | ${client.guilds.cache.size} سيرفر`);
 
-    require('../invites').init(client);
+    const isMain = botRole.me.id === 'main';
+    if (isMain) require('../invites').init(client);
     startHeartbeat(client);
-    startPaymentNotify(client);
+    if (isMain) { try { require('../familyWatch').startFamilyWatch(client); } catch (e) { console.error('[family-watch]', e.message); } }
+    if (isMain) startPaymentNotify(client);
     startJobs(client);
-    try { require('../commands/games').startContinuous(client); } catch (e) { console.error('[contgame]', e.message); }
+    if (isMain) { try { require('../commands/games').startContinuous(client); } catch (e) { console.error('[contgame]', e.message); } }
 
-    client.user.setPresence({ activities: [{ name: '/help | M̷e̷G̷z̷', type: ActivityType.Playing }], status: 'online' });
+    const presence = { main: '/help | M̷e̷G̷z̷', music: '🎧 موسيقى | /play', quran: '📻 إذاعة القرآن الكريم', voice: '🎙️ حارس الصوت' }[botRole.me.role];
+    client.user.setPresence({ activities: [{ name: presence, type: ActivityType.Playing }], status: 'online' });
 
     // نشر الأوامر — بس عند تغيّرها: بنقارن هاش sha256 للبيانات بالمحفوظ في bot_meta وبنتخطى الـ REST PUT لو متطابق.
     // FORCE_COMMAND_DEPLOY=1 بيفرض إعادة النشر. بعد كل نشر ناجح بنحفظ الهاش + ميتاداتا الأوامر كاملة (الداشبورد بيقراها من bot_meta).
     try {
-      const body = [...client.commands.values()].map((c) => c.data.toJSON());
+      const body = stripDefaults([...client.commands.values()].map((c) => c.data.toJSON()));
       const hash = crypto.createHash('sha256').update(JSON.stringify(body)).digest('hex');
       await db.q('CREATE TABLE IF NOT EXISTS bot_meta (key TEXT PRIMARY KEY, value JSONB, updated_at TIMESTAMPTZ DEFAULT now())');
       let storedHash = null;
       try {
-        const { rows } = await db.q("SELECT value FROM bot_meta WHERE key='commands_hash'");
+        const { rows } = await db.q('SELECT value FROM bot_meta WHERE key=$1', [`commands_hash:${botRole.me.id}`]);
         const v = rows[0]?.value;
         storedHash = typeof v === 'string' ? v : (v?.hash || null);
       } catch { storedHash = null; } // فشل القراءة مش سبب لتعطيل النشر
-      if (storedHash === hash && process.env.FORCE_COMMAND_DEPLOY !== '1') {
+      const skippedCmds = client.loadReport?.commands?.skipped || [];
+      if (skippedCmds.length && process.env.FORCE_COMMAND_DEPLOY !== '1') {
+        // فيه ملفات أوامر اتخطّت وقت التحميل: المجموعة الحالية ناقصة، ونشرها هيستبدل
+        // الكتالوج المنشور السليم بمجموعة ناقصة ويتسجل هاشها كأنه الطبيعي. بنحتفظ
+        // بالكتالوج الحالي والهاش زي ما هما لحد ما الملفات تتصلّح ويتعمل restart.
+        // FORCE_COMMAND_DEPLOY=1 بيفرض النشر رغم النقص (قرار مقصود من المالك).
+        console.error(`❌ نشر الأوامر متوقف: ملفات أوامر اتخطّت وقت التحميل (${skippedCmds.join(', ')}) — الكتالوج المنشور الحالي بيفضل زي ما هو لحد الإصلاح والـ restart`);
+      } else if (storedHash === hash && process.env.FORCE_COMMAND_DEPLOY !== '1') {
         console.log(`⏭️ الأوامر لم تتغير (hash مطابق) — تخطي النشر (${body.length} أمر)`);
       } else if (validateCommandBody(body).length) {
         // الحمولة مخالفة لحدود ديسكورد: النشر هيفشل أصلًا برسالة API مبهمة — بنطبع التشخيص الدقيق وبنتخطى
@@ -101,19 +136,20 @@ module.exports = {
           description: c.description || '',
           options: (c.options || []).map((o) => ({ name: o.name, description: o.description || '', type: o.type, required: !!o.required })),
         }));
-        await db.q("INSERT INTO bot_meta(key,value) VALUES('commands_hash',$1::jsonb) ON CONFLICT (key) DO UPDATE SET value=EXCLUDED.value, updated_at=now()", [JSON.stringify(hash)]);
-        await db.q("INSERT INTO bot_meta(key,value) VALUES('commands',$1::jsonb) ON CONFLICT (key) DO UPDATE SET value=EXCLUDED.value, updated_at=now()", [JSON.stringify(meta)]);
+        await db.q("INSERT INTO bot_meta(key,value) VALUES($1,$2::jsonb) ON CONFLICT (key) DO UPDATE SET value=EXCLUDED.value, updated_at=now()", [`commands_hash:${botRole.me.id}`, JSON.stringify(hash)]);
+        if (isMain) await db.q("INSERT INTO bot_meta(key,value) VALUES('commands',$1::jsonb) ON CONFLICT (key) DO UPDATE SET value=EXCLUDED.value, updated_at=now()", [JSON.stringify(meta)]);
       }
     } catch (e) {
       console.error('❌ فشل نشر الأوامر:', e.message);
     }
 
-    // فحص السحوبات المنتهية
+    // فحص السحوبات المنتهية (الأساسي بس)
+    if (!isMain) return;
     setInterval(async () => {
       try {
         const { rows } = await db.q('SELECT * FROM giveaways WHERE ended=FALSE AND ends_at<=NOW()');
         for (const g of rows) await endGiveaway(client, g);
       } catch (e) { console.error('[giveaway-loop]', e.message); }
-    }, 15000);
+    }, 60000); // تخفيض Neon: إنهاء السحوبات كل دقيقة بدل 15 ثانية
   },
 };

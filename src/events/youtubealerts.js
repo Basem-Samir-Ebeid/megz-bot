@@ -1,11 +1,16 @@
 // تنبيهات يوتيوب: فيديو جديد على قناة بيتنشر في روم. بيستخدم الـ RSS العام (من غير مفتاح API).
 // مقفولة افتراضيًا (enabled=false). أول مرة بيشوف القناة بيسجل الفيديوهات القديمة من غير نشر.
-// لو جلب الخلاصة فشل 5 مرات ورا بعض بيتبعت تنبيه للمالك (قبل كده كان الفشل صامت والتنبيهات تقف من غير ما حد يعرف).
+// لو جلب الخلاصة فشل فشلًا حقيقيًا 5 مرات ورا بعض بيتبعت تنبيه للمالك.
+// أخطاء البوابة المؤقتة 502/503/504 لوج محلي وتراجع زمني، وتنبيه مجمع واحد
+// بعد استمرار 24 ساعة ثم أسبوعيًا كحد أقصى، من غير روم أخطاء.
 const { Events, PermissionFlagsBits: P } = require('discord.js');
 const db = require('../db');
 const cfg = require('../config');
 const access = require('../access');
+const serviceStatus = require('../serviceStatus');
 const { embed } = require('../utils');
+const errors = require('../errors');
+const failurePolicy = require('../alertFailurePolicy');
 
 const EVERY = 10 * 60 * 1000, MAX_SUBS = 10, FRESH_MS = 2 * 864e5;
 let ready = null;
@@ -50,10 +55,29 @@ async function resolveChannel(input) {
 }
 
 const dec = (t) => String(t || '').replace(/&amp;/g, '&').replace(/&quot;/g, '"').replace(/&#39;/g, "'").replace(/&lt;/g, '<').replace(/&gt;/g, '>');
+const FEED_HEADERS = {
+  'User-Agent': 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36',
+  Accept: 'application/atom+xml, application/xml;q=0.9, */*;q=0.8',
+  'Accept-Language': 'en-US,en;q=0.9',
+};
 async function feed(ytId) {
-  const r = await fetch(`https://www.youtube.com/feeds/videos.xml?channel_id=${ytId}`, { signal: AbortSignal.timeout(10000) });
-  if (!r.ok) return null;
-  const xml = await r.text();
+  // محاولتين بهيدرز متصفح (يوتيوب أحيانًا بيحظر طلبات من غير User-Agent بـ403/429).
+  // الفشل بيترمي بسبب واضح (HTTP status أو خطأ شبكة) بدل null صامت عشان التنبيه يقول السبب الحقيقي.
+  let lastErr;
+  for (let attempt = 0; attempt < 3; attempt++) {
+    if (attempt) await new Promise((res) => setTimeout(res, 3000 * attempt));
+    try {
+      const r = await fetch(`https://www.youtube.com/feeds/videos.xml?channel_id=${ytId}`, { headers: FEED_HEADERS, signal: AbortSignal.timeout(15000) });
+      if (!r.ok) { lastErr = new Error(`HTTP ${r.status}`); if (r.status === 404) break; continue; }
+      const xml = await r.text();
+      const parsed = parseFeed(xml);
+      if (!parsed.author && !parsed.entries.length) { lastErr = new Error('خلاصة يوتيوب غير صالحة (صفحة حجب/موافقة غالبًا)'); continue; }
+      return parsed;
+    } catch (e) { lastErr = e; }
+  }
+  throw lastErr || new Error('feed failed');
+}
+function parseFeed(xml) {
   const author = dec((/<author>\s*<name>([^<]*)<\/name>/.exec(xml) || [])[1]);
   const entries = [...xml.matchAll(/<entry>([\s\S]*?)<\/entry>/g)].map((e) => ({
     id: (/<yt:videoId>([^<]+)<\/yt:videoId>/.exec(e[1]) || [])[1],
@@ -63,7 +87,7 @@ async function feed(ytId) {
   return { author, entries };
 }
 
-const feedFails = new Map(); // guild_id -> عدد مرات فشل جلب الخلاصة ورا بعض
+const feedFails = new failurePolicy.FailureTracker(); // guild_id|yt_channel -> سلسلة فشل وتراجع زمني لكل قناة
 async function sweepGuild(guild) {
   const c = await active(guild.id); if (!c) return;
   await init();
@@ -73,13 +97,34 @@ async function sweepGuild(guild) {
     if (!out || !out.isTextBased() || !out.permissionsFor(guild.members.me)?.has([P.ViewChannel, P.SendMessages])) { await notifyOwner(guild, `تنبيهات يوتيوب: روم النشر للقناة «${sub.name || sub.channel}» مش متحدد أو البوت مش قادر يبعت فيه.`); continue; }
     const yt = await resolveChannel(sub.channel);
     if (!yt) { await notifyOwner(guild, `تنبيهات يوتيوب: مقدرتش أحدد قناة «${sub.name || sub.channel}». استخدم لينك القناة أو الـ ID اللي بيبدأ بـ UC.`); continue; }
-    const f = await feed(yt).catch(() => null);
+    const failKey = guild.id + '|' + yt;
+    if (!feedFails.shouldTry(failKey)) continue; // تراجع زمني بعد فشلات متتالية
+    let f = null, feedErr = null;
+    try { f = await feed(yt); } catch (e) { feedErr = e; }
     if (!f) {
-      const n = (feedFails.get(guild.id) || 0) + 1; feedFails.set(guild.id, n);
-      if (n === 5) await notifyOwner(guild, 'تنبيهات يوتيوب: مقدرتش أوصل لخلاصة يوتيوب بقالي فترة (ممكن وصول الشبكة لليوتيوب واقف من جهاز البوت). التنبيهات واقفة لحد ما ترجع.');
+      const kind = failurePolicy.classifyYouTubeFailure(feedErr);
+      const r = feedFails.recordFailure(failKey, kind);
+      const why = failurePolicy.whyOf(feedErr);
+      if (kind === 'transient') {
+        // 502/503/504: حالة مؤقتة معروفة، لوج محلي وتراجع زمني بس.
+        console.warn('[youtubealerts] transient feed fail', guild.id, yt, why, 'x' + r.count, 'next try in', Math.round(r.delayMs / 60000) + 'm');
+        if (r.alert === 'long') {
+          await notifyOwner(guild, `تنبيهات يوتيوب: خلاصة قناة «${sub.name || sub.channel}» لسه بترد بخطأ مؤقت من ${Math.round(r.durationMs / 3600000)} ساعة (${r.count} محاولة). السبب: ${why}. يوتيوب/بوابة الشبكة ردّت بخطأ خادم مؤقت من شبكة جهاز البوت — غالبًا حجب أو ضغط على مخرج الشبكة، مش مشكلة إعداد القناة. البوت بيقلل المحاولات تلقائيًا والتنبيهات هترجع لوحدها لما الرد يتصلح. ده تنبيه مجمع واحد، ومش هيتكرر قبل أسبوع لو استمر.`);
+        }
+        continue;
+      }
+      console.error('[youtubealerts] feed fail', guild.id, yt, why, 'x' + r.count);
+      if (r.alert === 'real') {
+        errors.report('youtubealerts feed ' + yt, feedErr);
+        const hint = /404/.test(why) ? 'القناة مش موجودة أو اتحذفت — راجع إعداد القناة.'
+          : /403|429/.test(why) ? serviceStatus.YOUTUBE_BLOCKED_HINT
+          : serviceStatus.YOUTUBE_NETWORK_HINT;
+        await notifyOwner(guild, `تنبيهات يوتيوب: مقدرتش أوصل لخلاصة قناة «${sub.name || sub.channel}» بقالي فترة. السبب: ${why}. ${hint} التنبيهات واقفة لحد ما ترجع.`);
+      }
       continue;
     }
-    feedFails.set(guild.id, 0);
+    const prevFail = feedFails.recordSuccess(failKey);
+    if (prevFail?.longAlertedAt) console.log('[youtubealerts] recovered', guild.id, yt, 'after', prevFail.count, 'transient fails');
     const { rows: [pr] } = await db.q('SELECT 1 FROM yt_primed WHERE guild_id=$1 AND yt_channel=$2', [guild.id, yt]);
     if (!pr) { // أول مرة: سجل القديم من غير نشر
       for (const e of f.entries) await db.q('INSERT INTO yt_seen(guild_id,yt_channel,video_id) VALUES($1,$2,$3) ON CONFLICT DO NOTHING', [guild.id, yt, e.id]);
@@ -106,3 +151,5 @@ module.exports = [{
   },
 }];
 module.exports.sweepGuild = sweepGuild;
+
+module.exports._test = { failurePolicy };

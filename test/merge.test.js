@@ -104,3 +104,21 @@ test('routing: /info docs بيوصل لهاندلر docs', async () => {
   await info.execute(i);
   assert.ok(text(calls).includes('الدوكس'), 'متوقع رد docs');
 });
+
+// /store رجع أمر مستقل (2026-12-22، حد حجم الأمر 8000): مش فرع جوه /eco،
+// وبنفس العنصر الأصلي والفئة، وتوجيه فروعه شغال زي ما هو.
+const store = [].concat(require(path.join(__dirname, '..', 'src', 'commands', 'store.js')))[0];
+
+test('/store مستقل ومش جوه /eco', () => {
+  assert.strictEqual(store.data.name, 'store');
+  assert.strictEqual(store.category, '💰 الاقتصاد');
+  assert.ok(!eco.listing().some((e) => e.path.startsWith('eco store')), 'store لسه ظاهر جوه /eco');
+  assert.strictEqual(eco.resolve(fakeInteraction({ sub: 'list', group: 'store' }).i), null);
+});
+
+test('routing: /store add بيوصل لهاندلر المتجر (بيترفض من غير إدارة)', async () => {
+  const { i, calls } = fakeInteraction({ sub: 'add' });
+  i.memberPermissions = { has: () => false };
+  await store.execute(i);
+  assert.ok(text(calls).includes('للإدارة بس'), 'متوقع رفض الإدارة من هاندلر المتجر');
+});

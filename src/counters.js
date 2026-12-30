@@ -16,18 +16,21 @@ const TYPE_LABELS = {
   voice: '🔊 في الصوت', boosters: '🚀 الداعمين (بوسترز)', boosts: '💎 عدد البوستات',
   role: '🎭 أعضاء رتبة', channels: '📺 عدد الرومات', goal: '🎯 هدف', date: '📅 التاريخ/الوقت',
 };
+// الافتراضي إنجليزي زي أسماء رومات أغلب السيرفرات؛ والقالب اللي المستخدم كاتبه
+// في الداشبورد/الأمر بيكسب دايمًا. ومن غير قالب بنحافظ على اسم الروم الحالي نفسه
+// (إنجليزي أو عربي) ونبدّل الرقم بس — ما نفرضش لغة على حد.
 const DEFAULT_TEMPLATES = {
-  members: '👥 الأعضاء: {count}', humans: '🙋 البشر: {count}', bots: '🤖 البوتات: {count}',
-  online: '🟢 المتصلين: {count}', idle: '🌙 الخاملين: {count}', dnd: '⛔ عدم الإزعاج: {count}', offline: '⚫ غير المتصلين: {count}',
-  voice: '🔊 في الصوت: {count}', boosters: '🚀 الداعمين: {count}', boosts: '💎 البوستات: {count}',
-  role: '🎭 أعضاء الرتبة: {count}', channels: '📺 الرومات: {count}',
-  goal: '🎯 الهدف: {count}/{goal}', date: '📅 {date}',
+  members: '👥 Members: {count}', humans: '🙋 Humans: {count}', bots: '🤖 Bots: {count}',
+  online: '🟢 Online: {count}', idle: '🌙 Idle: {count}', dnd: '⛔ DND: {count}', offline: '⚫ Offline: {count}',
+  voice: '🔊 Voice: {count}', boosters: '🚀 Boosters: {count}', boosts: '💎 Boosts: {count}',
+  role: '🎭 Role Members: {count}', channels: '📺 Channels: {count}',
+  goal: '🎯 Goal: {count}/{goal}', date: '📅 {date}',
 };
-// القوالب القديمة بالحرف زي ما jobs.statsJob كان بيكتبها
+// القديم من غير قالب: الاسم الحالي للروم هو القالب (نبدّل الرقم بس)
 const LEGACY = [
-  ['members_channel', 'members', '👥 الأعضاء: {count}'],
-  ['bots_channel', 'bots', '🤖 البوتات: {count}'],
-  ['voice_channel', 'voice', '🔊 في الصوت: {count}'],
+  ['members_channel', 'members', null],
+  ['bots_channel', 'bots', null],
+  ['voice_channel', 'voice', null],
 ];
 // الأنواع اللي محتاجة كاش الأعضاء الكامل
 const MEMBER_TYPES = new Set(['humans', 'bots', 'online', 'idle', 'dnd', 'offline', 'boosters', 'role']);
@@ -143,16 +146,53 @@ function computeVars(guild, def, guildTz) {
   return vars;
 }
 
-function renderTemplate(def, vars) {
+// ديسكورد بيحدد اتجاه اسم الروم من أول حرف قوي: قالب «👥 الأعضاء: 35» أوله عربي
+// فيتعرض RTL كله (الإيموجي يمين والرقم شمال) وبيبان متلخبط في قائمة الرومات.
+// الحل: عزل كل مقطع عربي بـ FSI/PDI وتثبيت بداية الاسم LTR بـ LRM، فيفضل الترتيب
+// البصري زي القالب: إيموجي شمال، الاسم العربي، وبعده الرقم يمين.
+const LRM = '\u200E', FSI = '\u2068', PDI = '\u2069';
+function fixChannelName(name) {
+  const s = String(name || '');
+  if (!/[\u0600-\u06FF]/.test(s) || s.includes(FSI)) return s;
+  const isolated = s.replace(/[\u0600-\u06FF]+(?: [\u0600-\u06FF]+)*/g, (m) => `${FSI}${m}${PDI}`);
+  return LRM + isolated;
+}
+
+// اسم الروم الحالي + رقم جديد: لو آخره رقم نبدّله، ولو مفيش رقم نزود «: الرقم»
+function nameWithCount(existing, count, fallback) {
+  const clean = String(existing || '').replace(/[\u200E\u2068\u2069]/g, '').trim();
+  if (!clean) return fallback;
+  if (/\d[\d,]*\s*$/.test(clean)) return clean.replace(/\d[\d,]*\s*$/, String(count));
+  return `${clean}: ${count}`;
+}
+
+// أسماء عربية افتراضية قديمة فرضها البوت قبل كده → ترجع إنجليزي تلقائيًا
+const OLD_ARABIC_DEFAULTS = {
+  members: /^👥 الأعضاء: \d+$/, humans: /^🙋 البشر: \d+$/, bots: /^🤖 البوتات: \d+$/,
+  online: /^🟢 المتصلين: \d+$/, idle: /^🌙 الخاملين: \d+$/, dnd: /^⛔ عدم الإزعاج: \d+$/,
+  offline: /^⚫ غير المتصلين: \d+$/, voice: /^🔊 في الصوت: \d+$/,
+  boosters: /^🚀 الداعمين: \d+$/, boosts: /^💎 البوستات: \d+$/,
+  role: /^🎭 أعضاء الرتبة: \d+$/, channels: /^📺 الرومات: \d+$/,
+};
+
+function renderTemplate(def, vars, existingName) {
+  const cleanExisting = String(existingName || '').replace(/[\u200E\u2068\u2069]/g, '').trim();
+  if (!def.template && OLD_ARABIC_DEFAULTS[def.type]?.test(cleanExisting)) {
+    return (DEFAULT_TEMPLATES[def.type] || '{count}').replace('{count}', String(vars.count));
+  }
+  if (!def.template && existingName && def.type !== 'date' && def.type !== 'goal') {
+    return fixChannelName(nameWithCount(existingName, vars.count,
+      (DEFAULT_TEMPLATES[def.type] || '{count}').replace('{count}', String(vars.count)))).slice(0, 100);
+  }
   const tpl = def.template || DEFAULT_TEMPLATES[def.type] || '{count}';
-  return tpl
+  return fixChannelName(tpl
     .replaceAll('{count}', String(vars.count))
     .replaceAll('{goal}', String(vars.goal))
     .replaceAll('{remaining}', String(vars.remaining))
     .replaceAll('{percent}', String(vars.percent))
     .replaceAll('{date}', String(vars.date))
     .replaceAll('{time}', String(vars.time))
-    .replace(/\s+/g, ' ').trim().slice(0, 100);
+    .replace(/\s+/g, ' ').trim()).slice(0, 100);
 }
 
 // ---------- حالة التشغيل (DB) ----------
@@ -216,7 +256,7 @@ async function sweepGuild(guild, opts = {}) {
 
     const vars = computeVars(guild, def, s.timezone);
     if (!vars) { await disableCounter(guild.id, def, states, 'مصدر العدد اختفى'); out.disabled++; continue; }
-    const name = renderTemplate(def, vars);
+    const name = renderTemplate(def, vars, ch.name);
     if (!name) { out.skipped++; continue; }
     if (ch.name === name) {
       if (st.last_name !== name || st.def_hash !== hash) { st = { ...st, last_name: name, def_hash: hash }; states.set(def.channel_id, st); await saveState(guild.id, def.channel_id, st).catch(() => {}); }
@@ -246,14 +286,14 @@ async function sweepGuild(guild, opts = {}) {
 
 async function sweep(client) {
   for (const g of client.guilds.cache.values()) {
-    await sweepGuild(g).catch((e) => console.error('[counters]', g.id, e.message));
+    await sweepGuild(g).catch((e) => (db.isTransientDbError(e) ? console.warn : console.error)('[counters]', g.id, e.message));
   }
 }
 
 let started = false;
 function start(client) {
   if (started) return; started = true;
-  const run = () => sweep(client).catch((e) => console.error('[counters]', e.message));
+  const run = () => sweep(client).catch((e) => (db.isTransientDbError(e) ? console.warn : console.error)('[counters]', e.message));
   setTimeout(run, 45000).unref();
   setInterval(run, 60000).unref(); // مسح كل دقيقة؛ حد إعادة التسمية الفعلي هو min_interval لكل روم
 }
@@ -261,7 +301,7 @@ function start(client) {
 module.exports = {
   TYPES, TYPE_LABELS, DEFAULT_TEMPLATES, LEGACY,
   normalizeDef, buildDefinitions, defHash, needsMembers,
-  baseCount, computeVars, renderTemplate, dateVars,
+  baseCount, computeVars, renderTemplate, dateVars, fixChannelName, nameWithCount,
   sweepGuild, sweep, start, init,
   _test: { lastFetch, backoff, loadStates, saveState },
 };

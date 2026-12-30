@@ -10,7 +10,7 @@ const db = require('../db');
 const deck = require('../gameDeck');
 const cfg = require('../config');
 const access = require('../access');
-const { embed, EPH } = require('../utils');
+const { embed, EPH, memberLabels } = require('../utils');
 const { Q } = require('./quiz')._t;
 const verseBank = require('../verseBank');
 
@@ -319,7 +319,8 @@ async function leaderboardCmd(i) {
   const { rows } = await db.q('SELECT * FROM contest_scores WHERE guild_id=$1 ORDER BY points DESC LIMIT 10', [i.guild.id]);
   if (!rows.length) return i.reply({ embeds: [embed('لسه مفيش نتائج مسابقات في السيرفر ده. ابدأ واحدة بـ `/contest start` 🏆')], flags: EPH });
   const medals = ['🥇', '🥈', '🥉'];
-  const lines = rows.map((r, x) => `${medals[x] || `**${x + 1}.**`} <@${r.user_id}> — **${r.points}** نقطة · 🏆 ${r.wins} فوز · 🎮 ${r.contests} مسابقة`);
+  const labels = await memberLabels(i.guild, rows.map((r) => r.user_id));
+  const lines = rows.map((r, x) => `${medals[x] || `**${x + 1}.**`} ${labels.get(String(r.user_id))} — **${r.points}** نقطة · 🏆 ${r.wins} فوز · 🎮 ${r.contests} مسابقة`);
   return i.reply({ embeds: [embed(lines.join('\n'), '🏆 ترتيب المسابقات الدينية').setColor(0xc9a227)], allowedMentions: { parse: [] } });
 }
 

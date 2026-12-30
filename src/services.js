@@ -20,18 +20,26 @@ const CATEGORY_SERVICE = {
 const ALWAYS_ALLOWED = new Set(['help', 'ping']);
 
 const cache = new Map();
+const loadFlight = new Map();
+// TTL زي باقي كاشات البوابة (5 دقايق): حفظ الداشبورد بيبعت pg_notify
+// megz_config وbridge بيبطل الكاش ده فورًا، فمفيش داعي لضريبة 30 ثانية.
 async function load(gid) {
   const c = cache.get(gid);
-  if (c && Date.now() - c.t < 30000) return c;
-  const [{ rows }, s] = await Promise.all([
-    db.q('SELECT channel_id, services FROM channel_rules WHERE guild_id=$1', [gid]),
-    db.getSettings(gid),
-  ]);
-  const v = { t: Date.now(), rules: new Map(rows.map((r) => [r.channel_id, new Set(r.services || [])])), defOff: !!s.channels_default_off };
-  cache.set(gid, v);
-  return v;
+  if (c && Date.now() - c.t < 300000) return c;
+  if (loadFlight.has(gid)) return loadFlight.get(gid);
+  const p = (async () => {
+    const [{ rows }, s] = await Promise.all([
+      db.q('SELECT channel_id, services FROM channel_rules WHERE guild_id=$1', [gid]),
+      db.getSettings(gid),
+    ]);
+    const v = { t: Date.now(), rules: new Map(rows.map((r) => [r.channel_id, new Set(r.services || [])])), defOff: !!s.channels_default_off };
+    cache.set(gid, v);
+    return v;
+  })().finally(() => loadFlight.delete(gid));
+  loadFlight.set(gid, p);
+  return p;
 }
-const invalidate = (gid) => cache.delete(gid);
+const invalidate = (gid) => { if (gid) cache.delete(String(gid)); else cache.clear(); };
 
 // الثريد بياخد قواعد القناة الأم
 const chanId = (channel, fallback) => (channel?.isThread?.() ? channel.parentId : channel?.id) || fallback;

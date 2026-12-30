@@ -199,6 +199,10 @@ async function flush() {
   await ensureTables();
   const v = new Map(pendingVoice); pendingVoice.clear();
   const m = new Map(pendingMsgs); pendingMsgs.clear();
+  // نسخة لملخص الـ Wrapped السنوي — بتتبعت بس بعد نجاح الكتابة الأصلية كلها
+  let wrappedVoice = [];
+  let wrappedMsgs = [];
+  let flushed = false;
   try {
     if (v.size) {
       const rows = [...v.entries()].map(([k, sec]) => { const [gid, uid, cid, h] = k.split('|'); return { gid, uid, cid, h: Number(h), sec: Math.round(sec) }; }).filter((r) => r.sec > 0);
@@ -209,6 +213,7 @@ async function flush() {
         await db.q(`INSERT INTO voice_activity_hourly(guild_id,user_id,channel_id,hour_bucket,seconds) VALUES ${vals.join(',')}
                     ON CONFLICT (guild_id,user_id,channel_id,hour_bucket)
                     DO UPDATE SET seconds = voice_activity_hourly.seconds + EXCLUDED.seconds`, params);
+        wrappedVoice = rows.map((r) => ({ gid: r.gid, uid: r.uid, hourStartMs: r.h, sec: r.sec }));
       }
     }
     if (m.size) {
@@ -219,22 +224,45 @@ async function flush() {
       await db.q(`INSERT INTO message_activity_daily(guild_id,user_id,channel_id,day,messages) VALUES ${vals.join(',')}
                   ON CONFLICT (guild_id,user_id,channel_id,day)
                   DO UPDATE SET messages = message_activity_daily.messages + EXCLUDED.messages`, params);
+      wrappedMsgs = rows.map((r) => ({ gid: r.gid, uid: r.uid, day: r.day, n: r.n }));
     }
+    flushed = true;
   } catch (e) {
     // رجّع البيانات للبفر عشان ما تضيعش مع فشل مؤقت
     for (const [k, sec] of v) pendingVoice.set(k, (pendingVoice.get(k) || 0) + sec);
     for (const [k, n] of m) pendingMsgs.set(k, (pendingMsgs.get(k) || 0) + n);
     console.error('[activity:flush]', e.message);
   }
+  // تغذية الـ Wrapped السنوي (جداوله مفيهاش حذف احتفاظ) — فشله عمره ما
+  // يوقّع الفلاش ولا يرجّع البفر؛ أقصى حاجة ملخص ناقص حبة.
+  if (flushed && (wrappedVoice.length || wrappedMsgs.length)) {
+    try {
+      const wrapped = require('./wrapped');
+      if (wrappedVoice.length) await wrapped.recordVoice(wrappedVoice);
+      if (wrappedMsgs.length) await wrapped.recordMessages(wrappedMsgs);
+    } catch (e) { console.error('[activity:wrapped]', e.message); }
+  }
 }
 
-// تنضيف الاحتفاظ: أقدم من retention_days يتحذف (بيشتغل يوميًا من init)
+// تنضيف الاحتفاظ: أقدم من retention_days بتاعة كل سيرفر يتحذف (بيشتغل
+// يوميًا من init). الإعداد كان وهميًا والتنضيف ثابت 90 يوم (تدقيق
+// 2026-12-29). سيرفر من غير إعداد = 90؛ القيمة بتتقيّد 7..3650 يوم عشان
+// غلطة إدخال ما تمسحش التاريخ كله.
+const clampRetention = (v) => Math.min(3650, Math.max(7, Math.floor(Number(v)) || 90));
 async function cleanup() {
   await ensureTables();
-  // أقصى احتفاظ معروف عبر السيرفرات مش متاح من غير مسح config لكل سيرفر؛
-  // بنستخدم الافتراضي 90 يوم كحد أدنى آمن، وأي سيرفر مظبّط أكتر بيتنضف في سويبه.
-  await db.q(`DELETE FROM voice_activity_hourly WHERE hour_bucket < NOW() - INTERVAL '90 days'`);
-  await db.q(`DELETE FROM message_activity_daily WHERE day < CURRENT_DATE - 90`);
+  const { rows } = await db.q("SELECT guild_id, config FROM service_config WHERE service='activity'").catch(() => ({ rows: [] }));
+  const configured = new Set();
+  for (const r of rows) {
+    configured.add(String(r.guild_id));
+    const days = clampRetention(r.config?.retention_days);
+    await db.q("DELETE FROM voice_activity_hourly WHERE guild_id=$1 AND hour_bucket < NOW() - ($2 || ' days')::interval", [r.guild_id, String(days)]);
+    await db.q('DELETE FROM message_activity_daily WHERE guild_id=$1 AND day < CURRENT_DATE - $2::int', [r.guild_id, days]);
+  }
+  // سيرفرات من غير صف إعدادات: الافتراضي 90 يوم زي ما كان
+  const rest = [...configured];
+  await db.q("DELETE FROM voice_activity_hourly WHERE hour_bucket < NOW() - INTERVAL '90 days' AND guild_id <> ALL($1::text[])", [rest]);
+  await db.q('DELETE FROM message_activity_daily WHERE day < CURRENT_DATE - 90 AND guild_id <> ALL($1::text[])', [rest]);
 }
 
 // ---------- استعلامات الأوامر ----------
@@ -321,10 +349,16 @@ async function metricForWindow(gid, metric, windowDays) {
 
 // سويب الرتب: منح عند تجاوز العتبة داخل النافذة، وإزالة عند النزول تحتها.
 // الإزالة بتطال بس الرتب المسجّلة عندنا في statrole_grants.
-async function statroleSweep(client) {
+const statroleLastRun = new Map(); // guild_id -> آخر سويب (لـstatrole_sweep_minutes لكل سيرفر)
+async function statroleSweep(client, nowMs = Date.now()) {
   await ensureTables();
   for (const guild of client.guilds.cache.values()) {
     const c = await getCfg(guild.id);
+    // statrole_sweep_minutes كان وهميًا والفاصل ثابت 15 دقيقة: دلوقتي كل
+    // سيرفر بيشتغل بفاصله (1..1440 دقيقة) والفحص نفسه كل دقيقة من init.
+    const everyMs = Math.min(1440, Math.max(1, Number(c.statrole_sweep_minutes) || 15)) * 60000;
+    if (nowMs - (statroleLastRun.get(guild.id) || 0) < everyMs) continue;
+    statroleLastRun.set(guild.id, nowMs);
     if (c.enabled === false || !c.statroles_enabled || !Array.isArray(c.statroles) || !c.statroles.length) continue;
     if (!(await access.ok(guild.id, 'activity').catch(() => false))) continue;
     for (const rule of c.statroles) {
@@ -367,7 +401,7 @@ function init(client) {
   const runClean = () => cleanup().catch((e) => console.error('[activity:cleanup]', e.message));
   setTimeout(runSweep, 20000); setInterval(runSweep, sweepEvery).unref?.();
   setTimeout(runFlush, 45000); setInterval(runFlush, flushEvery).unref?.();
-  setTimeout(runRoles, 90000); setInterval(runRoles, 15 * 60000).unref?.();
+  setTimeout(runRoles, 90000); setInterval(runRoles, 60000).unref?.(); // الفاصل الفعلي لكل سيرفر جوه statroleSweep
   setTimeout(runClean, 120000); setInterval(runClean, 24 * 3600000).unref?.();
 }
 
@@ -377,6 +411,6 @@ module.exports = {
   userSummary, topList, channelDrilldown, heatmap,
   metricForWindow, statroleSweep,
   // للاختبارات فقط
-  _pure: { hourStartMs, splitByHour, dayKey, periodRange, decideStatroles, isCounting },
+  _pure: { hourStartMs, splitByHour, dayKey, periodRange, decideStatroles, isCounting, clampRetention },
   _state: { sessions, pendingVoice, pendingMsgs, accrue, closeSession },
 };

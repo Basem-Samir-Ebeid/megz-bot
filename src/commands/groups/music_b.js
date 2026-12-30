@@ -5,6 +5,8 @@ const cfg = require('../../config');
 const session = require('../../musicSession');
 const ops = require('../../musicOps');
 const lyricsSvc = require('../../musicLyrics');
+const guardSvc = require('../../musicGuard');
+const guildPlaylists = require('../../guildPlaylists');
 const { embed, ok, err, EPH } = require('../../utils');
 
 const category = '🎵 الموسيقى';
@@ -13,9 +15,9 @@ const q0 = (o) => o.setName('query').setDescription('اسم الأغنية أو 
 const deny = (i, m) => i.reply({ embeds: [err(m)], flags: EPH });
 
 function guard(i, needQueue = true) {
-  const vc = i.member.voice.channel;
+  const vc = i.member?.voice?.channel;
   if (!vc) return 'لازم تدخل روم صوتي الأول 🎧';
-  const mine = i.guild.members.me.voice.channelId;
+  const mine = i.guild.members.me?.voice?.channelId;
   if (mine && mine !== vc.id) return 'لازم تكون معايا في نفس الروم الصوتي.';
   if (needQueue && !useQueue(i.guild.id)) return 'مفيش حاجة شغالة دلوقتي.';
   return null;
@@ -38,9 +40,10 @@ module.exports = [
     async execute(i) {
       const g = guard(i); if (g) return deny(i, g);
       await i.deferReply();
-      const r = await useMainPlayer().search(i.options.getString('query'), { requestedBy: i.user }).catch(() => null);
-      const t = r?.tracks?.[0];
-      if (!t) return i.editReply({ embeds: [err('مالقيتش نتيجة.')] });
+      const mc = await cfg.get(i.guild.id, 'music');
+      const { tracks, lim } = await guardSvc.prepareQuery(useMainPlayer(), i.options.getString('query'), i.user, mc, useQueue(i.guild.id));
+      const t = tracks[0];
+      if (!t) return i.editReply({ embeds: [err(lim.blocked ? ops.blockedMessage(lim.blocked.track, lim.blocked.reason) : 'مالقيتش نتيجة مسموحة.')] });
       useQueue(i.guild.id).insertTrack(t, 0);
       session.scheduleSave(i.guild.id);
       return i.editReply({ embeds: [ok(`➡️ هيتشغّل بعد الحالي: **${t.title}**`)] });
@@ -51,7 +54,7 @@ module.exports = [
     data: cmd('join', 'انضمام البوت لرومك الصوتي'),
     async execute(i) {
       const g = guard(i, false); if (g) return deny(i, g);
-      const vc = i.member.voice.channel;
+      const vc = i.member?.voice?.channel;
       const queue = useMainPlayer().nodes.create(i.guild, { metadata: { channel: i.channel }, ...(await nodeOpts(i)) });
       if (!queue.connection) await queue.connect(vc);
       return i.reply({ embeds: [ok(`🎧 انضممت إلى ${vc}`)] });
@@ -63,7 +66,7 @@ module.exports = [
     async execute(i) {
       const q = useQueue(i.guild.id);
       if (q) { const d = await djDeny(i); if (d) return deny(i, d); q.delete(); session.clearSession(i.guild.id).catch(() => {}); }
-      else i.guild.members.me.voice.disconnect().catch(() => {});
+      else i.guild.members.me?.voice?.disconnect().catch(() => {});
       return i.reply({ embeds: [ok('👋 خرجت من الروم الصوتي')] });
     },
   },
@@ -122,8 +125,9 @@ module.exports = [
     async execute(i) {
       const g = guard(i, false); if (g) return deny(i, g);
       await i.deferReply({ flags: EPH });
+      const mc = await cfg.get(i.guild.id, 'music');
       const r = await useMainPlayer().search(i.options.getString('query'), { requestedBy: i.user }).catch(() => null);
-      const tracks = (r?.tracks || []).slice(0, 10);
+      const tracks = (r?.tracks || []).filter((t) => !ops.blockedReason(t, mc)).slice(0, 10);
       if (!tracks.length) return i.editReply({ embeds: [err('مالقيتش نتائج.')] });
       const menu = new StringSelectMenuBuilder().setCustomId('mps').setPlaceholder('اختار مقطع')
         .addOptions(tracks.map((t) => ({ label: t.title.slice(0, 100), description: `${t.author} · ${t.duration}`.slice(0, 100), value: t.url.slice(0, 100) })));
@@ -132,7 +136,7 @@ module.exports = [
   },
   {
     category,
-    data: cmd('filter', 'فلاتر الصوت ffmpeg (bassboost / nightcore / 8D / karaoke / vaporwave / lofi)')
+    data: cmd('filter', 'فلاتر الصوت: بدّل فلتر وسيب الباقي (دمج لحد 3 معًا)')
       .addStringOption((o) => o.setName('name').setDescription('الفلتر').setRequired(true)
         .addChoices(
           { name: 'إيقاف الفلاتر', value: 'off' },
@@ -150,13 +154,12 @@ module.exports = [
       try {
         // التبديل بيتم على مسار ffmpeg بتاع discord-player وبيعاد إنشاء البث
         // من نفس موضع التشغيل — والموضع بيتحقق منه جوه applyFilter.
-        await session.applyFilter(q, name);
+        var activeFilters = await session.applyFilter(q, name);
       } catch (e) {
         console.error('[filter]', e.message);
         return deny(i, e.message || 'معرفتش أطبّق الفلتر ده.');
       }
-      const labels = { off: 'اتقفلت كل الفلاتر', bassboost: 'Bassboost 🔊 اتفعّل', nightcore: 'Nightcore ⚡ اتفعّل', '8d': '8D 🎧 اتفعّل', karaoke: 'Karaoke 🎤 اتفعّل', vaporwave: 'Vaporwave 🌆 اتفعّل', lofi: 'Lo-Fi 📻 اتفعّل' };
-      return i.reply({ embeds: [ok(labels[name])] });
+      return i.reply({ embeds: [ok(activeFilters.length ? `🎚️ الفلاتر الشغالة دلوقتي: ${activeFilters.join(' + ')}` : '🚫 اتقفلت كل الفلاتر')] });
     },
   },
   {
@@ -219,11 +222,33 @@ module.exports = [
       .addSubcommand((s) => s.setName('view').setDescription('عرض قائمة').addStringOption((o) => o.setName('name').setDescription('القائمة').setRequired(true)))
       .addSubcommand((s) => s.setName('play').setDescription('تشغيل قائمة').addStringOption((o) => o.setName('name').setDescription('القائمة').setRequired(true)))
       .addSubcommand((s) => s.setName('edit').setDescription('تغيير اسم قائمة').addStringOption((o) => o.setName('name').setDescription('الاسم الحالي').setRequired(true)).addStringOption((o) => o.setName('new_name').setDescription('الاسم الجديد').setRequired(true)))
-      .addSubcommand((s) => s.setName('list').setDescription('عرض كل قوائمك')),
+      .addSubcommand((s) => s.setName('list').setDescription('عرض كل قوائمك'))
+      .addSubcommand((s) => s.setName('server').setDescription('تشغيل بلاي ليست سيرفر محفوظة من الداشبورد').addStringOption((o) => o.setName('name').setDescription('اسم بلاي ليست السيرفر').setRequired(true)))
+      .addSubcommand((s) => s.setName('serverlist').setDescription('عرض بلاي ليستات السيرفر')),
     async execute(i) {
       const gid = i.guild.id, uid = i.user.id, sub = i.options.getSubcommand();
       const name = i.options.getString('name');
       const get = async () => (await db.q('SELECT * FROM playlists WHERE guild_id=$1 AND user_id=$2 AND name=$3', [gid, uid, name])).rows[0];
+      if (sub === 'serverlist') {
+        const rows = await guildPlaylists.list(gid);
+        return i.reply({ embeds: [embed(rows.length ? rows.map((r) => `• **${r.name}** — ${(r.items || []).length} عنصر`).join('\n') : 'مفيش بلاي ليستات سيرفر. ضيفها من الداشبورد.', '📻 بلاي ليستات السيرفر')], flags: EPH });
+      }
+      if (sub === 'server') {
+        const g = guard(i, false); if (g) return deny(i, g);
+        const pl2 = await guildPlaylists.getByName(gid, name);
+        if (!pl2) return deny(i, 'مفيش بلاي ليست سيرفر بالاسم ده. شوف /playlist serverlist');
+        const perms = i.member?.voice?.channel?.permissionsFor(i.guild.members.me);
+        if (!perms?.has(['Connect', 'Speak'])) return deny(i, 'معنديش صلاحية دخول أو تكلم في الروم ده.');
+        await i.deferReply();
+        try {
+          const mc = await cfg.get(gid, 'music');
+          const dj = guardSvc.djError(i.member, mc, 'control');
+          if (dj) return i.editReply({ embeds: [err(dj)] });
+          const res = await guildPlaylists.play({ player: useMainPlayer(), vc: i.member?.voice?.channel, playlist: pl2, requestedBy: i.user, mc, queue: useQueue(gid), nodeOptions: await nodeOpts(i) });
+          if (res.queue) { session.ensureOwner(res.queue, i.user.id); session.scheduleSave(gid); }
+          return i.editReply({ embeds: [ok(`▶️ تشغيل بلاي ليست السيرفر **${pl2.name}** (${res.count} مقطع)${res.droppedBlocked ? `\n⚠️ 🚫 ${res.droppedBlocked} مقطع اتشال لأنه في قائمة الحظر` : ''}`)] });
+        } catch (e) { return i.editReply({ embeds: [err(e.message || 'معرفتش أشغّل البلاي ليست.')] }); }
+      }
       if (sub === 'list') {
         const { rows } = await db.q('SELECT name, tracks FROM playlists WHERE guild_id=$1 AND user_id=$2 ORDER BY id', [gid, uid]);
         return i.reply({ embeds: [embed(rows.length ? rows.map((r) => `• **${r.name}** — ${r.tracks.length} مقطع`).join('\n') : 'مفيش قوائم. أنشئ واحدة بـ /playlist create', '📻 قوائمك')], flags: EPH });
@@ -254,7 +279,10 @@ module.exports = [
         if (query) { await i.deferReply({ flags: EPH }); t = (await useMainPlayer().search(query, { requestedBy: i.user }).catch(() => null))?.tracks?.[0]; }
         else t = useQueue(gid)?.currentTrack;
         if (!t) return (i.deferred ? i.editReply({ embeds: [err('مالقيتش مقطع.')] }) : deny(i, 'مفيش مقطع شغّال. اكتب query.'));
-        pl.tracks.push({ title: t.title, url: t.url, duration: t.duration });
+        const mcAdd = await cfg.get(gid, 'music');
+        const reasonAdd = ops.blockedReason(t, mcAdd);
+        if (reasonAdd) { const m = { embeds: [err(ops.blockedMessage(t, reasonAdd))] }; return i.deferred ? i.editReply(m) : i.reply({ ...m, flags: EPH }); }
+        pl.tracks.push({ title: t.title, url: t.url, author: t.author || '', duration: t.duration });({ title: t.title, url: t.url, duration: t.duration });
         await db.q('UPDATE playlists SET tracks=$2 WHERE id=$1', [pl.id, JSON.stringify(pl.tracks)]);
         const r = { embeds: [ok(`➕ اتضافت **${t.title}** لـ ${pl.name}`)] };
         return i.deferred ? i.editReply(r) : i.reply({ ...r, flags: EPH });
@@ -265,10 +293,21 @@ module.exports = [
       await i.deferReply();
       try {
         const player = useMainPlayer();
-        const res = await player.play(i.member.voice.channel, pl.tracks[0].url, { requestedBy: i.user, nodeOptions: await nodeOpts(i) });
-        for (const t of pl.tracks.slice(1, 50)) { const r = await player.search(t.url, { requestedBy: i.user }).catch(() => null); if (r?.tracks?.[0]) res.queue.addTrack(r.tracks[0]); }
+        const mc = await cfg.get(gid, 'music');
+        const allowed = []; let droppedBlocked = 0; let firstBlocked = null;
+        for (const saved of pl.tracks.slice(0, 50)) {
+          const r = await player.search(saved.url, { requestedBy: i.user }).catch(() => null);
+          const t = r?.tracks?.[0];
+          if (!t) continue;
+          const reason = ops.blockedReason(t, mc);
+          if (reason) { droppedBlocked++; if (!firstBlocked) firstBlocked = { track: t, reason }; continue; }
+          allowed.push(t);
+        }
+        if (!allowed.length) return i.editReply({ embeds: [err(firstBlocked ? ops.blockedMessage(firstBlocked.track, firstBlocked.reason) : 'معرفتش أشغّل القائمة.')] });
+        const res = await player.play(i.member?.voice?.channel, allowed[0], { requestedBy: i.user, nodeOptions: await nodeOpts(i) });
+        if (allowed.length > 1) res.queue.addTrack(allowed.slice(1));
         if (res.queue) { session.ensureOwner(res.queue, i.user.id); session.scheduleSave(i.guild.id); }
-        return i.editReply({ embeds: [ok(`▶️ تشغيل قائمة **${pl.name}** (${pl.tracks.length} مقطع)`)] });
+        return i.editReply({ embeds: [ok(`▶️ تشغيل قائمة **${pl.name}** (${allowed.length} مقطع)${droppedBlocked ? `\n⚠️ 🚫 ${droppedBlocked} مقطع اتشال لأنه في قائمة الحظر` : ''}`)] });
       } catch { return i.editReply({ embeds: [err('معرفتش أشغّل القائمة.')] }); }
     },
   },
