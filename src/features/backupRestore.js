@@ -52,6 +52,20 @@ function remapIds(v, maps) {
 
 const GS_ID_COLS = ['welcome_channel', 'leave_channel', 'autorole', 'log_channel', 'ticket_category', 'ticket_role'];
 
+// تطبيق فوري بعد الاستعادة/التراجع: نفس قناة حفظ الداشبورد megz_config —
+// كل بوتات العيلة بتسمعها في bridge وتبطّل كاش الإعدادات/حالة الخدمة/
+// guild_settings/قواعد الرومات، بدل ما الإعدادات المستعادة تستنى انتهاء
+// الكاش (حتى 5 دقايق، وكان بيبان كتأخير حتى دقيقة مع فحص الجسر).
+// من غير service = إبطال كل خدمات السيرفر. الإبطال المحلي كمان عشان
+// العملية دي نفسها ما تستناش رجوع الإشعار لو الـLISTEN واقع.
+async function notifyConfigRestored(gid, q = db.q) {
+  try { cfg.invalidate(String(gid)); } catch { /* ignore */ }
+  try { access.invalidate(String(gid)); } catch { /* ignore */ }
+  try { db.invalidateSettings(String(gid)); } catch { /* ignore */ }
+  try { require('../services').invalidate(String(gid)); } catch { /* ignore */ }
+  await q("SELECT pg_notify('megz_config', $1)", [JSON.stringify({ guild_id: String(gid) })]).catch(() => {});
+}
+
 async function applySettings(guild, settings, roleMap, chMap) {
   const maps = [roleMap, chMap];
   let n = 0;
@@ -76,6 +90,7 @@ async function applySettings(guild, settings, roleMap, chMap) {
                 ON CONFLICT (guild_id,service) DO UPDATE SET enabled=EXCLUDED.enabled, disabled_commands=EXCLUDED.disabled_commands`,
     [guild.id, row.service, row.enabled !== false, row.disabled_commands || []]);
   }
+  await notifyConfigRestored(guild.id);
   return n;
 }
 
@@ -956,5 +971,5 @@ function init(client, register) {
 module.exports = {
   init,
   // مُصدَّرة للاختبارات والأدوات الخارجية
-  buildPlan, buildRevertPlan, buildSnapshot, toTemplateData, selectComponents, effectivePayload, applyIncludeConfig, messagesToHtml, channelToSnapshot, roleToSnapshot, planSize, PRESETS, presetOf, tierLimits, typedConfirmOk, runRestore,
+  buildPlan, buildRevertPlan, buildSnapshot, toTemplateData, selectComponents, effectivePayload, applyIncludeConfig, messagesToHtml, channelToSnapshot, roleToSnapshot, planSize, PRESETS, presetOf, tierLimits, typedConfirmOk, runRestore, applySettings, notifyConfigRestored,
 };

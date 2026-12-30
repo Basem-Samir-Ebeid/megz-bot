@@ -48,7 +48,11 @@ function init(client, registerRaw) {
   const register = (name, fn) => registerRaw(name, async (c, cmd) => {
     if (botRole.me.id !== 'main' && cmd.guild_id) {
       const g = await access.familyGate(botRole.me.id, cmd.guild_id).catch(() => ({ ok: true }));
-      if (!g.ok) throw new Error(`👑 ${botRole.me.name} متاح للمشتركين فقط في السيرفر ده — اشترك من الداشبورد وهيشتغل على طول.`);
+      if (!g.ok) throw new Error(g.reason === 'service_disabled'
+        ? 'خدمة الموسيقى متوقفة حاليًا من لوحة التحكم في السيرفر ده.'
+        : g.reason === 'disabled'
+          ? '⛔ خدمة الموسيقى معطّلة مؤقتاً من إدارة المنصة.'
+          : `👑 ${botRole.me.name} متاح للمشتركين فقط في السيرفر ده — اشترك من الداشبورد وهيشتغل على طول.`);
     }
     return fn(c, cmd);
   });

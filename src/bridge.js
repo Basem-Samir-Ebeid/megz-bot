@@ -35,13 +35,48 @@ register('send_message', async (client, cmd) => {
   return out;
 });
 
+// زر Restart الأدمن بيعيد العيلة الستة: الأمر بييجي للأساسي (من غير
+// target_bot، أو scope=family/all صراحة) فالأساسي بيوزّع أمر restart_bot
+// لكل بوت عيلة عبر نفس طابور bot_commands + pg_notify('megz_bot_commands')
+// (نفس آلية إدراج الداشبورد)، وكل بوت بيعلّم أمره «تم» ويخرج نضيف وواتش
+// دوج مجلده (megz-service) بيرجّعه — من غير قتل node عشوائي ولا لمس آلية
+// الريستارت على الجهاز. أمر موجّه صراحة لبوت واحد (target_bot) بيعيد
+// البوت ده بس، فلو الداشبورد بعت ستة أوامر منفصلة مفيش توزيع مكرر.
+function restartTargets(cmd, selfId = botRole.me.id) {
+  const p = cmd?.payload || {};
+  const scope = String(p.scope || '').trim().toLowerCase();
+  const explicit = String(p.target_bot || p.target_role || '').trim().toLowerCase();
+  if (selfId !== 'main') return [];
+  if (scope === 'family' || scope === 'all') return botRole.IDS.filter((id) => id !== 'main');
+  if (explicit) return []; // موجّه لبوت بعينه (حتى لو main) = ريستارت فردي
+  return botRole.IDS.filter((id) => id !== 'main'); // زر الأدمن الافتراضي = العيلة كلها
+}
+async function fanOutFamilyRestart(cmd, q = db.q) {
+  const targets = restartTargets(cmd);
+  for (const id of targets) {
+    await q(`INSERT INTO bot_commands(guild_id,kind,payload,created_by,created_by_name)
+             VALUES($1,'restart_bot',$2,$3,$4)`,
+    [cmd.guild_id || null,
+      JSON.stringify({ target_bot: id, scope: 'self', via: 'family_restart', parent_id: cmd.id || null }),
+      cmd.created_by || null, cmd.created_by_name || null]);
+  }
+  if (targets.length) await q("SELECT pg_notify('megz_bot_commands', $1)", [JSON.stringify({ kind: 'restart_bot', scope: 'family' })]).catch(() => {});
+  return targets;
+}
+
 register('restart_bot', async (client, cmd) => {
   // إعادة تشغيل من لوحة الأدمن: بنعلّم الأمر «تم» بنفسنا الأول (لأن العملية
   // هتموت بعد الخروج)، وبعدين خروج نضيف — megz-service (الواتش دوج) بيرجّع
   // البوت تلقائيًا خلال ~15 ثانية، وده هو مسار الريستارت المقصود.
-  await db.q("UPDATE bot_commands SET status='done', result='جارٍ إعادة التشغيل', done_at=NOW() WHERE id=$1", [cmd.id]).catch(() => {});
+  let targets = [];
+  try { targets = await fanOutFamilyRestart(cmd); }
+  catch (e) { console.error('[bridge] family restart fan-out:', e.message); }
+  const result = targets.length
+    ? `جارٍ إعادة تشغيل عيلة MeGz الستة (الأساسي + ${targets.map((id) => botRole.NAMES[id] || id).join(' + ')}) — كل بوت هيرجع خلال ثواني`
+    : 'جارٍ إعادة التشغيل — البوت هيرجع خلال ثواني';
+  await db.q("UPDATE bot_commands SET status='done', result=$2, done_at=NOW() WHERE id=$1", [cmd.id, result]).catch(() => {});
   setTimeout(() => process.exit(0), 1500);
-  return 'جارٍ إعادة التشغيل — البوت هيرجع خلال ثواني';
+  return result;
 });
 
 // تنفيذ الأوامر: سلسلة لكل سيرفر (الترتيب محفوظ جوه السيرفر)، وسيرفرات
@@ -208,4 +243,4 @@ async function startBridge(client) {
   connectListener();
 }
 
-module.exports = { startBridge, register, CLAIM_SQL, claimCommands, handleConfigNotify };
+module.exports = { startBridge, register, CLAIM_SQL, claimCommands, handleConfigNotify, restartTargets, fanOutFamilyRestart };

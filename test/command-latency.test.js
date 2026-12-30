@@ -22,7 +22,7 @@ test('hasAccess reads override and subscription in parallel', () => {
 test('familyGate pop exits before subscription/override reads', () => {
   const s = read('src/access.js');
   const popIdx = s.indexOf("if (botId === 'pop')");
-  const allIdx = s.indexOf('const [p, sub, ov, gd] = await Promise.all');
+  const allIdx = s.indexOf('const [p, sub, ov, gd, on] = await Promise.all');
   assert.ok(popIdx > -1 && popIdx < allIdx);
 });
 

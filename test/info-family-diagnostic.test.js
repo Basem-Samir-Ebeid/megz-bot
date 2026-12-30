@@ -8,7 +8,7 @@ test('/info family bypasses DB gates (diagnostic, owner/admin checked in command
   const s = read('src/events/interactionCreate.js');
   assert.match(s, /const diagnosticFamily = cmd\.data\.name === 'info' && effPath === 'family'/);
   assert.match(s, /const allowedAlways = diagnosticFamily \|\|/);
-  assert.match(s, /!allowedAlways && !diagnosticFamily && botRole\.me\.id !== 'pop'/);
+  assert.match(s, /!allowedAlways && !diagnosticFamily\) \{ \/\/ Pop مجاني من الاشتراك بس/);
 });
 
 test('/info family failure replies with text fallback, not generic error', () => {

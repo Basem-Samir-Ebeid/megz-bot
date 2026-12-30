@@ -196,16 +196,20 @@ function isAdvancedCommand(name, subcommand) {
 
 
 // ===== بوابة عيلة البوتات (قرار المالك 2026-12-23) =====
-// Pop مجاني دايمًا؛ Rock/Jazz بالاشتراك بس؛ Quran/Voice حسب بوابة خدمتهم
-// (premium_services/all_premium). الأساسي زي ما هو من غير تغيير.
+// Pop مجاني دايمًا (الاشتراك ما يتطلبش منه أبدًا)؛ Rock/Jazz بالاشتراك بس؛
+// Quran/Voice حسب بوابة خدمتهم (premium_services/all_premium). الأساسي زي
+// ما هو من غير تغيير. تعطيل الخدمة من إدارة السيرفر (service_state) أو
+// المنصة (disabled_services) يسري على العيلة كلها بما فيها Pop — المجاني
+// معناه بلا اشتراك، مش بلا بوابة تعطيل (إصلاح 2026-12-30).
 const FAMILY_SERVICE = { pop: 'music', rock: 'music', jazz: 'music', quran: 'quranradio', voice: 'voiceguard' };
 // بوابة لكل خدمة على بوت القرآن: قفل quranradio بالاشتراك ميقفلش باقي الإسلامي
 // لو خدمته هو مفتوحة. khatma ملهاش خدمة داشبورد فهي حرة زي ما كانت على الأساسي.
-const COMMAND_SERVICE = { quran: 'quranradio', islamiclib: 'islamiclib', prayertimes: 'prayer', khatma: null };
-function familyGateDecision(botId, { premium = false, subFeatures = null, override = null, globallyDisabled = false, service: serviceOverride } = {}) {
+const COMMAND_SERVICE = { quran: 'quranradio', islamiclib: 'islamiclib', prayertimes: 'prayer', khatma: null, play: 'music', music: 'music', playlist: 'music', soundboard: 'soundboard' };
+function familyGateDecision(botId, { premium = false, subFeatures = null, override = null, globallyDisabled = false, serviceEnabled = true, service: serviceOverride } = {}) {
   const service = serviceOverride !== undefined ? serviceOverride : FAMILY_SERVICE[botId];
   if (!service) return { ok: true, service: null };
   if (globallyDisabled) return { ok: false, service, reason: 'disabled' };
+  if (serviceEnabled === false) return { ok: false, service, reason: 'service_disabled' };
   if (botId === 'pop') return { ok: true, service, free: true };
   if (override === 'deny') return { ok: false, service, reason: 'subscription' };
   if (override === 'allow') return { ok: true, service };
@@ -218,15 +222,19 @@ async function familyGate(botId, gid, userId, commandName) {
   const service = commandName && commandName in COMMAND_SERVICE ? COMMAND_SERVICE[commandName] : FAMILY_SERVICE[botId];
   if (!service) return { ok: true, service: null };
   if (botId === 'pop') {
-    const gd = await isGloballyDisabled(service).catch(() => false);
-    return familyGateDecision(botId, { globallyDisabled: gd, service });
+    const [gd, on] = await Promise.all([
+      isGloballyDisabled(service).catch(() => false),
+      isOn(gid, service).catch(() => true),
+    ]);
+    return familyGateDecision(botId, { globallyDisabled: gd, serviceEnabled: on, service });
   }
-  const [p, sub, ov, gd] = await Promise.all([
+  const [p, sub, ov, gd, on] = await Promise.all([
     platform().catch(() => ({})), subscription(gid).catch(() => null),
     userOverride(userId, service).catch(() => null), isGloballyDisabled(service).catch(() => false),
+    isOn(gid, service).catch(() => true),
   ]);
   const premium = !!(p.all_premium || (p.premium_services || []).includes(service));
-  return familyGateDecision(botId, { premium, subFeatures: sub ? (sub.features || []) : null, override: ov, globallyDisabled: gd, service });
+  return familyGateDecision(botId, { premium, subFeatures: sub ? (sub.features || []) : null, override: ov, globallyDisabled: gd, serviceEnabled: on, service });
 }
 
 // ===== فحص الرتب الخطرة وقت المنح (دفاع مزدوج ورا فحص الداشبورد) =====
