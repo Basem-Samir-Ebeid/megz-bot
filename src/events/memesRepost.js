@@ -4,12 +4,14 @@ const { Events } = require('discord.js');
 const db = require('../db');
 const cfg = require('../config');
 const access = require('../access');
+const { isArabicText } = require('../memeArabic');
 
 let ready = null;
 function init() {
   if (!ready) {
     ready = (async () => {
       await db.q('CREATE TABLE IF NOT EXISTS meme_queue (id SERIAL PRIMARY KEY, guild_id TEXT, message_id TEXT, channel_id TEXT, image_url TEXT, author_id TEXT, queued_at TIMESTAMPTZ DEFAULT NOW(), used_at TIMESTAMPTZ, UNIQUE (guild_id, message_id))');
+      await db.q('ALTER TABLE meme_queue ADD COLUMN IF NOT EXISTS caption TEXT');
     })().catch((e) => { ready = null; throw e; });
   }
   return ready;
@@ -38,8 +40,9 @@ module.exports = {
     if (!(await access.ok(msg.guild.id, 'memes').catch(() => true))) return;
     const url = imageOf(msg);
     if (!url) return;
+    if (!isArabicText(msg.content)) { await msg.react('❌').catch(() => {}); return; } // ميمز عربي بس
     await init();
-    const { rows } = await db.q('INSERT INTO meme_queue(guild_id,message_id,channel_id,image_url,author_id) VALUES($1,$2,$3,$4,$5) ON CONFLICT (guild_id,message_id) DO NOTHING RETURNING 1', [msg.guild.id, msg.id, msg.channelId, url, msg.author.id]);
+    const { rows } = await db.q('INSERT INTO meme_queue(guild_id,message_id,channel_id,image_url,author_id,caption) VALUES($1,$2,$3,$4,$5,$6) ON CONFLICT (guild_id,message_id) DO NOTHING RETURNING 1', [msg.guild.id, msg.id, msg.channelId, url, msg.author.id, String(msg.content).slice(0, 250)]);
     if (rows.length) await msg.react('✅').catch(() => {});
   },
 };

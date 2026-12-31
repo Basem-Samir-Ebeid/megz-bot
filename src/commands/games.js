@@ -3,6 +3,7 @@ const db = require('../db');
 const deck = require('../gameDeck');
 const cfg = require('../config');
 const social = require('../social');
+const { ARABIC_SUBS, filterArabicMemes } = require('../memeArabic');
 const { embed, ok, err, EPH } = require('../utils');
 require('../welcomeImage'); // تسجيل الخط
 
@@ -443,17 +444,20 @@ module.exports = [
         return i.reply({ embeds: [embed(`${a} 🧩 ${b}\n\n${lines}\n\n**التوافق العام: ${r.avg}%**`, '🧩 التوافق')], allowedMentions: { parse: [] } });
       }
       if (sub === 'meme') {
+        // عربي بس: مصادر عربية + عنوان عربي واضح، ولو مفيش بنقول كده بدل نشر إنجليزي
         await i.deferReply();
-        for (const subreddit of ['egyptian_memes', 'ArabMemes', 'arabfunny']) {
+        for (const subreddit of [...ARABIC_SUBS].sort(() => Math.random() - 0.5)) {
           try {
-            const res = await fetch(`https://meme-api.com/gimme/${subreddit}`, { signal: AbortSignal.timeout(6000) });
+            const res = await fetch(`https://meme-api.com/gimme/${subreddit}/50`, { signal: AbortSignal.timeout(8000) });
             const j = await res.json();
-            if (j && j.url && !j.nsfw && !j.spoiler) {
-              return i.editReply({ embeds: [embed(String(j.title || social.memeCaption()).slice(0, 250), '😂 ميم مصري').setImage(j.url)] });
+            const cands = filterArabicMemes(j && j.memes).filter((m) => /^https:\/\/(i\.redd\.it|i\.imgur\.com|preview\.redd\.it)\/[^\s]+\.(jpe?g|png|gif|webp)(\?.*)?$/i.test(m.url || ''));
+            if (cands.length) {
+              const m = cands[Math.floor(Math.random() * cands.length)];
+              return i.editReply({ embeds: [embed(String(m.title).slice(0, 250), '😂 ميم عربي').setImage(m.url)] });
             }
           } catch { /* جرّب اللي بعده */ }
         }
-        return i.editReply({ embeds: [embed(social.memeCaption(), '😂 ميم مصري')] });
+        return i.editReply({ embeds: [embed('مفيش ميم عربي متاح دلوقتي 😅 جرّب تاني كمان شوية.', '😂 ميم عربي')] });
       }
       if (sub === 'xo') return xo(i);
       return sub === 'roulette' ? roulette(i) : chairs(i);
