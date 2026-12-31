@@ -8,13 +8,30 @@ const prayerPlus = require('../prayerPlus');
 
 async function cardCmd(i) {
   const c = await cfg.get(i.guild.id, 'prayer');
-  if (!(c.schedules || []).some((s) => s.city)) return i.reply({ embeds: [embed('مفيش جداول مواقيت مضبوطة في السيرفر ده لسه (من إعدادات خدمة مواقيت الصلاة).')], flags: EPH });
+  const schedules = (c.schedules || []).filter((s) => s.city).slice(0, 4);
+  if (!schedules.length) return i.reply({ embeds: [embed('مفيش جداول مواقيت مضبوطة في السيرفر ده لسه (من إعدادات خدمة مواقيت الصلاة).')], flags: EPH });
   if (!(await access.ok(i.guild.id, 'prayer').catch(() => true))) return i.reply({ embeds: [embed('الخدمة دي متاحة للمشتركين بس.')], flags: EPH });
   await i.deferReply();
   try {
-    const buf = await prayerPlus.cardForGuild(i.guild, c);
-    if (!buf) return i.editReply({ embeds: [embed('معرفتش أجهّز الكارت دلوقتي.')] });
-    return i.editReply({ files: [new AttachmentBuilder(buf, { name: 'prayer-times.png' })] });
+    const { EmbedBuilder } = require('discord.js');
+    const islamic = require('../islamic');
+    const dateKey = new Date().toISOString().slice(0, 10);
+    const files = []; const embeds = [];
+    let firstDay = null;
+    for (const [idx, s] of schedules.entries()) {
+      const day = await islamic.dayTimings(s, dateKey);
+      if (!firstDay) firstDay = day;
+      const name = `prayer-day-${idx}.png`;
+      files.push(new AttachmentBuilder(prayerPlus.renderDayCard({ schedule: s, day }), { name }));
+      embeds.push(new EmbedBuilder().setColor(0xf5c542)
+        .setTitle(`مواقيت الصلاة في ${prayerPlus._t.placeLabel(s)} اليوم`)
+        .setImage(`attachment://${name}`));
+    }
+    // الصلاة الجاية لزرار «معلومات عن صلاة …»
+    const local = new Intl.DateTimeFormat('en-GB', { timeZone: firstDay.tz, hour: '2-digit', minute: '2-digit', hour12: false }).format(new Date());
+    const nowMin = prayerPlus._t.hmToMin(local) ?? 0;
+    const upcoming = prayerPlus._t.ORDER.find((k) => (prayerPlus._t.hmToMin(firstDay.t[k]) ?? -1) > nowMin) || 'Fajr';
+    return i.editReply({ embeds, files, components: prayerPlus.prayerButtons(upcoming) });
   } catch (e) {
     console.error('[prayertimes]', e.message);
     return i.editReply({ embeds: [embed('حصل خطأ وأنا بجيب المواقيت، جرب تاني بعد شوية.')] });

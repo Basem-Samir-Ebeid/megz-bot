@@ -135,7 +135,7 @@ async function dayTimings(s, dateKey) {
   const r = await fetch(url, { signal: AbortSignal.timeout(10000) });
   if (!r.ok) throw new Error('aladhan api');
   const j = (await r.json()).data;
-  const v = { t: j.timings, tz: j.meta.timezone };
+  const v = { t: j.timings, tz: j.meta.timezone, date: j.date || null }; // date: هجري/ميلادي من نفس رد Aladhan
   timings.set(key, v);
   if (timings.size > 200) timings.delete(timings.keys().next().value);
   return v;
@@ -226,7 +226,12 @@ async function prayerJob(client) {
           let desc = `🕌 حان الآن موعد أذان **${ar}** بتوقيت ${s.city}\n⏰ ${local}`;
           if (ramadan && p === 'Maghrib') desc += '\n🌙 **تقبّل الله صيامكم — إفطار مبارك**';
           else if (ramadan && p === 'Fajr') desc += '\n🌙 **الإمساك** — نية الصيام من الفجر';
-          if (ch) ch.send({ content: s.mention_role ? `<@&${s.mention_role}>` : undefined, embeds: [embed(desc, `أذان ${ar}`).setColor(0x17b7ad)], allowedMentions: { parse: ['roles'] } }).catch(() => {});
+          if (ch) {
+            try {
+              const payload = require('./prayerPlus').adhanMessage({ schedule: s, prayer: p, day, now, extra: ramadan && p === 'Maghrib' ? '🌙 **تقبّل الله صيامكم — إفطار مبارك**' : ramadan && p === 'Fajr' ? '🌙 **الإمساك** — نية الصيام من الفجر' : '' });
+              await ch.send({ content: s.mention_role ? `<@&${s.mention_role}>` : undefined, ...payload, allowedMentions: { parse: ['roles'] } });
+            } catch (e) { console.error('[adhan-card]', e.message); ch.send({ content: s.mention_role ? `<@&${s.mention_role}>` : undefined, embeds: [embed(desc, `أذان ${ar}`).setColor(0x17b7ad)], allowedMentions: { parse: ['roles'] } }).catch(() => {}); }
+          }
           const vc = s.adhan_voice && g.channels.cache.get(s.adhan_voice);
           if (s.adhan_voice && !vc) console.log('[adhan] saved voice channel not found');
           if (vc) {
